@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,7 +35,12 @@ const catalogNAFile = "CATALOG_NA"
 func runCatalogNA(ctx *Context, args []string) error {
 	fs := newFlagSet("workflow catalog-na", ctx)
 	clear := fs.Bool("clear", false, "drop the recorded line")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		if *clear {
+			return maxArgs(0, &usageError{msg: "catalog-na --clear takes no ids\n\n" + catalogNAUsage})(fs)
+		}
+		return minArgs(2, &usageError{msg: "catalog-na needs the entry ids and why\n\n" + catalogNAUsage})(fs)
+	}); err != nil {
 		return err
 	}
 	root, err := catalogGit("", "rev-parse", "--show-toplevel")
@@ -46,17 +52,11 @@ func runCatalogNA(ctx *Context, args []string) error {
 		return err
 	}
 	if *clear {
-		if fs.NArg() > 0 {
-			return &usageError{msg: "catalog-na --clear takes no ids\n\n" + catalogNAUsage}
-		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		fmt.Fprintln(ctx.Stdout, "✓ No Catalog: n/a line recorded for the next commit")
 		return nil
-	}
-	if fs.NArg() < 2 {
-		return &usageError{msg: "catalog-na needs the entry ids and why\n\n" + catalogNAUsage}
 	}
 	versions, err := workflowupgrade.EntryVersions(repoAt(root))
 	if err != nil {

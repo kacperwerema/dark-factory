@@ -23,7 +23,7 @@ features:
     - decision-ledger@v0.61.0
     - failure-hints@v0.36.0
     - human-approval-gates@v0.36.0
-    - proof-links@v0.58.0
+    - proof-links@v0.66.0
     - red-round-cap@v0.60.0
     - test-plan-gate@v0.36.0
     - checklist-sections@v0.36.0
@@ -39,7 +39,7 @@ features:
     - must-not-section@v0.63.0
     - playtest-sessions@v0.66.0
     - sandbox-manual-tests@v0.36.0
-    - testing-na-forms@v0.63.0
+    - testing-na-forms@v0.66.0
     - testing-unrelated-failures@v0.36.0
 
 board:
@@ -114,7 +114,7 @@ statuses:
       Describe it under `### Manual` in the Test Plan: where the script lives, the exact commands the human runs, what to look at, the expected result for each step, and how to clean up.
       If the project has a playtest system (see `issue-cli process playtest`), write the manual checks as a playtest session (step id = checkbox id) and pass its machine run (ux-test) before handing over, so the human only judges what a machine can't.
       Manual checks that aren't playtest sessions (commands, API routes, scripts, tmux) come as a guided check script: start it with `issue-cli check-script <slug> --new <name>` (scripts/checks/<name>.sh on the issue branch), read the helpers in `issue-cli check-script --lib`, name the box each step proves with `--box`, and pass `issue-cli check-script <slug> --yes` before handing over. Never tick the owner's Manual boxes yourself.
-      A box that doesn't fit the change is ticked with its reason in a named form: `issue-cli check <slug> <id> --na "<reason>"`. The forms: `the repro is an automated test (<TestName>)` (a test-only fix, a bug whose repro is a go test), `no page changes` (a CLI, tmux, runner or docs change: no playtest session, no ux-test), `runner-internal, covered by <TestName>`, `covered by playtest session <name>` (the check-script box), `cli flow covered by <TestName>` (a CLI-only change a go test walks), `page state a scenario can't build (<what>), shown by <evidence>` (a page change a scenario board can't reach), or a reason in 3 words or more. Shipping boxes have no N/A: tick them plainly when done; in a repo with no git remote the move into shipping ticks the push and PR boxes itself with `no git remote` (by hand: `--na "no git remote"`). A refused N/A says `✗ not ticked:` and exits non-zero. Don't write a check script that only wraps `make validate`. An N/A never skips the owner's boxes (Human Testing, "(owner)"): they wait for the owner, or the YOLO review queue. Docs-only work is the `docs` type, with no Test Plan.
+      A box that doesn't fit the change is ticked with its reason in a named form: `issue-cli check <slug> <id> --na "<reason>"`. The forms: `the repro is an automated test (<TestName>)` (the guided-check box or a tweak's manual-check box, when a go test is the repro; never a bugfix's repro box), `no page changes` (a CLI, tmux, runner or docs change: no playtest session, no ux-test), `runner-internal, covered by <TestName>`, `covered by playtest session <name>` (the check-script box), `cli flow covered by <TestName>` (a CLI-only change a go test walks), `page state a scenario can't build (<what>), shown by <evidence>` (a page change a scenario board can't reach), `board data only, no file changed` (a tweak whose branch changes no file: the move into testing ticks the boxes itself), or a reason in 3 words or more. Shipping boxes have no N/A: tick them plainly when done; in a repo with no git remote the move into shipping ticks the push and PR boxes itself with `no git remote` (by hand: `--na "no git remote"`). A tweak whose branch changes no file has its changelog box ticked the same way. A refused N/A says `✗ not ticked:` and exits non-zero. Don't write a check script that only wraps `make validate`. An N/A never skips the owner's boxes (Human Testing, "(owner)", a bugfix's repro box): leave them open, they are the owner's to tick, under YOLO from the review queue; a bugfix whose repro is a go test names it in its `tests:` comment. Docs-only work is the `docs` type, with no Test Plan.
   - name: "human-testing"
     role: "owner-test"
     description: "Manual verification by humans"
@@ -449,7 +449,8 @@ types:
         prompt: |
           Report: research what the body asks and write the report as one file (markdown is fine) anywhere outside the repo, for example your scratchpad. Nothing is built or committed on this issue, and there is no branch to ship.
           Put the report on the shelf with the issue: `issue-cli output add --issue <slug> --kind report --title "<title>" --file <report.md>` (it is copied with the work files, under <issues>/.outputs/files/, and listed on the issue's page). Re-run it with a new file if the report changes.
-          Code fixes the research turns up are not built here: list each under "Follow-ups" in the report and in the `report:` comment, and file each as its own issue (`issue-cli create`, or ask the lead to). A follow-up that is the owner's call (publishing, spending, picking a channel) ends "(owner)", or goes under a sub-heading or lead-in that names the owner ("Owner actions:"): lint's reports check counts only the rest, the engine and docs work an issue or queue item has to pick up.
+          Code fixes the research turns up are not built here, and a report files no issues: list each under "Follow-ups" in the report and in the `report:` comment, and the lead files them (a worker's `issue-cli create` is refused in auto mode). A follow-up that is the owner's call (publishing, spending, picking a channel) ends "(owner)", or goes under a sub-heading or lead-in that names the owner ("Owner actions:"): lint's reports check counts only the rest, the engine and docs work an issue or queue item has to pick up.
+          A score or health target the report sets ("raise the score to 90") names the arithmetic it rests on: the current value, the inputs and the formula, so the owner can check the number; a target with no arithmetic is listed as unverified.
           Vendor facts (prices, plans, limits, API fields and parameter names) come from the vendor's own page, not a search result's summary: read the page with the web-fetch agent (or WebFetch) and put its URL beside the fact. Never guess a name you could not read. End the report with an `## UNVERIFIED` list: each fact no first-party page confirmed (the page unreachable, behind a login or silent on it), or "none". Lint's reports check warns on a report that cites prices or API fields with no URL and no UNVERIFIED list.
           If it turns out the work is a code or docs change, say in chat that the type should change to feature, tweak or docs (in the issue viewer) and end your turn.
       - name: "human-testing"
@@ -470,7 +471,7 @@ types:
             body: |
               - [ ] The questions the report answers are listed in the body
               - [ ] Report written and on the shelf (`issue-cli output add --issue <slug> --kind report --file <report.md>`)
-              - [ ] Code fixes it found filed as their own issues, or none (none built here)
+              - [ ] Code fixes it found listed under Follow-ups for the lead to file, or none (none built or filed here)
       - from: "in progress"
         to: "human-testing"
         actions:
@@ -480,7 +481,7 @@ types:
             rule: "has_output: report"
           - type: "validate"
             rule: "has_comment_prefix: report:"
-            hint: "issue-cli comment {{slug}} --text \"report: <the findings in a paragraph>; follow-ups: <issues filed, or none>\""
+            hint: "issue-cli comment {{slug}} --text \"report: <the findings in a paragraph>; follow-ups: <each one, for the lead to file, or none>\""
           - type: "append_section"
             title: "Owner Review"
             body: |

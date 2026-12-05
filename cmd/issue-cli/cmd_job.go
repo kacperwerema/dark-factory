@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -490,11 +491,8 @@ func runJobRun(ctx *Context, args []string) error {
 	again := fs.Bool("again", false, "make another run in a period that already has one")
 	dryRun := fs.Bool("dry-run", false, "print the run it would create; create and start nothing")
 	agentFlag := fs.String("agent", "", "agent to run: claude or codex (default: the workflow's routing: rules, else claude)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli job run <dept>/<job> --quote \"<owner's words>\" | --scheduled"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli job run <dept>/<job> --quote \"<owner's words>\" | --scheduled"}
 	}
 	quote := strings.TrimSpace(normalizeEscapedText(*quoteFlag))
 	if (quote == "") == !*scheduled {
@@ -762,11 +760,14 @@ func runJobAuto(ctx *Context, args []string) error {
 	} else {
 		reasonFlag = fs.String("reason", "", "why (default: \"turned off\")")
 	}
-	if err := parseFlagsArgs(ctx, fs, args[1:]); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args[1:], func(fs *flag.FlagSet) error {
+		oneJob := &usageError{msg: "job auto " + args[0] + " takes one <dept>/<job> or --all"}
+		if *all {
+			return maxArgs(0, oneJob)(fs)
+		}
+		return exactArgs(1, oneJob)(fs)
+	}); err != nil {
 		return err
-	}
-	if *all == (fs.NArg() == 1) || fs.NArg() > 1 {
-		return &usageError{msg: "job auto " + args[0] + " takes one <dept>/<job> or --all"}
 	}
 	proj := ctx.Project
 	key, label := jobs.AllJobs, "every job"

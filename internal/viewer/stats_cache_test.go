@@ -55,11 +55,7 @@ func newStatsCacheServer(t *testing.T) *statsCacheServer {
 // finishBackground waits for the background builds to land.
 func (s *statsCacheServer) finishBackground(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if left := s.bg.Wait(ctx); len(left) > 0 {
-		t.Fatalf("still running: %v", left)
-	}
+	waitBackground(t, s.Server)
 }
 
 // page is the stats page; it fails when a held build keeps it waiting, which
@@ -127,7 +123,7 @@ func TestWarmStatsCoversTheDefaultView(t *testing.T) {
 // happened. The request now gets the last aggregate marked updating, the
 // rebuild runs once in the background, and the next visit is current.
 func TestStatsMissServesTheLastAggregateMarkedUpdating(t *testing.T) {
-	for _, tc := range []struct{ name, query string }{{"workshop", ""}, {"classic", "?classic=1"}} {
+	for _, tc := range []struct{ name, query string }{{"workshop", ""}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStatsCacheServer(t)
 			s.warmStats(make(chan struct{}))
@@ -215,7 +211,7 @@ func (s *statsCacheServer) pageWithHeaders(t *testing.T, query string) (body, re
 // numbers are being built and reloads until they are in; then the page is
 // the full one with no reload.
 func TestStatsColdRequestDoesNotWait(t *testing.T) {
-	for _, tc := range []struct{ name, query string }{{"workshop", ""}, {"classic", "?classic=1"}} {
+	for _, tc := range []struct{ name, query string }{{"workshop", ""}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStatsCacheServer(t)
 			release := s.holdBuilds()
@@ -238,7 +234,7 @@ func TestStatsColdRequestDoesNotWait(t *testing.T) {
 				return took
 			}
 			cold()
-			if r := (timing.Check{Limit: time.Second}).Run(cold, nil); r.Slow {
+			if r := (timing.Check{Limit: time.Second}).Run(cold, nil).SkipSaturated(t); r.Slow {
 				t.Errorf("a cold request: %v", r)
 			}
 			release()

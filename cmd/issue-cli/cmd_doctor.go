@@ -65,11 +65,8 @@ func runDoctor(ctx *Context, args []string) error {
 	stop := fs.Bool("stop", false, "stop each leak listed (not the traced ones)")
 	under := fs.String("under", "", "only processes whose agent CLI home or command line is inside this folder")
 	quiet := fs.Bool("quiet", false, "print nothing when nothing is found")
-	if err := parseFlagsArgs(ctx, fs, args[1:]); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args[1:], maxArgs(0)); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return unexpectedArgError(fs, fs.Arg(0))
 	}
 	var projects []*tracker.Project
 	for i := range ctx.AllProjects {

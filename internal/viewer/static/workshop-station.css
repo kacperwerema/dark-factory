@@ -195,7 +195,7 @@
 .wb-bodyrow--plan { border-style: dashed; color: var(--muted-2); }
 .wb-bodyrow-note { font-size: 11.5px; font-weight: 600; }
 .wb-fields-link { font-size: 13px; font-weight: 700; color: #3A4252; }
-/* the station's edits and panels taken over from the classic page */
+/* the station's edits and panels (station_more.go) */
 .wb-st-titlerow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .wb-st-rename, .wb-st-typepick { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .wb-st-input { width: 100%; min-height: 36px; padding: 5px 9px; border: 2px solid var(--ink); border-radius: 9px; background: #fff; font: inherit; font-size: 13.5px; color: var(--ink); }

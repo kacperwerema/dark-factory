@@ -4,6 +4,7 @@
 package paymentstest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -25,6 +26,12 @@ type Driver interface {
 	Pay(t testing.TB, co payments.Checkout)
 	Decline(t testing.TB, co payments.Checkout)
 	Renew(t testing.TB, subscriptionID string)
+}
+
+// Unsigner is a driver whose provider signs inside the body: it returns the
+// webhook without its signature. Without it the contract drops the headers.
+type Unsigner interface {
+	Unsign(t testing.TB, w Webhook) Webhook
 }
 
 // Setup builds the adapter under test with webhookURL as where it sends
@@ -53,13 +60,22 @@ func (c *capture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // in seconds, the stand-in at once.
 var Wait = 60 * time.Second
 
-// waitFor parses webhooks from index from on until one carries an event of
-// type typ for the payment or subscription id; it returns that event and
-// the webhook it came in.
+// waitFor parses the webhooks, and asks an adapter that holds events, until
+// one is of type typ for the payment or subscription id; it returns that
+// event and the webhook it came in (none for a held event).
 func (c *capture) waitFor(t testing.TB, p payments.Provider, typ payments.EventType, id string) (payments.Event, Webhook) {
 	t.Helper()
 	deadline := time.Now().Add(Wait)
 	seen := 0
+	match := func(ev payments.Event) bool {
+		if ev.Type != typ || !((ev.Payment != nil && ev.Payment.ID == id) || (ev.Subscription != nil && ev.Subscription.ID == id)) {
+			return false
+		}
+		if ev.ID == "" {
+			t.Fatalf("%s event has no id: the kit can't dedupe it", typ)
+		}
+		return true
+	}
 	for {
 		c.mu.Lock()
 		hooks := slices.Clone(c.hook)
@@ -70,14 +86,19 @@ func (c *capture) waitFor(t testing.TB, p payments.Provider, typ payments.EventT
 				t.Fatalf("ParseWebhook on the provider's own webhook: %v", err)
 			}
 			for _, ev := range evs {
-				if ev.Type != typ {
-					continue
-				}
-				if (ev.Payment != nil && ev.Payment.ID == id) || (ev.Subscription != nil && ev.Subscription.ID == id) {
-					if ev.ID == "" {
-						t.Fatalf("%s event has no id: the kit can't dedupe it", typ)
-					}
+				if match(ev) {
 					return ev, hooks[seen]
+				}
+			}
+		}
+		if pe, ok := p.(payments.PendingEvents); ok {
+			evs, err := pe.Pending(context.Background())
+			if err != nil {
+				t.Fatalf("Pending: %v", err)
+			}
+			for _, ev := range evs {
+				if match(ev) {
+					return ev, Webhook{}
 				}
 			}
 		}
@@ -151,11 +172,20 @@ func Contract(t *testing.T, setup Setup) {
 			t.Errorf("Payment state after paying = %s", got.State)
 		}
 
-		tampered := append(slices.Clone(wh.Body[:len(wh.Body)-1]), ' ', wh.Body[len(wh.Body)-1])
-		if _, err := p.ParseWebhook(wh.Header, tampered); !errors.Is(err, payments.ErrSignature) {
-			t.Errorf("a tampered body parsed: %v", err)
+		// A changed amount, not a changed byte: a provider may sign the
+		// body's values rather than its bytes.
+		tampered := bytes.ReplaceAll(wh.Body, []byte("4999"), []byte("4998"))
+		if bytes.Equal(tampered, wh.Body) {
+			t.Fatalf("the payment.paid webhook doesn't hold the amount 4999, so it can't be tampered with:\n%s", wh.Body)
 		}
-		if _, err := p.ParseWebhook(http.Header{}, wh.Body); !errors.Is(err, payments.ErrSignature) {
+		if _, err := p.ParseWebhook(wh.Header, tampered); !errors.Is(err, payments.ErrSignature) {
+			t.Errorf("a webhook with a changed amount parsed: %v", err)
+		}
+		unsigned := Webhook{http.Header{}, wh.Body}
+		if u, ok := d.(Unsigner); ok {
+			unsigned = u.Unsign(t, wh)
+		}
+		if _, err := p.ParseWebhook(unsigned.Header, unsigned.Body); !errors.Is(err, payments.ErrSignature) {
 			t.Errorf("a webhook with no signature parsed: %v", err)
 		}
 
@@ -198,6 +228,13 @@ func Contract(t *testing.T, setup Setup) {
 	if !slices.Contains(caps.Modes, payments.ModeSubscription) {
 		return
 	}
+	if caps.Renewals == payments.RenewalsApp {
+		appRenewed(t, p, d, cap, cur)
+		return
+	}
+	if _, ok := p.(payments.MandateCharger); ok {
+		t.Error("the adapter has a MandateCharger but doesn't say renewals: app, so the kit never uses it")
+	}
 	t.Run("subscription: pay, renew, cancel", func(t *testing.T) {
 		req := oneOff("c-3", 2900, cur)
 		req.Mode, req.Interval = payments.ModeSubscription, payments.IntervalMonth
@@ -220,5 +257,58 @@ func Contract(t *testing.T, setup Setup) {
 			t.Fatalf("cancel: %+v, %v", sub, err)
 		}
 		cap.waitFor(t, p, payments.EventSubscriptionCancelled, co.SubscriptionID)
+	})
+}
+
+// appRenewed is the contract of a provider that doesn't start renewals: a
+// key charges once, can be looked up, and comes back on the webhook.
+func appRenewed(t *testing.T, p payments.Provider, d Driver, cap *capture, cur string) {
+	t.Run("subscription: pay, charge the mandate, cancel", func(t *testing.T) {
+		ctx := context.Background()
+		ch, ok := p.(payments.MandateCharger)
+		if !ok {
+			t.Fatal("renewals: app without a MandateCharger")
+		}
+		req := oneOff("c-3", 2900, cur)
+		req.Mode, req.Interval = payments.ModeSubscription, payments.IntervalMonth
+		co, err := p.CreateCheckout(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if co.SubscriptionID == "" {
+			t.Fatal("a subscription checkout has no subscription id")
+		}
+		d.Pay(t, co)
+		paid, _ := cap.waitFor(t, p, payments.EventPaymentPaid, co.PaymentID)
+		if paid.Subscription == nil || paid.Subscription.ID != co.SubscriptionID {
+			t.Fatalf("the first payment.paid names no subscription: %+v", paid.Subscription)
+		}
+		q := payments.ChargeRequest{SubscriptionID: co.SubscriptionID, MandateID: co.SubscriptionID, Amount: payments.Money{Amount: 2900, Currency: cur}, Reference: "c-3", Key: co.SubscriptionID + "/1/1"}
+		if m := paid.Subscription.Mandate; m != nil {
+			q.MandateID = m.ID
+		}
+		if _, err := ch.ChargeByKey(ctx, q.Key); !errors.Is(err, payments.ErrNotFound) {
+			t.Errorf("a key never charged: %v, want ErrNotFound", err)
+		}
+		pay, err := ch.ChargeMandate(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := ch.ChargeMandate(ctx, q)
+		if err != nil || again.ID != pay.ID {
+			t.Errorf("the same key charged again: %s vs %s (%v)", again.ID, pay.ID, err)
+		}
+		ev, _ := cap.waitFor(t, p, payments.EventPaymentPaid, pay.ID)
+		if ev.Payment.ChargeKey != q.Key || ev.Payment.ID == co.PaymentID || ev.Payment.Amount != q.Amount {
+			t.Errorf("the charge's webhook carries %+v, want its key %s", ev.Payment, q.Key)
+		}
+		if got, err := ch.ChargeByKey(ctx, q.Key); err != nil || got.ID != pay.ID || got.State != payments.PaymentPaid {
+			t.Errorf("ChargeByKey = %+v, %v", got, err)
+		}
+		// ErrNotFound: the provider has nothing to end.
+		sub, err := p.CancelSubscription(ctx, co.SubscriptionID)
+		if (err != nil && !errors.Is(err, payments.ErrNotFound)) || (err == nil && sub.State != payments.SubscriptionCancelled) {
+			t.Errorf("cancel: %+v, %v", sub, err)
+		}
 	})
 }

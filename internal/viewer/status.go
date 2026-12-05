@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/kacperwerema/dark-factory/internal/gitdir"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -294,8 +293,8 @@ var gitTags = func(root string, n int) []Release {
 		if gitdir.Outside(root) {
 			return nil
 		}
-		out, err := exec.Command("git", "-C", root, "for-each-ref", "--sort=-creatordate", fmt.Sprintf("--count=%d", n),
-			"--format=%(refname:short)\t%(creatordate:short)\t%(contents:subject)", "refs/tags").Output()
+		out, err := gitRead("-C", root, "for-each-ref", "--sort=-creatordate", fmt.Sprintf("--count=%d", n),
+			"--format=%(refname:short)\t%(creatordate:short)\t%(contents:subject)", "refs/tags")
 		if err != nil {
 			return nil
 		}

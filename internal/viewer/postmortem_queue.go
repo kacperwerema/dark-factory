@@ -35,9 +35,12 @@ type PostmortemsData struct {
 	// linked commit on main, or a memory that says it already.
 	Fixed []PostmortemsRow
 	// Marked is what Undo can reopen, newest mark first; MarkedDays its
-	// window.
-	Marked     []PostmortemsRow
-	MarkedDays int
+	// window, MarkedCount with the default runs' (Batches).
+	Marked                  []PostmortemsRow
+	MarkedDays, MarkedCount int
+	Batches                 []PostmortemsBatch
+	// Defaults is Apply defaults to all and the timed default's card.
+	Defaults PostmortemsDefaults
 }
 
 // PostmortemsPlace is one place's card.
@@ -161,14 +164,25 @@ func (s *Server) buildPostmortems(p *tracker.Project, prefix string, now time.Ti
 		}
 		d.Places = append(d.Places, place)
 	}
-	for _, it := range postmortem.Marked(postmortemRetros(p), tracker.OwnerAuthor, now) {
-		d.Marked = append(d.Marked, PostmortemsRow{ID: it.ID, Title: it.Title, File: it.File, Issue: it.Issue, Place: it.PlaceString(), URL: prefix + "/postmortem/" + it.Issue, Mark: it.Mark(), Overtaken: it.Overtaken != ""})
+	marked := postmortem.Marked(postmortemRetros(p), now, tracker.OwnerAuthor, postmortem.DefaultAuthor)
+	d.MarkedCount = len(marked)
+	for _, it := range marked {
+		row := PostmortemsRow{ID: it.ID, Title: it.Title, File: it.File, Issue: it.Issue, Place: it.PlaceString(), URL: prefix + "/postmortem/" + it.Issue, Mark: it.Mark(), Overtaken: it.Overtaken != ""}
+		if tag := it.DefaultTag(); tag != "" {
+			d.Batches = addPostmortemsBatch(d.Batches, tag, row, now)
+			continue
+		}
+		d.Marked = append(d.Marked, row)
 	}
+	d.Defaults = postmortemsDefaults(p, prefix, items, now)
 	return d
 }
 
 func (s *Server) handlePostmortems(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
 	d := s.buildPostmortems(proj, prefix, time.Now())
+	d.Defaults.SignedIn = s.fromOwner(r)
+	q := r.URL.Query()
+	d.Defaults.Done = postmortemDefaultsDone(q.Get("defaulted"), q.Get("posts"), q.Get("skipped"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "postmortems.html", d); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -266,7 +280,7 @@ func (s *Server) handlePostmortemsMark(w http.ResponseWriter, r *http.Request, p
 		what = "agreed"
 	}
 	res := map[string]any{"ok": failed == 0, "outcomes": outs}
-	s.postmortemTrail(proj, done, retros, what, res)
+	s.postmortemTrail(proj, done, retros, what, tracker.OwnerAuthor, res)
 	log.Printf("postmortem: the owner marked %d action(s) %s, %d failed", len(body.Items)-failed, what, failed)
 	writeJSONStatus(w, http.StatusOK, res)
 }
@@ -275,7 +289,8 @@ func (s *Server) handlePostmortemsMark(w http.ResponseWriter, r *http.Request, p
 // made, or why it failed.
 type pmAgreed struct{ key, made, err string }
 
-// handlePostmortemsUndo reopens marked rows: {items: [{file, id}]}. Each row
+// handlePostmortemsUndo reopens marked rows: {items: [{file, id}]}, or
+// every one a default run refused: {batch: "d-…"}. Each row
 // is answered on its own, and a file is looked up in postmortem.Marked,
 // never used as a path, so a row that isn't undoable (applied, too old,
 // already reopened, or made up) is that row's error.
@@ -286,15 +301,23 @@ func (s *Server) handlePostmortemsUndo(w http.ResponseWriter, r *http.Request, p
 	}
 	var body struct {
 		Items []postmortemMark `json:"items"`
+		Batch string           `json:"batch"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Items) == 0 {
-		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "tick at least one mark"})
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (len(body.Items) == 0) == (body.Batch == "") {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "tick at least one mark, or name one batch"})
 		return
 	}
 	now := time.Now()
 	marked := map[string]postmortem.Item{}
-	for _, it := range postmortem.Marked(postmortemRetros(proj), tracker.OwnerAuthor, now) {
+	for _, it := range postmortem.Marked(postmortemRetros(proj), now, tracker.OwnerAuthor, postmortem.DefaultAuthor) {
 		marked[it.File+"#"+it.ID] = it
+		if body.Batch != "" && it.DefaultTag() == body.Batch {
+			body.Items = append(body.Items, postmortemMark{File: it.File, ID: it.ID})
+		}
+	}
+	if len(body.Items) == 0 {
+		writeJSONStatus(w, http.StatusConflict, map[string]string{"error": "that default has nothing left to undo: reload"})
+		return
 	}
 	done := map[string][]string{}
 	retros := map[string]string{}
@@ -319,7 +342,7 @@ func (s *Server) handlePostmortemsUndo(w http.ResponseWriter, r *http.Request, p
 		outs = append(outs, out)
 	}
 	res := map[string]any{"ok": failed == 0, "outcomes": outs}
-	s.postmortemTrail(proj, done, retros, "reopened", res)
+	s.postmortemTrail(proj, done, retros, "reopened", tracker.OwnerAuthor, res)
 	log.Printf("postmortem: the owner reopened %d action(s), %d failed", len(body.Items)-failed, failed)
 	writeJSONStatus(w, http.StatusOK, res)
 }
@@ -348,15 +371,16 @@ func (s *Server) agreeQueued(proj *tracker.Project, it postmortem.Item, firsts m
 }
 
 // postmortemTrail gives each issue one line for what the actions page did
-// to its ids. A failed comment goes on res: the retro's lines are the record.
-func (s *Server) postmortemTrail(proj *tracker.Project, done map[string][]string, retros map[string]string, what string, res map[string]any) {
+// to its ids, signed by author. A failed comment goes on res: the retro's lines are the record.
+func (s *Server) postmortemTrail(proj *tracker.Project, done map[string][]string, retros map[string]string, what, author string, res map[string]any) {
+	issues, _ := proj.LoadIssues()
 	for slug, ids := range done {
-		issue := s.findIssueBySlug(proj, slug)
+		issue := tracker.FindIssue(issues, slug)
 		if issue == nil {
 			continue // the retro outlived its issue
 		}
 		line := fmt.Sprintf("postmortem: %s %s on the actions page (%s)", strings.Join(ids, ", "), what, retros[slug])
-		if err := tracker.AddCommentBy(issue.FilePath, 0, line, "app", tracker.OwnerAuthor); err != nil {
+		if err := tracker.AddCommentBy(issue.FilePath, 0, line, "app", author); err != nil {
 			res["comment_error"] = err.Error()
 		}
 	}

@@ -18,7 +18,7 @@ steps:
     act:
       - wait_for: { visible: hq_report.page }
     checks:
-      - http: { path: "/p/{project}/company?classic=1", contains: "href=\"/p/acme/hq/report\"" }
+      - http: { path: "/p/{project}/company", contains: "href=\"/p/acme/hq/report\"" }
       - count: { pattern: "hq_report.box.*", equals: 6 }
       - below: [hq_report.box.hq, hq_report.box.product]
       - below: [hq_report.box.product, hq_report.box.gtm]

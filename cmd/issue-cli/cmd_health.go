@@ -43,7 +43,8 @@ Usage:
       them live. Exits 0 (2 on bad usage); --json prints the findings.
       --check shas --fix swaps each stale ## Implementation SHA for the one
       commit on main that names the issue's slug and has the same subject,
-      prints each swap and the refs it kept with why (one write per issue).
+      or else the one with the same git patch-id; prints each swap and the
+      refs it kept with why (one write per issue).
   issue-cli health lint --workflow <file> [--projects <file>] [--check a,b]
       Lint a candidate before the merge that makes it live: the same checks
       on that workflow.yaml (Product's) and/or the project's entry in that
@@ -295,8 +296,13 @@ func printHealth(w io.Writer, s *health.Snapshot, path string) {
 			continue
 		}
 		hint := ""
+		if name == health.CLIFamily {
+			if line := s.CLIStartupLine(); line != "" {
+				hint = " · " + line
+			}
+		}
 		if res.Hint != "" {
-			hint = " · " + res.Hint
+			hint += " · " + res.Hint
 		}
 		fmt.Fprintf(w, "  %-10s ok, %d metrics (%d ms)%s\n", name, res.Metrics, res.MS, hint)
 		for _, warn := range res.Warnings {

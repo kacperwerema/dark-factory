@@ -1,0 +1,66 @@
+session: classic-list-company-agents-removed
+issue: ui/remove-the-classic-issue-list-company-page-and-agents-canvas-classic1
+title: Old ?classic=1 links of the issue list, Company and Agents open the Workshop Board page; the floor has the Radio and the parcels
+scenario: connections
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP4
+    title: Each old link opens its Workshop page, and none has the classic sidebar
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/?classic=1
+    act:
+      - check: { visible: issues.page }
+      - check: { absent: nav.sidebar }
+      - open: /p/{project}/company?classic=1
+      - check: { visible: floor.rail }
+      - open: /p/{project}/agents?classic=1
+    checks:
+      - visible: crew.chart
+      - absent: nav.sidebar
+
+  - id: TP5
+    title: New issue opens on the crate store, from its own button and from the remaining classic pages' sidebar
+    proves: [AC2]
+    viewports: [1440x900]
+    setup:
+      - open: /p/{project}/
+    act:
+      - click: issues.new
+      - wait_for: { visible: issues.create }
+      - open: /p/{project}/canvas
+      - click: nav.create
+      - wait_for: { visible: issues.create }
+    checks:
+      - visible: [issues.page, issues.create.title, issues.create.submit]
+
+  - id: TP6
+    title: The rail's Radio tab shows what workers and leads report
+    proves: [AC3]
+    setup:
+      - cli: [comment, engine/engine-work, "progress: the engine work is half done"]
+      - open: /p/{project}/company
+    act:
+      - click: floor.tab.radio
+    checks:
+      - visible: [floor.radio.panel, floor.tab.room, floor.tab.yolo]
+      - text_contains: { target: company.radio, text: "engine/engine-work progress" }
+    targets: [floor.tab.radio, floor.radio.panel]
+
+  - id: TP7
+    title: Parcels move on the roads that carry open traffic; the legend names them and links all connections
+    proves: [AC3]
+    viewports: [1440x900]
+    setup:
+      - open: /p/{project}/company
+    checks:
+      - exists: [floor.road, floor.parcel]
+      - visible: floor.connections
+      # Without reduced motion nothing hides them.
+      - css: { target: floor.parcel, property: display, equals: "inline" }
+    targets: [floor.roads, floor.connections]

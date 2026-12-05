@@ -19,7 +19,10 @@ func BuildDispatchPrompt(proj *tracker.Project, issue *tracker.Issue, wf *tracke
 	wt := tracker.IssueWorktree(workDir, issue, wf)
 	route := tracker.LeadFor(proj, issue, issues, live)
 	yoloOn := tracker.YOLOOn != nil && proj != nil && tracker.YOLOOn(workDir, proj.Slug)
-	if wf.IsFreshStatus(issue.Status) {
+	// A context mark at the status (the worker's context passed workers:
+	// rotate_context_tokens) gets the stage briefing too: the point of the
+	// new session is a small context.
+	if wf.IsFreshStatus(issue.Status) || tracker.ContextRotatePending(issue.Comments(), issue.Status) {
 		decisions := tracker.IssueDecisionBlock(proj, issues, issue, issue.Status, wf, tracker.DecisionsNow())
 		prompt, info := buildStageBriefing(stageInput{proj: proj, issue: issue, wf: wf, worktree: wt, workDir: workDir,
 			route: route, decisions: decisions, yoloOn: yoloOn})
@@ -37,6 +40,7 @@ func BuildDispatchPrompt(proj *tracker.Project, issue *tracker.Issue, wf *tracke
 	}
 	prompt := tracker.BuildAgentPromptYOLO(proj, issue, wf, wt.Path, wt.Branch, yoloOn)
 	prompt += tracker.HandoffPromptSection(wf)
+	prompt += tracker.InjectProject(proj, ExperimentPromptSection(issue, wf))
 	prompt += tracker.InjectProject(proj, tracker.DepartmentPromptSection(proj, issue))
 	prompt += tracker.InjectProject(proj, tracker.LeadPromptSection(issue, route)+tracker.LandPromptLine(wf))
 	prompt += tracker.InjectProject(proj, tracker.OwnerWordsPromptSection(issue))

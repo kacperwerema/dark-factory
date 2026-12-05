@@ -25,5 +25,6 @@ steps:
       - visible: [report.page, status.queue, status.queue.count, status.queue.blocked, status.queue.item.1, status.queue.item.2, status.queue.item.3, status.queue.refill, status.queue.verdict]
       - text_equals: { target: status.queue.count, text: "3" }
       - text_contains: { target: status.queue.blocked, text: "1 blocked" }
+      - text_equals: { target: status.queue.counts, text: "3 open (1 blocked) · 0 started · 0 parked" }
       - text_contains: { target: status.queue.refill, text: "Out of work: think up more" }
       - cli: { args: [--project, "{project}", queue, list], contains: "2. [ ] cli/faster-list-command · blocked on #1" }

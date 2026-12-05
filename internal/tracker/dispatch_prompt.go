@@ -203,7 +203,7 @@ func BuildAgentPromptYOLO(proj *Project, issue *Issue, wf *WorkflowConfig, workt
 // EvidenceRule is the worktree briefing's line on stills: a worktree has no
 // issues/ tree, so issue-cli evidence add puts them where the Evidence tab
 // reads them.
-const EvidenceRule = "Stills taken outside a playtest run go in with `issue-cli evidence add <file> [--step <id>]` (into issues/_evidence/, which the Evidence tab shows), never by hand or kept in the worktree."
+const EvidenceRule = "Stills outside a playtest run: `issue-cli evidence add <file> [--step <id>]` (the Evidence tab), never by hand."
 
 // WorktreePromptSection is the "## Worktree" part of a worker's briefing:
 // where it works and what it leaves alone. A worker dispatch makes no
@@ -216,10 +216,10 @@ func WorktreePromptSection(proj *Project, issue *Issue, worktreePath, worktreeBr
 
 ## Worktree
 
-You are in an isolated git worktree, your working directory, on branch %s. Code and commits go here; never switch it to another branch.
-- The issues/ tree is not in it: it lives on the primary checkout (master), and issue-cli's --project already points there. Don't cd into the primary checkout or write issue files.
+You are in an isolated git worktree, your working directory, on branch %s. Commit here; never switch branches.
+- The issues/ tree is on the primary checkout (master), where --project points: don't cd there or write issue files.
 - %s
-%s%s- Leave the worktree in place after the issue ships: the engine removes it once its branch is on main and its session has closed.
+%s%s- Leave the worktree in place after the issue ships: the engine removes it.
 - %s
 - %s
 `, worktreeBranch, EvidenceRule, WorktreePathLines(proj, issue), SharedDepsLine(proj), SandboxViewerRule, WorkerGuardRule)
@@ -276,8 +276,8 @@ func BranchSafe(slug string) bool {
 // The Worktree section's two rules for a worker trying things out; the docs
 // quote them (TestDocsQuoteTheCode).
 const (
-	SandboxViewerRule = "A sandbox viewer you start by hand gets its own state dir (XDG_STATE_HOME=<sandbox>/state issue-viewer -config <sandbox>/projects.yaml): the shared viewer.json is the owner's viewer's, which every issue-cli follows. Never pass -record-viewer."
-	WorkerGuardRule   = "The worker guard refuses issue-cli dispatch, department add and lead spawn from your shell, even with --config on a sandbox projects.yaml (it knows you by environment, tmux name and worktree): walk those steps in a Go test with a clean env and a private tmux server, as TestNewcomerWalkthrough (newcomer_test.go) does. Never strip the guard's environment."
+	SandboxViewerRule = "A sandbox viewer you start by hand gets its own state dir (XDG_STATE_HOME=<sandbox>/state issue-viewer -config <sandbox>/projects.yaml), never the owner's viewer.json; never pass -record-viewer."
+	WorkerGuardRule   = "The worker guard refuses issue-cli dispatch, department add and lead spawn from your shell, even with --config on a sandbox projects.yaml: walk them in a Go test with a clean env and a private tmux server, as TestNewcomerWalkthrough (newcomer_test.go) does; never strip the guard's environment."
 )
 
 // WorktreePathLines are the Worktree section's lines naming, as absolute
@@ -295,7 +295,7 @@ func WorktreePathLines(proj *Project, issue *Issue) string {
 		issuesDir = abs
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "- The issues tree is at %s (read it for files a brief names, such as designs; change issues only through issue-cli).\n", issuesDir)
+	fmt.Fprintf(&b, "- The issues tree is at %s (read designs there).\n", issuesDir)
 	if issue != nil {
 		if dept := proj.DepartmentOf(issue); dept != "" {
 			fmt.Fprintf(&b, "- Your department's files are in %s (role.md, brand.md, icp.md): it is not in this worktree, so write department files there, where the gates check them.\n", filepath.Join(proj.Root(), "departments", DepartmentKey(dept))+string(filepath.Separator))
@@ -327,6 +327,12 @@ func AbsIssuePaths(proj *Project, text string) string {
 	return issuePathRe(name).ReplaceAllString(text, "${1}"+strings.ReplaceAll(abs, "$", "$$")+"/${2}")
 }
 
+// RedLogReading is the Red checks section's line on reading a red check's
+// output: the lines it prints, then the failing step's tail in its log,
+// never the whole log (make validate's short output names that log on a
+// `validate: full log` line).
+const RedLogReading = "Reading a red check: its first error lines, then for more the failing step's tail in the log it names (a `full log <path>` line; `grep -n -- '--- FAIL' <log>`, `tail -n 60 <log>`), never the whole log."
+
 // RedRoundsPromptSection is the briefing's rule for the red-round cap
 // (internal/redrounds): how many rounds a check may stay red, and what to
 // do when one can't be fixed.
@@ -335,6 +341,7 @@ func RedRoundsPromptSection(slug string, wf *WorkflowConfig) string {
 	return fmt.Sprintf(`## Red checks
 
 A check still red after %d fix rounds (`+RedRoundsWhatCounts+`) becomes a question for the owner, and transition refuses without re-running it until the owner resolves it: stop working on that check.
+`+RedLogReading+`
   issue-cli rounds %s   # each red check: red N of %d
   issue-cli rounds %s --cannot-fix "<check>" --why "..."   # can't fix it: ask now, recommendation first`, n, slug, n, slug)
 }
@@ -582,18 +589,29 @@ func PromptDeliveryMarker(prompt string) string {
 // branch: a fast-forward of main, a merge of it, or issue-cli ship.
 var landsByWorker = regexp.MustCompile(`(?i)fast-forward|--ff-only|issue-cli ship\b|merge main`)
 
+// LandStatus is the status issue-cli ship lands a branch from: the merge
+// status, when its guidance has the worker land the branch. "" for a path
+// that has none (a chore, a report, a workflow that ships another way).
+func (w *WorkflowConfig) LandStatus() string {
+	if w == nil {
+		return ""
+	}
+	merge := w.MergeStatus()
+	if merge == "" || !landsByWorker.MatchString(w.StatusPrompt(merge)) {
+		return ""
+	}
+	return merge
+}
+
 // LandPromptLine is the worker's briefing line on who lands its branch:
 // the one rule, said by the engine, so a brief's "the lead merges" and the
 // status guidance's fast-forward no longer contradict each other. Empty
 // when the workflow's merge status doesn't have the worker merge (a chore,
 // a report). Its lead's side is in LeadRules.
 func LandPromptLine(wf *WorkflowConfig) string {
-	if wf == nil {
+	merge := wf.LandStatus()
+	if merge == "" {
 		return ""
 	}
-	merge := wf.MergeStatus()
-	if merge == "" || !landsByWorker.MatchString(wf.StatusPrompt(merge)) {
-		return ""
-	}
-	return "- At " + merge + " you land your own branch: `issue-cli ship` merges main, runs the checks and fast-forwards main (or the steps the " + merge + " guidance lists). A brief or Lead rules line saying the lead merges, or not to merge, is out of date: ship anyway, don't wait for the lead, and say so in your progress: comment.\n"
+	return "- At " + merge + " you land your own branch: `issue-cli ship` merges main, runs the checks and fast-forwards main (or the steps the " + merge + " guidance lists). It runs the full validate and takes minutes: run it with a long timeout (10 minutes) or in the background. A brief or Lead rules line saying the lead merges, or not to merge, is out of date: ship anyway, don't wait for the lead, and say so in your progress: comment.\n"
 }

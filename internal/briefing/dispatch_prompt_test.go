@@ -149,7 +149,7 @@ func TestBriefingNamesWorktreeAdd(t *testing.T) {
 		"issue-cli --project proj worktree add api/fix",
 		"it makes .worktrees/api/fix on work/api/fix from main, runs the project's worktree_setup",
 		"prove, check-script and the commit-message hint look for work/api/fix first",
-		"issue-cli --project proj set-meta api/fix --key branch --value <your-branch>",
+		"issue-cli --project proj set-meta --key branch --value <your-branch>",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, prompt)

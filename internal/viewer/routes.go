@@ -225,11 +225,7 @@ var projectRouteAreas = []func(s *Server, w http.ResponseWriter, r *http.Request
 func (s *Server) routeHall(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix, rest string) bool {
 	switch {
 	case rest == "" || rest == "/":
-		if r.URL.Query().Get("classic") == "1" {
-			s.handleList(w, r, proj, prefix)
-		} else {
-			s.handleIssuesWb(w, r, proj, prefix)
-		}
+		s.handleIssuesWb(w, r, proj, prefix)
 	case rest == "hall" && r.Method == http.MethodGet:
 		s.handleHall(w, r, proj, prefix)
 	case rest == "hall/ci" && r.Method == http.MethodGet:
@@ -273,6 +269,10 @@ func (s *Server) routeOwnerPages(w http.ResponseWriter, r *http.Request, proj *t
 		s.handlePostmortems(w, r, proj, prefix)
 	case rest == "postmortems/undo" && r.Method == http.MethodPost:
 		s.handlePostmortemsUndo(w, r, proj, prefix)
+	case rest == "postmortems/defaults" && r.Method == http.MethodPost:
+		s.handlePostmortemDefaults(w, r, proj)
+	case rest == "postmortems/default-after" && r.Method == http.MethodPost:
+		s.handlePostmortemDefaultAfter(w, r, proj)
 	case rest == "postmortems/mark" && r.Method == http.MethodPost:
 		s.handlePostmortemsMark(w, r, proj, prefix)
 	case strings.HasPrefix(rest, "postmortem/") && strings.HasSuffix(rest, "/decide") && r.Method == http.MethodPost:
@@ -315,19 +315,20 @@ func (s *Server) routeOwnerPages(w http.ResponseWriter, r *http.Request, proj *t
 	return true
 }
 
-// routeBoardPages answers the classic board pages, CI logs, status, pages, GitHub, stats and health.
+// routeBoardPages answers the old board links, graph, canvas, CI logs, status, pages, GitHub, stats and health.
 func (s *Server) routeBoardPages(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix, rest string) bool {
 	switch {
-	case (rest == "board" || rest == "workboard") && r.URL.Query().Get("classic") != "1":
-		// The hall is the board now; the old pages answer at ?classic=1
-		// (factory/retire-board-canvas-graph#D-1).
-		http.Redirect(w, r, prefix+"/hall", http.StatusFound)
-	case rest == "board":
-		s.handleBoard(w, r, proj, prefix)
+	case rest == "board" || rest == "workboard":
+		// The hall is the board; the old pages are gone
+		// (factory/workshop-board-new-ui-l0-l1-l2#D-3). A department's board
+		// is its hall; one without a workflow file is in Product's.
+		dept := ""
+		if d := proj.DepartmentNamed(r.URL.Query().Get("department")); d != nil && proj.DepartmentWorkflowPath(d.Name) != "" {
+			dept = d.Name
+		}
+		http.Redirect(w, r, hallURLOf(prefix, dept), http.StatusFound)
 	case rest == "graph":
 		s.handleGraph(w, r, proj, prefix)
-	case rest == "workboard" && r.Method == http.MethodGet:
-		s.handleWorkboard(w, r, proj, prefix)
 	case rest == "canvas":
 		s.handleCanvas(w, r, proj, prefix)
 	case strings.HasPrefix(rest, "ci/log/") && (r.Method == http.MethodGet || r.Method == http.MethodHead):
@@ -370,11 +371,7 @@ func (s *Server) routeBoardPages(w http.ResponseWriter, r *http.Request, proj *t
 func (s *Server) routeCrewAndLead(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix, rest string) bool {
 	switch {
 	case rest == "agents" && r.Method == http.MethodGet:
-		if r.URL.Query().Get("classic") == "1" {
-			s.handleAgents(w, r, proj, prefix)
-		} else {
-			s.handleCrew(w, r, proj, prefix)
-		}
+		s.handleCrew(w, r, proj, prefix)
 	case rest == "agents.json" && r.Method == http.MethodGet:
 		s.handleAgentsJSON(w, r, proj, prefix)
 	case rest == "agents/detail" && r.Method == http.MethodGet:
@@ -419,11 +416,7 @@ func (s *Server) routeCrewAndLead(w http.ResponseWriter, r *http.Request, proj *
 func (s *Server) routeDecisionsAndDocs(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix, rest string) bool {
 	switch {
 	case rest == "decisions" && r.Method == http.MethodGet:
-		if r.URL.Query().Get("classic") == "1" {
-			s.handleDecisions(w, r, proj, prefix)
-		} else {
-			s.handleDecisionsWb(w, r, proj, prefix)
-		}
+		s.handleDecisionsWb(w, r, proj, prefix)
 	case strings.HasPrefix(rest, "owner-steps/") && r.Method == http.MethodPost:
 		s.handleOwnerStepDone(w, r, proj, rest)
 	case rest == "decisions/challenge/resolve" && r.Method == http.MethodPost:
@@ -456,12 +449,6 @@ func (s *Server) routeDecisionsAndDocs(w http.ResponseWriter, r *http.Request, p
 		s.handleIssuesJSON(w, r, proj)
 	case strings.HasPrefix(rest, "docs/") && strings.HasSuffix(rest, "/edit-in-nvim") && r.Method == http.MethodPost:
 		s.handleDocEditInNvim(w, r, proj, prefix)
-	case (rest == "docs" || strings.HasPrefix(rest, "docs/")) && r.URL.Query().Get("classic") == "1":
-		if rest == "docs" {
-			s.handleDocs(w, r, proj, prefix)
-		} else {
-			s.handleDocPage(w, r, proj, prefix)
-		}
 	case rest == "docs" || rest == "docs/":
 		s.handleDocsWb(w, r, proj, prefix, "")
 	case strings.HasPrefix(rest, "docs/"):

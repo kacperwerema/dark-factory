@@ -255,13 +255,6 @@ func TestWorkshopComponentsStandAlone(t *testing.T) {
 		"wb/queue-card":   card,
 		"wb/queue-row":    card,
 		"wb/goal":         WbGoal{Progress: *progress, Color: "#13A386"},
-		"wb/room-head":    WbRoomHead{Title: "HQ · CEO", Color: "#F2B233", Meta: "1/1 desk"},
-		"wb/room-foot":    []WbFootItem{{Text: "✓ 2 this week", Tone: "green"}},
-		"wb/ceo-desk":     WbCEODesk{CEO: WbCEO{Session: "lead-orchard"}, SpawnURL: "/p/orchard/lead/spawn"},
-		"wb/room-hq":      WbRoomHQ{Head: WbRoomHead{Title: "HQ · CEO"}},
-		"wb/stations":     []WbStation{{Label: "gate", Gate: true}, {Label: "in progress", Count: 2, Crew: wbCrew([]WbRobot{{State: "working"}})}},
-		"wb/room-dept":    WbRoomDept{Head: WbRoomHead{Title: "Marketing", Color: "#E2559B"}, Role: "Posts", Crew: wbCrew(nil)},
-		"wb/room-factory": WbRoomFactory{Head: WbRoomHead{Title: "Product"}, HallURL: "/p/orchard/board"},
 		"wb/new-tile":     WbNewTile{Title: "New department", TestID: "new_department"},
 		"wb/radio":        []WbMessage{{From: "lead-orchard", To: "you", Initials: "CEO", Tone: "ceo", Text: "Hi"}},
 		"wb/message-box":  WbMessageBox{Session: "lead-orchard", SendURL: "/p/orchard/lead/send"},
@@ -328,26 +321,27 @@ func TestCompanyPage(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
 
-	code, html := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	code, html := getBody(t, ts.URL+"/p/agents/company")
 	if code != 200 {
 		t.Fatalf("status %d: %s", code, html)
 	}
 	assertContains(t, html,
-		`<a class="wb-crumb wb-crumb--link" href="/?map=1">Map</a>`, `aria-current="page"><i class="wb-crumb-sq"`, `>Agents</span>`,
-		`data-testid="company.goal"`, `<span class="wb-goal-name">Epic</span>`,
-		`data-testid="company.room.hq"`, `>HQ · CEO</span>`, `“Waiting on your call about the epic.”`, `href="/p/agents/lead" data-testid="company.ceo.talk"`,
-		`data-testid="company.room.product"`, `>Product · software factory</span>`, `2 workers`,
-		`data-testid="company.line"`, `<div class="wb-station-label">in progress</div>`, `<div class="wb-station-label">gate</div>`,
-		`href="/p/agents/hall" data-testid="company.enter_hall"`,
+		`<a class="wb-fl-crumb" href="/">Map</a>`, `>Agents</span>`,
+		`data-testid="floor.goal"`, `<span class="wb-fl-goal-name">Epic</span>`,
+		`data-testid="floor.tile.hq"`, `>HQ · CEO</span>`, `“Waiting on your call about the epic.”`, `href="/p/agents/lead" draggable="false" title="Chat with the CEO" data-testid="floor.hq.chat"`,
+		`data-testid="floor.tile.product"`, `>Product · software factory</span>`, `2 workers`,
+		`data-testid="floor.line"`, `LINE · workflow.yaml`,
+		`href="/p/agents/hall" data-testid="floor.enter_hall"`,
 		`data-testid="tile.new_department"`, `From a template: Legal · Marketing`, `This project has no projects.yaml entry`,
-		`data-testid="company.queue.row"`, `>Question</span>`,
+		`data-testid="company.queue.row"`,
 		// The Radio: the CEO's lines, newest first, without tool calls.
 		`I sent two workers to Product.`, `data-send="/p/agents/lead/send"`,
 	)
 	if strings.Contains(html, "Bash(issue-cli status)") {
 		t.Error("a tool call is not something the CEO said")
 	}
-	if strings.Index(html, "Waiting on your call") > strings.Index(html, "I sent two workers") {
+	radio := html[strings.Index(html, `data-testid="floor.radio.panel"`):]
+	if strings.Index(radio, "Waiting on your call") > strings.Index(radio, "I sent two workers") {
 		t.Error("the Radio lists the newest line first")
 	}
 }
@@ -426,12 +420,12 @@ func TestDepartmentsOnlyWhenConfigured(t *testing.T) {
 	// By default: HQ and Product, nothing else.
 	ts := newTestServer(t, []tracker.Project{a})
 	_, home := getBody(t, ts.URL+"/")
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, company := getBody(t, ts.URL+"/p/agents/company")
 	ts.Close()
 	if n := strings.Count(home, `class="wb-bld"`); n != 2 {
 		t.Errorf("buildings by default = %d, want HQ and Product", n)
 	}
-	if strings.Contains(company, `data-testid="company.room.dept"`) {
+	if strings.Contains(company, `data-testid="floor.tile.dept"`) {
 		t.Error("no department rooms unless projects.yaml adds them")
 	}
 	assertContains(t, company, `2 departments`)
@@ -442,9 +436,9 @@ func TestDepartmentsOnlyWhenConfigured(t *testing.T) {
 	ts = newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
 	_, home = getBody(t, ts.URL+"/")
-	_, company = getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, company = getBody(t, ts.URL+"/p/agents/company")
 	assertContains(t, home, `title="Marketing: 4 open"`, `background-color:#E2559B`)
-	assertContains(t, company, `3 departments`, `data-testid="company.room.dept"`, `>Marketing</span>`, `Social posts and release notes`, `systems: UI`)
+	assertContains(t, company, `3 departments`, `data-testid="floor.tile.dept"`, `>Marketing</span>`, `Social posts and release notes`, `<h3>SYSTEMS</h3><div class="wb-fl-irow"><span>UI</span></div>`)
 	if n := strings.Count(home, `class="wb-bld"`); n != 3 {
 		t.Errorf("buildings = %d, want HQ, Product and Marketing", n)
 	}

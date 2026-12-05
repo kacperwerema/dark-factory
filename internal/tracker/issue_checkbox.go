@@ -79,6 +79,10 @@ type CheckboxItem struct {
 	// followed by Index ("D3", "AC2"). Empty for boxes before any "## "
 	// heading, and for a section whose abbreviation could not be made unique.
 	ID string
+	// More is the lines indented under the box ("Decisions in force cited:"
+	// and a ref per line), each trimmed, joined by newlines. Text stays the
+	// box's own line, which the text matches and edits work on.
+	More string
 }
 
 // Label is the box's text for display next to its id: a leading copy of
@@ -162,9 +166,27 @@ func ListCheckboxes(body string) []CheckboxItem {
 			Checked: checked,
 			Line:    i,
 			ID:      id,
+			More:    linesUnderBox(lines, fenceFlags, i),
 		})
 	}
 	return items
+}
+
+// linesUnderBox returns the lines indented under the box on line i, trimmed
+// and joined by newlines. A blank line, another box, a removed box, a fence
+// or a line not indented past the box ends them.
+func linesUnderBox(lines []string, fenced []bool, i int) string {
+	var more []string
+	for j := i + 1; j < len(lines) && !fenced[j]; j++ {
+		trimmed := strings.TrimSpace(lines[j])
+		if trimmed == "" || len(lineIndent(lines[j])) <= len(lineIndent(lines[i])) || strings.HasPrefix(trimmed, "## ") ||
+			strings.HasPrefix(trimmed, "- [ ]") || strings.HasPrefix(trimmed, "- [x]") || strings.HasPrefix(trimmed, "- [X]") ||
+			strings.HasPrefix(trimmed, removedBoxMarker) {
+			break
+		}
+		more = append(more, trimmed)
+	}
+	return strings.Join(more, "\n")
 }
 
 // CheckByIndex ticks the checkbox addressed by index. When section is
@@ -344,4 +366,81 @@ func HasTestPlan(body string) (hasAutomated, hasManual bool) {
 		}
 	}
 	return
+}
+
+// boxKey is a box label compared for sameness: runs of spaces count as one.
+func boxKey(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// SkipRepeatedBoxes drops from text every box line ("- [ ]" or "- [x]",
+// outside fenced blocks) whose label the "## " section of body already has
+// as a box, ticked or not, so an appended body that repeats the template's
+// boxes doesn't write them twice. Returns the text left and the boxes of
+// body the dropped lines repeat, each once, in body order.
+func SkipRepeatedBoxes(body, section, text string) (string, []CheckboxItem) {
+	have := map[string]CheckboxItem{}
+	for _, it := range ListCheckboxes(body) {
+		if !strings.EqualFold(it.Section, strings.TrimSpace(section)) {
+			continue
+		}
+		if _, ok := have[boxKey(it.Text)]; !ok {
+			have[boxKey(it.Text)] = it
+		}
+	}
+	if len(have) == 0 {
+		return text, nil
+	}
+	lines := strings.Split(text, "\n")
+	fence := computeFenceFlags(lines)
+	var kept []string
+	hit := map[int]bool{}
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		isBox := strings.HasPrefix(trimmed, "- [ ]") || strings.HasPrefix(trimmed, "- [x]") || strings.HasPrefix(trimmed, "- [X]")
+		if !fence[i] && isBox {
+			if it, ok := have[boxKey(trimmed[5:])]; ok {
+				hit[it.Line] = true
+				continue
+			}
+		}
+		kept = append(kept, line)
+	}
+	var repeated []CheckboxItem
+	for _, it := range ListCheckboxes(body) {
+		if hit[it.Line] {
+			repeated = append(repeated, it)
+		}
+	}
+	return strings.Join(kept, "\n"), repeated
+}
+
+// BoxCopies maps each box of body to the other boxes of its section with
+// the same label (runs of spaces aside), by ID; a box with no copy is not
+// in the map.
+func BoxCopies(body string) map[string][]CheckboxItem {
+	groups := map[string][]CheckboxItem{}
+	var order []string
+	for _, it := range ListCheckboxes(body) {
+		k := strings.ToLower(it.Section) + "\x00" + boxKey(it.Text)
+		if _, ok := groups[k]; !ok {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], it)
+	}
+	out := map[string][]CheckboxItem{}
+	for _, k := range order {
+		g := groups[k]
+		if len(g) < 2 {
+			continue
+		}
+		for _, it := range g {
+			for _, other := range g {
+				if other.Line != it.Line && it.ID != "" {
+					out[it.ID] = append(out[it.ID], other)
+				}
+			}
+		}
+	}
+	return out
 }

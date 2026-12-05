@@ -1,0 +1,154 @@
+content.yaml/statuses/brief.prompt: Ask the owner about anything the brief can't say on its own, then move to draft.
+content.yaml/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+content.yaml/statuses/owner review.prompt: Say in chat what the owner reviews (the ## Draft section) and where it will go, and that publishing needs `publish` approval in the issue viewer.
+content.yaml/statuses/owner review.prompt: Then end your turn.
+content.yaml/statuses/publish.prompt: Publish exactly what the owner approved, where the brief says.
+development.yaml/statuses/backlog.prompt: Don't wait or poll: the lead (or the human) relays the request and resumes you once it is approved.
+development.yaml/statuses/backlog.prompt: Say in chat that this needs `in progress` approval in the issue viewer, then end your turn.
+development.yaml/statuses/human-testing.prompt: Don't wait or poll: the lead (or the human) relays the request and resumes you once it is approved.
+development.yaml/statuses/human-testing.prompt: Point the human at the sandbox scenario and the `### Manual` steps in the Test Plan; do not ask them to verify against real data.
+development.yaml/statuses/human-testing.prompt: Say in chat which manual checks to run and that `documentation` needs approval in the issue viewer, then end your turn.
+development.yaml/statuses/in design.prompt: Don't wait or poll: the lead (or the human) relays the request and resumes you once it is approved.
+development.yaml/statuses/in design.prompt: When the design is complete, say in chat that it needs `backlog` approval in the issue viewer, then end your turn.
+development.yaml/statuses/shipping.prompt: Tell the human in chat that this needs `done` approval in the issue viewer once the commit is in (pushed, if the repo has a remote); only humans close issues.
+development.yaml/types/bugfix/statuses/idea.prompt: Then say in chat that it needs `in progress` approval in the issue viewer, and end your turn; the lead (or the human) resumes you once it is approved.
+development.yaml/types/bugfix/statuses/in progress.prompt: If the fix changes behaviour the design decided, say in chat that the type should change to feature (in the issue viewer) and end your turn.
+development.yaml/types/docs/statuses/in progress.prompt: If it turns out to need a code change, say in chat that the type should change to tweak or feature (in the issue viewer) and end your turn.
+development.yaml/types/report/statuses/human-testing.prompt: Owner review: the owner reads the report on the issue page (its shelf row) and approves or rejects it on the shelf.
+development.yaml/types/report/statuses/human-testing.prompt: Tell the human in chat that the report waits for them and that `done` needs their approval in the issue viewer, then stop and end your turn.
+development.yaml/types/report/statuses/idea.prompt: Say in chat that it needs `in progress` approval in the issue viewer, then end your turn; the lead (or the human) resumes you once it is approved.
+development.yaml/types/report/statuses/in progress.prompt: If it turns out the work is a code or docs change, say in chat that the type should change to feature, tweak or docs (in the issue viewer) and end your turn.
+development.yaml/types/tweak/statuses/in progress.prompt: If it turns out to need new behaviour or a design decision, say in chat that the type should change to feature (in the issue viewer) and end your turn.
+legal.yaml/statuses/owner review.prompt: Don't wait or poll: the owner's approval on the shelf (or a `revise:` comment) resumes you.
+legal.yaml/statuses/owner review.prompt: Say in chat what the owner reviews (the shelf output, the findings marked high, anything that needs a lawyer) and end your turn.
+legal.yaml/statuses/publish.prompt: Put out exactly the version the owner approved on the shelf, where the brief says (the product's repo, its site, the owner's documents folder).
+marketing.yaml/statuses/brief.prompt: Ask the owner about anything the brief can't say on its own, then move to draft.
+marketing.yaml/statuses/competitors.prompt: - ### Proposed competitors.md: the file as publish would write it (see the publish step), for the owner to approve.
+marketing.yaml/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+marketing.yaml/statuses/owner review.prompt: Say in chat what the owner reviews (the ## Draft section) and where it will go, and that publishing needs `publish` approval in the issue viewer.
+marketing.yaml/statuses/owner review.prompt: Then end your turn.
+marketing.yaml/statuses/publish.prompt: Publish exactly what the owner approved, where the brief says.
+marketing.yaml/statuses/research.prompt: If it doesn't, ask the owner what to research, then end your turn.
+marketing.yaml/types/competitor-scan/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+marketing.yaml/types/competitor-scan/statuses/owner review.prompt: If the owner only answers the open questions (an `answer:` comment, a comment on the shelf report, or in chat), revise in place without moving: update ## Competitors, put the new version on the shelf (`issue-cli output revise <id> --file <report.md> --note "answers the owner's questions"`), and say in chat that the newest version waits for their approval.
+marketing.yaml/types/competitor-scan/statuses/owner review.prompt: Say in chat what the owner reviews (## Competitors and the shelf report), what they have to settle (a name to add or drop, Direct or Adjacent, a query to keep), and that it needs `publish` approval in the issue viewer.
+marketing.yaml/types/competitor-scan/statuses/owner review.prompt: Then end your turn.
+marketing.yaml/types/competitor-scan/statuses/publish.prompt: Mark the shelf report published (`issue-cli output publish <id>`; no --url: competitors.md is the published copy, and the shelf needs the version the owner approved), then move to done.
+marketing.yaml/types/competitor-scan/statuses/publish.prompt: Write exactly what the owner approved: the proposed competitors.md from the newest shelf version, with the owner's answers applied, to departments/<department>/competitors.md (a re-scan replaces the file).
+marketing.yaml/types/competitor-scan/statuses/research.prompt: If it doesn't, ask the owner what to scan, then end your turn.
+marketing.yaml/types/foundation/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+marketing.yaml/types/foundation/statuses/owner review.prompt: If the owner only answers the open questions (an `answer:` comment, a comment on the shelf report, or in chat), revise in place without moving: update ## Brand and ## ICP with the answers, put the new version on the shelf (`issue-cli output revise <id> --file <draft> --note "answers the owner's questions"`), and say in chat that the newest version waits for their approval.
+marketing.yaml/types/foundation/statuses/owner review.prompt: Say in chat what the owner reviews (## Brand and ## ICP, and the shelf report), the questions they have to settle, and that it needs `publish` approval in the issue viewer.
+marketing.yaml/types/foundation/statuses/owner review.prompt: Then end your turn.
+marketing.yaml/types/foundation/statuses/publish.prompt: Mark the shelf report published (`issue-cli output publish <id>`; no --url: the docs are the published copy, and the shelf needs the version the owner approved), then move to done.
+marketing.yaml/types/foundation/statuses/publish.prompt: The source is the issue's settled ## Brand and ## ICP sections, with the owner's answers applied (the same text as the newest shelf version, which the owner approved): ## Brand goes to departments/<department>/brand.md and ## ICP to departments/<department>/icp.md, next to the department's role.md.
+marketing.yaml/types/foundation/statuses/publish.prompt: Write exactly what the owner approved.
+marketing.yaml/types/keyword-research/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+marketing.yaml/types/keyword-research/statuses/owner review.prompt: If the owner only answers the open questions (an `answer:` comment, a comment on the shelf report, or in chat), revise in place without moving: update ## Keywords and ## Positioning, put the new version on the shelf (`issue-cli output revise <id> --file <draft> --note "answers the owner's questions"`), and say in chat that the newest version waits for their approval.
+marketing.yaml/types/keyword-research/statuses/owner review.prompt: Say in chat what the owner reviews (## Keywords, ## Positioning and the shelf report), what they have to settle (the positioning line, a cluster to own or leave), and that it needs `publish` approval in the issue viewer.
+marketing.yaml/types/keyword-research/statuses/owner review.prompt: Then end your turn.
+marketing.yaml/types/keyword-research/statuses/publish.prompt: Mark the shelf report published (`issue-cli output publish <id>`; no --url: keywords.md is the published copy, and the shelf needs the version the owner approved), then move to done.
+marketing.yaml/types/keyword-research/statuses/publish.prompt: Write exactly what the owner approved: the issue's settled ## Positioning and ## Keywords, with the owner's answers applied (the same text as the newest shelf version), to departments/<department>/keywords.md.
+marketing.yaml/types/keyword-research/statuses/research.prompt: If it doesn't, ask the owner what to research, then end your turn.
+marketing.yaml/types/market-size/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+marketing.yaml/types/market-size/statuses/owner review.prompt: If the owner only answers the open assumptions (an `answer:` comment, a comment on the shelf report, or in chat), revise in place without moving: update ## Market size, put the new version on the shelf (`issue-cli output revise <id> --file <draft> --note "answers the owner's questions"`), and say in chat that the newest version waits for their approval.
+marketing.yaml/types/market-size/statuses/owner review.prompt: Say in chat what the owner reviews (## Market size and the shelf report), the assumptions they have to settle, and that it needs `publish` approval in the issue viewer.
+marketing.yaml/types/market-size/statuses/owner review.prompt: Then end your turn.
+marketing.yaml/types/market-size/statuses/publish.prompt: Mark the shelf report published (`issue-cli output publish <id>`; no --url: market.md is the published copy, and the shelf needs the version the owner approved), then move to done.
+marketing.yaml/types/market-size/statuses/publish.prompt: Write exactly what the owner approved: the issue's settled ## Market size section, with the owner's answers applied (the same text as the newest shelf version), to departments/<department>/market.md.
+marketing.yaml/types/piece/statuses/brief.prompt: Ask the owner about anything the brief can't say on its own, then move to draft.
+marketing.yaml/types/piece/statuses/publish.prompt: An error (exit 1, nothing on stdout): post Ghost's message as a `question:` comment and say it in chat, then end your turn; never retry with a changed file.
+marketing.yaml/types/piece/statuses/publish.prompt: Publish exactly what the owner approved, where the brief says.
+marketing.yaml/types/piece/statuses/publish.prompt: Say in chat which approved file goes out (its path) and where, ask the owner to put it out and leave an `answer:` comment with the link, then end your turn.
+marketing.yaml/types/report/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+marketing.yaml/types/report/statuses/owner review.prompt: Say in chat that the report waits on the shelf for the owner's review, and that `done` needs their approval in the issue viewer.
+marketing.yaml/types/report/statuses/owner review.prompt: Then end your turn.
+marketing.yaml/types/seo-baseline/statuses/brief.prompt: Ask them, all at once, and write their answers under ## Owner answers:
+marketing.yaml/types/seo-baseline/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+marketing.yaml/types/seo-baseline/statuses/owner review.prompt: Say in chat what the owner reviews (the change set on the shelf, the branch), which ## Owner steps boxes still wait for them, and that deploying needs `publish` approval in the issue viewer.
+marketing.yaml/types/seo-baseline/statuses/owner review.prompt: Then end your turn.
+marketing.yaml/types/seo-baseline/statuses/publish.prompt: Deploy exactly what the owner approved, the way the brief says.
+marketing.yaml/types/seo-baseline/statuses/publish.prompt: If the brief says the owner deploys, say so in chat and end your turn; you're resumed once it is out.
+marketing.yaml/types/seo-pass/statuses/brief.prompt: Ask the owner about anything the roster can't tell you, then move to draft.
+marketing.yaml/types/seo-pass/statuses/publish.prompt: An error (exit 1, nothing on stdout): post Ghost's message as a `question:` comment and say it in chat, then end your turn; never retry with a changed file.
+marketing.yaml/types/seo-pass/statuses/publish.prompt: Publish exactly what the owner approved, where the brief says.
+marketing.yaml/types/seo-pass/statuses/publish.prompt: Say in chat which approved files go out (their paths) and where, ask the owner to put them out and leave an `answer:` comment with each link, then end your turn.
+marketing.yaml/types/social/statuses/brief.prompt: Ask the owner about anything the brief can't say on its own, then move to draft.
+marketing.yaml/types/social/statuses/draft.prompt: Replies in other people's threads go under `### Replies (posted by the owner)`, each with the thread's permalink and the reply's text: the owner posts them by hand after approving, no connector call sends one.
+marketing.yaml/types/social/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+marketing.yaml/types/social/statuses/owner review.prompt: Then end your turn.
+marketing.yaml/types/social/statuses/publish.prompt: Never post now, unless the owner's approval says now.
+marketing.yaml/types/social/statuses/publish.prompt: Only what the owner approved, unchanged.
+marketing.yaml/types/social/statuses/publish.prompt: Reddit: schedule each approved post in its subreddit with its title, type and flair, and its first comment, through the `social` connector; send nothing from `### Replies (posted by the owner)`: the owner posts those.
+marketing.yaml/types/social/statuses/research.prompt: The issue names the topic, the networks and the profile it posts for; if it doesn't, ask the owner, then end your turn.
+review.yaml/statuses/approved.prompt: Don't wait or poll: the lead (or the human) relays the request and resumes you once it is approved.
+review.yaml/statuses/approved.prompt: Say in chat that it needs `archived` approval in the issue viewer, then end your turn.
+review.yaml/statuses/reviewing.prompt: Don't wait or poll: the lead (or the human) relays the request and resumes you once it is approved.
+review.yaml/statuses/reviewing.prompt: To approve, say in chat that it needs `approved` approval in the issue viewer, then end your turn.
+sales-b2c.yaml/statuses/brief.prompt: Ask the owner about anything the brief can't say on its own, then move to draft.
+sales-b2c.yaml/statuses/owner review.prompt: Don't wait or poll: the lead (or the owner) resumes you once it is approved.
+sales-b2c.yaml/statuses/owner review.prompt: Say in chat what the owner reviews (## Draft, or the report on the shelf) and where it will go; publishing needs `publish` approval in the issue viewer.
+sales-b2c.yaml/statuses/owner review.prompt: Then end your turn.
+sales-b2c.yaml/statuses/publish.prompt: Publish exactly what the owner approved, where the brief says.
+sales-b2c.yaml/types/funnel-review/statuses/owner review.prompt: Then end your turn; the owner approves it there (or leaves `revise:`: back to research).
+sales-b2c.yaml/types/launch/statuses/publish.prompt_append: First check that this list's subscribers signed up under the consent wording the owner approved: double opt-in is unverified in SendPortal.
+sales-b2c.yaml/types/launch/statuses/publish.prompt_append: `connector exec` refuses until the owner has approved the newest output on the shelf.
+sales-b2c.yaml/types/support-digest/statuses/owner review.prompt: Then end your turn; the owner approves it there (or leaves `revise:`: back to research).
+video.yaml/statuses/assets.prompt: After the owner's stamp, record the approval at the partner quoting the owner's words, then go on.
+video.yaml/statuses/assets.prompt: When the stage waits for approval, say in chat what the owner reviews and end your turn.
+video.yaml/statuses/proposal.prompt: After the owner's stamp, record their approval at the partner as its guide says, quoting the owner's words from the issue, then go on.
+video.yaml/statuses/proposal.prompt: Don't wait or poll: the owner's stamp (or a `revise:` comment) resumes you.
+video.yaml/statuses/proposal.prompt: When the partner's proposal waits for approval, summarise the concepts, the cost estimate and the production path under ## Proposal, say in chat what the owner reviews, and end your turn.
+video.yaml/statuses/publish.prompt: Make the partner's export bundle (title, description, chapters, thumbnail) for what the owner approved, and list it under ## Published.
+video.yaml/statuses/publish.prompt: Say in chat what the owner approves and end your turn.
+video.yaml/statuses/review.prompt: Then end your turn.
+video.yaml/statuses/scene plan.prompt: After the owner's stamp, record the approval at the partner quoting the owner's words, then go on.
+video.yaml/statuses/scene plan.prompt: When it waits for approval, say in chat what the owner reviews and end your turn.
+video.yaml/statuses/script.prompt: After the owner's stamp, record the approval at the partner quoting the owner's words, then go on.
+video.yaml/statuses/script.prompt: When the partner's script stage waits for approval, say in chat what the owner reviews and end your turn.
+video.yaml/types/reel/statuses/publish.prompt: A channel with no route: say in chat that the owner posts it there and end your turn.
+video.yaml/types/reel/statuses/publish.prompt: A token error: run `-- token check` and ask the owner to refresh it; never retry with another key.
+video.yaml/types/reel/statuses/publish.prompt: The owner approved this reel on the shelf and stamped publish.
+video.yaml/types/reel/statuses/review.prompt: Once the newest version is approved on the shelf and the owner stamped `done` in the issue viewer (or the lead relayed their words: `issue-cli approve <slug> --to done --quote "<the owner's words>"`), move straight to done.
+video.yaml/types/reel/statuses/review.prompt: Once the newest version is approved on the shelf and the owner stamped `publish`, move to publish.
+video.yaml/types/reel/statuses/review.prompt: Say in chat where the reel is on the shelf, that the owner approves or rejects it there (the review), and that publishing it needs `publish` approval in the issue viewer, the owner's even in YOLO.
+video.yaml/types/reel/statuses/review.prompt: Then end your turn.
+writing.yaml/statuses/editing.prompt: Don't wait or poll: the lead (or the human) relays the request and resumes you once it is approved.
+writing.yaml/statuses/editing.prompt: When the edit is done, say in chat that it needs `review` approval in the issue viewer, then end your turn.
+writing.yaml/statuses/review.prompt: Don't wait or poll: the lead (or the human) relays the request and resumes you once it is approved.
+writing.yaml/statuses/review.prompt: To publish, say in chat that it needs `published` approval in the issue viewer, then end your turn.
+workflow.yaml/statuses/backlog.prompt: Tell the human in chat that this needs `in progress` approval in the issue viewer, then stop and end your turn; continue when the human messages you that it is approved.
+workflow.yaml/statuses/human-testing.prompt: Make sure the manual checks are explicit, minimal, and reproducible; do not ask the human to verify against real projects or data.
+workflow.yaml/statuses/human-testing.prompt: Playtest sessions are your check here (playtest: agents): do not ask the human to run `make playtest`.
+workflow.yaml/statuses/human-testing.prompt: Then ask them to approve `documentation` in the issue viewer, stop and end your turn; continue when the human messages you that it is approved.
+workflow.yaml/statuses/in design.prompt: Then stop and end your turn.
+workflow.yaml/statuses/in design.prompt: When the design is complete, tell the human in chat that it needs approval in the issue viewer: `backlog` to queue it, or `in progress` to start straight away.
+workflow.yaml/statuses/in design.prompt: When the human says it is approved, run `issue-cli context <slug>` and transition to the status in `human_approval`.
+workflow.yaml/statuses/parked.prompt: If you were dispatched onto it, tell the human it is parked (the reason is under ## Parked Record) and end your turn.
+workflow.yaml/statuses/shipping.prompt: Once your commit is on local main and the Shipping boxes are ticked, move the issue to `done` yourself (`issue-cli transition <slug> --to "done"`); it needs no human approval.
+workflow.yaml/statuses/shipping.prompt: You reach shipping only after the owner has checked your work and approved documentation, so merging into local main is part of your job here: do it without asking first.
+workflow.yaml/systems/API/statuses/in design.prompt: Then stop and end your turn.
+workflow.yaml/systems/API/statuses/in design.prompt: When the design is complete, tell the human in chat that it needs approval in the issue viewer: `backlog` to queue it, or `in progress` to start straight away.
+workflow.yaml/systems/API/statuses/in design.prompt: When the human says it is approved, run `issue-cli context <slug>` and transition to the status in `human_approval`.
+workflow.yaml/systems/CLI/statuses/in design.prompt: Then stop and end your turn.
+workflow.yaml/systems/CLI/statuses/in design.prompt: When the design is complete, tell the human in chat that it needs approval in the issue viewer: `backlog` to queue it, or `in progress` to start straight away.
+workflow.yaml/systems/CLI/statuses/in design.prompt: When the human says it is approved, run `issue-cli context <slug>` and transition to the status in `human_approval`.
+workflow.yaml/systems/Factory/statuses/in design.prompt: Then stop and end your turn.
+workflow.yaml/systems/Factory/statuses/in design.prompt: When the design is complete, tell the human in chat that it needs approval in the issue viewer: `backlog` to queue it, or `in progress` to start straight away.
+workflow.yaml/systems/Factory/statuses/in design.prompt: When the human says it is approved, run `issue-cli context <slug>` and transition to the status in `human_approval`.
+workflow.yaml/systems/UI/statuses/in design.prompt: If the direction is unclear, ask the human what to compare before building.
+workflow.yaml/systems/UI/statuses/in design.prompt: Then stop and end your turn.
+workflow.yaml/systems/UI/statuses/in design.prompt: When the design is complete, tell the human in chat that it needs approval in the issue viewer: `backlog` to queue it, or `in progress` to start straight away.
+workflow.yaml/systems/UI/statuses/in design.prompt: When the human says it is approved, run `issue-cli context <slug>` and transition to the status in `human_approval`.
+workflow.yaml/systems/Workflow/statuses/in design.prompt: Then stop and end your turn.
+workflow.yaml/systems/Workflow/statuses/in design.prompt: When the design is complete, tell the human in chat that it needs approval in the issue viewer: `backlog` to queue it, or `in progress` to start straight away.
+workflow.yaml/systems/Workflow/statuses/in design.prompt: When the human says it is approved, run `issue-cli context <slug>` and transition to the status in `human_approval`.
+workflow.yaml/types/bugfix/statuses/idea.prompt: Then say in chat that it needs `in progress` approval in the issue viewer, and end your turn; the lead (or the human) resumes you once it is approved.
+workflow.yaml/types/bugfix/statuses/in progress.prompt: If the fix changes behaviour the design decided, say in chat that the type should change to feature (in the issue viewer) and end your turn.
+workflow.yaml/types/docs/statuses/in progress.prompt: If it turns out to need a code change, say in chat that the type should change to tweak or feature (in the issue viewer) and end your turn.
+workflow.yaml/types/epic/statuses/in progress.prompt: It closes when every child is done or parked ("close?" on the Epics card) and every box of its own is ticked but the owner's, on the human's approval; when a decision changes what a box says, edit it with `issue-cli check-edit`.
+workflow.yaml/types/report/statuses/human-testing.prompt: Owner review: the owner reads the report on the issue page (its shelf row) and approves or rejects it on the shelf.
+workflow.yaml/types/report/statuses/human-testing.prompt: Tell the human in chat that the report waits for them and that `done` needs their approval in the issue viewer, then stop and end your turn.
+workflow.yaml/types/report/statuses/idea.prompt: Say in chat that it needs `in progress` approval in the issue viewer, then end your turn; the lead (or the human) resumes you once it is approved.
+workflow.yaml/types/report/statuses/in progress.prompt: If it turns out the work is a code or docs change, say in chat that the type should change to feature, tweak or docs (in the issue viewer) and end your turn.
+workflow.yaml/types/tweak/statuses/in progress.prompt: If it turns out to need new behaviour or a design decision, say in chat that the type should change to feature (in the issue viewer) and end your turn.

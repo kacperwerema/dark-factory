@@ -1,0 +1,12 @@
+ ▐▛███▛█   Claude Code v2.1.318
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /Users/me/Repo/x
+
+⏺ The payments page draft is in docs/payments.md; the sandbox steps follow.
+
+✻ Worked for 9m 40s · done 11:20 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

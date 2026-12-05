@@ -80,11 +80,8 @@ func threadPlace(t *outputs.Thread, doc outputs.Doc, ok bool, version int) strin
 func runOutputComments(ctx *Context, args []string) error {
 	fs := newFlagSet("output comments", ctx)
 	all := fs.Bool("all", false, "also list resolved threads")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli output comments <id> [--all]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli output comments <id> [--all]"}
 	}
 	p := ctx.Project
 	list, _ := outputs.Load(p)
@@ -140,6 +137,9 @@ func runOutputComments(ctx *Context, args []string) error {
 	fmt.Fprintf(ctx.Stdout, "\nAnswer a thread: issue-cli output reply %s <thread> --text \"...\"\n", shortID(o.ID))
 	if o.File != "" && o.State != outputs.StatePublished {
 		fmt.Fprintf(ctx.Stdout, "Add the version that answers them: issue-cli output revise %s --file <file> --note \"...\"\n", shortID(o.ID))
+		if o.IsMarkdown() {
+			fmt.Fprintf(ctx.Stdout, "Only a new section at its end: issue-cli output revise %s --append-section \"<heading>\" --body-file <file|->\n", shortID(o.ID))
+		}
 	}
 	fmt.Fprintf(ctx.Stdout, "Page: %s\n", readerURL(p, o))
 	return nil
@@ -148,11 +148,12 @@ func runOutputComments(ctx *Context, args []string) error {
 func runOutputReply(ctx *Context, args []string) error {
 	fs := newFlagSet("output reply", ctx)
 	text := fs.String("text", "", "the answer (required)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	usage := &usageError{msg: `usage: issue-cli output reply <id> <thread> --text "..."`}
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(2, usage)); err != nil {
 		return err
 	}
-	if fs.NArg() != 2 || strings.TrimSpace(*text) == "" {
-		return &usageError{msg: `usage: issue-cli output reply <id> <thread> --text "..."`}
+	if strings.TrimSpace(*text) == "" {
+		return usage
 	}
 	p := ctx.Project
 	list, _ := outputs.Load(p)
@@ -177,19 +178,37 @@ func runOutputReply(ctx *Context, args []string) error {
 	return nil
 }
 
+const outputReviseUsage = `usage: issue-cli output revise <id> --file <new version> [--note "..."]
+       issue-cli output revise <id> --append-section "<heading>" (--body "..." | --body-file <file|->) [--note "..."]`
+
 func runOutputRevise(ctx *Context, args []string) error {
 	fs := newFlagSet("output revise", ctx)
-	file := fs.String("file", "", "the new version (required)")
+	file := fs.String("file", "", "the new version, the whole file")
+	section := fs.String("append-section", "", "instead of --file: a new section's heading, added at the end of the newest version")
+	body := fs.String("body", "", "the new section's text")
+	bodyFile := fs.String("body-file", "", "read the new section's text from a file (or - for stdin); avoids shell mangling")
 	note := fs.String("note", "", "what changed")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: outputReviseUsage})); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 || strings.TrimSpace(*file) == "" {
-		return &usageError{msg: `usage: issue-cli output revise <id> --file <new version> [--note "..."]`}
+	appending := strings.TrimSpace(*section) != ""
+	bodySet, bodyFileSet := flagWasSet(fs, "body"), flagWasSet(fs, "body-file")
+	if appending == (strings.TrimSpace(*file) != "") || appending != (bodySet || bodyFileSet) {
+		return &usageError{msg: outputReviseUsage}
+	}
+	text, err := resolveBodyInput(ctx, normalizeEscapedText(*body), bodySet, *bodyFile, bodyFileSet)
+	if err != nil {
+		return err
 	}
 	p := ctx.Project
 	issues, _ := tracker.LoadIssues(p.IssueDir)
-	o, err := outputs.Revise(p, fs.Arg(0), *file, normalizeEscapedText(*note), whoAmI(p, issues).sender(), ctx.now())
+	by, what := whoAmI(p, issues).sender(), normalizeEscapedText(*note)
+	var o *outputs.Output
+	if appending {
+		o, err = outputs.AppendSection(p, fs.Arg(0), *section, text, what, by, ctx.now())
+	} else {
+		o, err = outputs.Revise(p, fs.Arg(0), *file, what, by, ctx.now())
+	}
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -37,6 +38,8 @@ type Post struct {
 // Result is what a publish did.
 type Result struct {
 	ID, URL string
+	// Scheduled is when a scheduled post goes out (Facebook's --schedule).
+	Scheduled time.Time
 	// Notes are things the owner still does by hand (an AI label the API
 	// can't set, a private TikTok post).
 	Notes []string
@@ -70,15 +73,15 @@ func Problems(platform string, p Post, account map[string]string) []string {
 		}
 	}
 	n := utf8.RuneCountInString(p.Caption)
-	switch platform {
-	case InstagramReels:
+	switch Network(platform) {
+	case Instagram:
 		if n > InstagramCaptionMax {
 			out = append(out, fmt.Sprintf("the caption has %d characters (Instagram: at most %d)", n, InstagramCaptionMax))
 		}
 		if h := len(hashtag.FindAllString(p.Caption, -1)); h > InstagramHashtagsMax {
 			out = append(out, fmt.Sprintf("the caption has %d hashtags (Instagram: at most %d)", h, InstagramHashtagsMax))
 		}
-	case FacebookReels:
+	case Facebook:
 		if strings.TrimSpace(p.Caption) == "" {
 			out = append(out, "no caption (--caption-file)")
 		}
@@ -109,10 +112,10 @@ func (c *Client) Publish(ctx context.Context, p Post) (Result, error) {
 	if probs := Problems(c.Platform, p, c.Account); len(probs) > 0 {
 		return Result{}, fmt.Errorf("%s: not sent: %s", c.Platform, strings.Join(probs, "; "))
 	}
-	switch c.Platform {
-	case InstagramReels:
+	switch Network(c.Platform) {
+	case Instagram:
 		return c.publishInstagram(ctx, p)
-	case FacebookReels:
+	case Facebook:
 		return c.publishFacebook(ctx, p)
 	case TikTok:
 		return c.publishTikTok(ctx, p)
@@ -126,8 +129,8 @@ func (c *Client) Publish(ctx context.Context, p Post) (Result, error) {
 // quota, TikTok's creator_info (what the account may post now). Each line
 // says what it found; an error is a call that failed.
 func (c *Client) Preflight(ctx context.Context, p Post) ([]string, error) {
-	switch c.Platform {
-	case InstagramReels:
+	switch Network(c.Platform) {
+	case Instagram:
 		q, err := c.instagramQuota(ctx)
 		if err != nil {
 			return nil, err

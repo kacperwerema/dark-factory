@@ -174,7 +174,7 @@ func TestEmbeddedFilesOfThisRepo(t *testing.T) {
 	}
 	for _, tt := range []struct{ dir, file string }{
 		{"internal/checks", "lib.sh"},
-		{"internal/viewer", "templates/detail.html"},
+		{"internal/viewer", "templates/station.html"},
 		{"internal/viewer", "static/workshop.css"},
 		{"cmd/issue-cli", "CHANGELOG.md"},
 		{"cmd/issue-cli/templates", "workflow/development.yaml"},
@@ -233,6 +233,18 @@ func TestBuildStaleCommit(t *testing.T) {
 	}
 	if !strings.HasPrefix(s.What, "commit ") || !s.Changed.Equal(buildNoon.Add(2*time.Hour)) {
 		t.Fatalf("got %+v", s)
+	}
+
+	// A commit of only the files left out is no change; the one before it is.
+	writeAt(t, filepath.Join(root, "cmd", "notes.md"), buildNoon.Add(3*time.Hour))
+	commit(buildNoon.Add(3*time.Hour), "notes")
+	s, err = BuildStale(root, build, "cmd/notes.md")
+	if err != nil || s == nil || !s.Changed.Equal(buildNoon.Add(2*time.Hour)) {
+		t.Fatalf("notes left out: %+v, %v", s, err)
+	}
+	// Nothing embeds the notes either: no build holds them, counted or not.
+	if s, err = BuildStale(root, build); err != nil || s == nil || !s.Changed.Equal(buildNoon.Add(2*time.Hour)) {
+		t.Fatalf("notes not left out: %+v, %v", s, err)
 	}
 }
 

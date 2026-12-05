@@ -3,6 +3,7 @@ package health
 import (
 	"fmt"
 	"math"
+	"sort"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/period"
@@ -27,6 +28,14 @@ const minCoverage = 0.5
 // TrendDays is how far back the trend components compare.
 const TrendDays = 30
 
+// WindowDays is how many days of snapshots unit_cost_trend takes the median
+// of, on each side: the last WindowDays, and WindowDays centred on
+// TrendDays ago.
+const WindowDays = 7
+
+// halfWindow is half of WindowDays.
+const halfWindow = WindowDays * 12 * time.Hour
+
 // Component is one part of the derived score.
 type Component struct {
 	Name   string
@@ -43,7 +52,17 @@ type Component struct {
 	// row, not in the coverage), so a project it doesn't apply to keeps its
 	// score. The departments component is optional.
 	Optional bool
-	measure  func(cur, past *Snapshot) (float64, bool)
+	measure  func(in trendInput) (float64, bool)
+}
+
+// trendInput is what a component measures: the snapshot, the one 30 days
+// before (nil when there is none) and the two windows unit_cost_trend
+// compares (docs/workbench-files.md, "Scores").
+type trendInput struct {
+	cur, past *Snapshot
+	// recent is the snapshots of the last WindowDays, cur included; base
+	// those of the WindowDays around TrendDays ago.
+	recent, base []*Snapshot
 }
 
 // DefaultComponents is the score with its defaults, in display order.
@@ -51,8 +70,8 @@ func DefaultComponents() []Component {
 	return []Component{
 		{Name: "unit_wait", Help: "Unit suite wall time, best of the last 5 CI runs", Good: 60, Bad: 240, Weight: 20, Unit: UnitSeconds,
 			Missing: "no unit results from local CI (ci.run results:)", measure: unitWait},
-		{Name: "unit_cost_trend", Help: "Mean time per unit test vs 30 days ago", Good: 0.10, Bad: 1.00, Weight: 10, Unit: "change",
-			Missing: "needs unit results from 30 days ago", measure: change("tests.per_test_ms", "kind", "unit", "stat", "mean")},
+		{Name: "unit_cost_trend", Help: "Mean time per unit test, median of runs under the core count: last 7 days vs 7 days around 30 days ago", Good: 0.10, Bad: 1.00, Weight: 10, Unit: "change",
+			Missing: "needs unit results of runs under the core count from about 30 days ago (7 days around it)", measure: unitCostTrend},
 		{Name: "e2e_wait", Help: "E2E suite wall time (CI run under 14 days old, else the estimate)", Good: 600, Bad: 2400, Weight: 10, Unit: UnitSeconds,
 			Missing: "no e2e run in local CI (issue-cli ci run --tier slow) and no estimate", measure: e2eWait},
 		{Name: "e2e_coverage", Help: "Done work (90 days) in systems with a playtest session", Good: 0.9, Bad: 0.5, Weight: 10, Unit: UnitShare,
@@ -109,15 +128,25 @@ func (c Component) Sub(v float64) float64 {
 }
 
 // Derive computes the score rows for cur. past is the newest snapshot at or
-// before 30 days earlier (nil when there is none).
+// before 30 days earlier (nil when there is none); it is also the only
+// snapshot of unit_cost_trend's baseline window, and cur the only one of its
+// recent window (deriveInto reads the windows from disk).
 func Derive(cur, past *Snapshot, comps []Component) []Metric {
+	in := trendInput{cur: cur, past: past, recent: []*Snapshot{cur}}
+	if past != nil {
+		in.base = []*Snapshot{past}
+	}
+	return derive(in, comps)
+}
+
+func derive(in trendInput, comps []Component) []Metric {
 	var out []Metric
 	total, withData, sum := 0.0, 0.0, 0.0
 	for _, c := range comps {
 		if c.Weight <= 0 {
 			continue
 		}
-		v, ok := c.measure(cur, past)
+		v, ok := c.measure(in)
 		if !ok && c.Optional {
 			continue
 		}
@@ -145,10 +174,18 @@ func Derive(cur, past *Snapshot, comps []Component) []Metric {
 	return out
 }
 
-// deriveInto adds the score rows to snap, from the snapshot 30 days before.
+// deriveInto adds the score rows to snap, from the snapshot 30 days before
+// and, for unit_cost_trend, the snapshots of the last WindowDays (snap
+// included) and of the WindowDays around 30 days ago.
 func deriveInto(env Env, snap *Snapshot) {
-	past := Before(env.Root, env.Now.AddDate(0, 0, -TrendDays))
-	rows := Derive(snap, past, Components(env.Config))
+	then := env.Now.AddDate(0, 0, -TrendDays)
+	in := trendInput{
+		cur:    snap,
+		past:   Before(env.Root, then),
+		recent: append(rangeBefore(env.Root, env.Now.AddDate(0, 0, -WindowDays), env.Now), snap),
+		base:   Range(env.Root, then.Add(-halfWindow), then.Add(halfWindow)),
+	}
+	rows := derive(in, Components(env.Config))
 	if len(rows) == 0 {
 		return
 	}
@@ -167,10 +204,11 @@ const WaitsMetric = "score.component.waits_days"
 // unitTrendRow is the row unit_cost_trend compares against the past.
 var unitTrendRow = map[string]string{"kind": "unit", "stat": "mean"}
 
-// trendWaits says when unit_cost_trend will have data: TrendDays after the
-// oldest snapshot on disk (or this one) with unit results. Nothing when it
-// has data already, when no snapshot has unit results, or when that day has
-// come (the gap is then elsewhere: Missing says it).
+// trendWaits says when unit_cost_trend will have data: when the oldest
+// snapshot on disk (or this one) with unit results of a run under the core
+// count enters the baseline window, TrendDays less half of WindowDays after
+// it. Nothing when it has data already, when no snapshot has such results,
+// or when that day has come (the gap is then elsewhere: Missing says it).
 func trendWaits(env Env, snap *Snapshot, rows []Metric) []Metric {
 	const comp = "unit_cost_trend"
 	for _, m := range rows {
@@ -178,33 +216,88 @@ func trendWaits(env Env, snap *Snapshot, rows []Metric) []Metric {
 			return nil
 		}
 	}
-	oldest, ok := oldestWith(env.Root, "tests.per_test_ms", unitTrendRow)
+	oldest, ok := oldestUnloaded(env.Root)
 	if !ok {
-		if _, has := snap.Value("tests.per_test_ms", unitTrendRow); !has {
+		if _, has := unloadedMean(snap); !has {
 			return nil
 		}
 		oldest = env.Now
 	}
-	from := oldest.AddDate(0, 0, TrendDays)
+	from := oldest.AddDate(0, 0, TrendDays).Add(-halfWindow)
 	days := calendarDays(env.Now, from)
 	if days <= 0 {
 		return nil
 	}
-	why := fmt.Sprintf("needs unit results from %d days ago: the oldest snapshot with them is from %s, so it has data from %s (%d days)",
+	why := fmt.Sprintf("needs unit results of runs under the core count from about %d days ago: the oldest snapshot with them is from %s, so it has data from %s (%d days)",
 		TrendDays, period.DayKey(oldest.Local()), period.DayKey(from.Local()), days)
 	return []Metric{{Name: WaitsMetric, Labels: map[string]string{"component": comp}, Value: float64(days), Unit: UnitCount, Help: why}}
 }
 
-// oldestWith is the time of the oldest readable snapshot that has the row.
-func oldestWith(root, metric string, labels map[string]string) (time.Time, bool) {
+// oldestUnloaded is the time of the oldest readable snapshot whose unit run
+// has a mean and a load reading below its core count.
+func oldestUnloaded(root string) (time.Time, bool) {
 	for _, st := range list(root) {
 		if s := readCached(st.path); s != nil {
-			if _, ok := s.Value(metric, labels); ok {
+			if _, ok := unloadedMean(s); ok {
 				return st.at, true
 			}
 		}
 	}
 	return time.Time{}, false
+}
+
+// rangeBefore is Range(root, from, to) without the snapshots taken at to:
+// deriveInto adds the one it is deriving itself.
+func rangeBefore(root string, from, to time.Time) []*Snapshot {
+	return Range(root, from, to.Add(-time.Nanosecond))
+}
+
+// unloadedMean is s's mean per unit test when its run's load was read and
+// was below its core count. A snapshot without a load reading (taken before
+// local CI recorded it, 2026-11-17) or under load has none.
+func unloadedMean(s *Snapshot) (float64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	k := map[string]string{"kind": "unit"}
+	load, ok1 := s.Value("tests.load", k)
+	cores, ok2 := s.Value("tests.cores", k)
+	if !ok1 || !ok2 || cores <= 0 || load >= cores {
+		return 0, false
+	}
+	v, ok := s.Value("tests.per_test_ms", unitTrendRow)
+	return v, ok && v > 0
+}
+
+// medianUnloaded is the median of unloadedMean over snaps.
+func medianUnloaded(snaps []*Snapshot) (float64, bool) {
+	var vs []float64
+	for _, s := range snaps {
+		if v, ok := unloadedMean(s); ok {
+			vs = append(vs, v)
+		}
+	}
+	if len(vs) == 0 {
+		return 0, false
+	}
+	sort.Float64s(vs)
+	n := len(vs)
+	if n%2 == 1 {
+		return vs[n/2], true
+	}
+	return (vs[n/2-1] + vs[n/2]) / 2, true
+}
+
+// unitCostTrend is the change of the median mean per unit test over the
+// recent window against the baseline window, both from runs under the core
+// count only.
+func unitCostTrend(in trendInput) (float64, bool) {
+	now, ok1 := medianUnloaded(in.recent)
+	then, ok2 := medianUnloaded(in.base)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return now/then - 1, true
 }
 
 // calendarDays is how many local calendar days to's date is after from's.
@@ -238,26 +331,10 @@ func band(unit string) *Band {
 }
 
 // row reads one metric with the given label pairs.
-func row(name string, kv ...string) func(cur, past *Snapshot) (float64, bool) {
+func row(name string, kv ...string) func(in trendInput) (float64, bool) {
 	labels := pairs(kv)
-	return func(cur, _ *Snapshot) (float64, bool) {
-		return cur.Value(name, labels)
-	}
-}
-
-// change is the relative change of a metric against the past snapshot.
-func change(name string, kv ...string) func(cur, past *Snapshot) (float64, bool) {
-	labels := pairs(kv)
-	return func(cur, past *Snapshot) (float64, bool) {
-		if past == nil {
-			return 0, false
-		}
-		now, ok1 := cur.Value(name, labels)
-		then, ok2 := past.Value(name, labels)
-		if !ok1 || !ok2 || then <= 0 {
-			return 0, false
-		}
-		return now/then - 1, true
+	return func(in trendInput) (float64, bool) {
+		return in.cur.Value(name, labels)
 	}
 }
 
@@ -275,7 +352,8 @@ func pairs(kv []string) map[string]string {
 // unitWait is the best unit wall of the recent CI runs
 // (tests.wall_seconds_best); a snapshot taken before that row existed
 // falls back to its one run's wall.
-func unitWait(cur, _ *Snapshot) (float64, bool) {
+func unitWait(in trendInput) (float64, bool) {
+	cur := in.cur
 	if v, ok := cur.Value("tests.wall_seconds_best", map[string]string{"kind": "unit", "window": bestWindow}); ok {
 		return v, true
 	}
@@ -284,7 +362,8 @@ func unitWait(cur, _ *Snapshot) (float64, bool) {
 
 // e2eWait is the e2e wall from a CI run at most 14 days old, else the
 // telemetry estimate.
-func e2eWait(cur, _ *Snapshot) (float64, bool) {
+func e2eWait(in trendInput) (float64, bool) {
+	cur := in.cur
 	k := map[string]string{"kind": "e2e"}
 	if age, ok := cur.Value("tests.run_age_days", k); ok && age <= 14 {
 		if v, ok := cur.Value("tests.wall_seconds", k); ok {
@@ -297,7 +376,8 @@ func e2eWait(cur, _ *Snapshot) (float64, bool) {
 // testBalance is the change in codebase.test_ratio over 30 days, from the
 // past snapshot or, without one, from the 30-day growth rows. A rise counts
 // as zero: only code outgrowing its tests is penalised.
-func testBalance(cur, past *Snapshot) (float64, bool) {
+func testBalance(in trendInput) (float64, bool) {
+	cur, past := in.cur, in.past
 	now, ok := cur.Value("codebase.test_ratio", nil)
 	if !ok {
 		return 0, false

@@ -15,11 +15,8 @@ import (
 // system) and capped, so a 700-issue project still fits on one screen.
 // Lists show this many rows, then "+K more" opens the rest in place.
 const (
-	capNeeds          = 5  // Needs you, per kind
-	capWorking        = 8  // Working on rows
 	capChips          = 6  // agents on issues not yet in progress
 	capNext           = 5  // backlog, parked
-	capOpenInline     = 5  // release-wait open list shown unfolded up to this
 	capOpen           = 10 // release-wait open list, inside its fold
 	capUnreleased     = 5  // ## Unreleased entries
 	capVersions       = 8  // Versions card
@@ -423,25 +420,20 @@ func inlineMarkdown(text string) template.HTML {
 	return template.HTML(html)
 }
 
-// StatusCaps are the caps above, for the template's head/rest splits.
+// StatusCaps are the caps the Report's release and build cards split at.
 type StatusCaps struct {
-	Needs, Working, Chips, Next, OpenInline, Open, Unreleased, Versions, AreaEpics, ShippedItems, MilestoneAreas int
+	Open, Unreleased int
 }
 
-// Cap is the page's list caps.
+// Cap is the cards' list caps.
 func (m *StatusModel) Cap() StatusCaps {
-	return StatusCaps{
-		Needs: capNeeds, Working: capWorking, Chips: capChips, Next: capNext,
-		OpenInline: capOpenInline, Open: capOpen, Unreleased: capUnreleased,
-		Versions: capVersions, AreaEpics: capAreaEpics, ShippedItems: capShippedItems,
-		MilestoneAreas: capMilestoneAreas,
-	}
+	return StatusCaps{Open: capOpen, Unreleased: capUnreleased}
 }
 
 // All is every epic in the panel.
 func (p EpicsPanel) All() int { return p.Active + p.NotStarted }
 
-// CurrentPanel is the panel shown first.
+// CurrentPanel is the current version's panel, the one status.md lists.
 func (ev EpicsView) CurrentPanel() *EpicsPanel {
 	for i := range ev.Panels {
 		if ev.Panels[i].Key == ev.Current {
@@ -449,82 +441,6 @@ func (ev EpicsView) CurrentPanel() *EpicsPanel {
 		}
 	}
 	return nil
-}
-
-// The top row's tiles show one line each; the full card opens over the page.
-
-// NeedsSummary is the Needs you tile's line: "7 to approve · 1 question".
-func (m *StatusModel) NeedsSummary() string {
-	var parts []string
-	named := 0
-	if m.CI.Red() {
-		parts = append(parts, "local CI red")
-		named++
-	}
-	for _, k := range []struct{ kind, label string }{{"gate", "to approve"}, {"playtest", "to playtest"}, {"checks", "to check"}, {"question", "question"}, {"clarify", "clarify round"}} {
-		if n := len(m.WaitingOf(k.kind)); n > 0 {
-			label := k.label
-			if (k.kind == "question" || k.kind == "clarify") && n > 1 {
-				label += "s"
-			}
-			parts = append(parts, fmt.Sprintf("%d %s", n, label))
-			named += n
-		}
-	}
-	if more := m.WaitingCount() - named; more > 0 {
-		parts = append(parts, fmt.Sprintf("%d more", more))
-	}
-	if len(parts) == 0 {
-		return "Nothing waits on you"
-	}
-	return strings.Join(parts, " · ")
-}
-
-// WorkingSummary is the Working on tile's line: "3 agents working · 9
-// without an agent · lead not running".
-func (m *StatusModel) WorkingSummary() string {
-	if len(m.Active) == 0 && m.LeadName == "" {
-		return "Nothing in flight"
-	}
-	counts := map[string]int{}
-	var order []string
-	for _, r := range m.Active {
-		state := r.Agent
-		if state == "" {
-			state = "no agent"
-		}
-		if counts[state] == 0 {
-			order = append(order, state)
-		}
-		counts[state]++
-	}
-	var parts []string
-	for _, s := range order {
-		if s == "no agent" {
-			parts = append(parts, fmt.Sprintf("%d without an agent", counts[s]))
-			continue
-		}
-		parts = append(parts, plural(counts[s], "agent", "agents")+" "+s)
-	}
-	if m.LeadName != "" {
-		if m.LeadState == "live" {
-			parts = append(parts, "CEO live")
-		} else {
-			parts = append(parts, "CEO not running")
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
-// NextSummary is the What's next tile's line: the CEO's list, or the
-// backlog and parked counts.
-func (m *StatusModel) NextSummary() string {
-	var parts []string
-	if m.Next.Found {
-		parts = append(parts, "the CEO's ## Next")
-	}
-	parts = append(parts, fmt.Sprintf("%d backlog", len(m.Backlog)), fmt.Sprintf("%d parked", len(m.Parked)))
-	return strings.Join(parts, " · ")
 }
 
 // openElsewhere counts kids still open outside version and names their

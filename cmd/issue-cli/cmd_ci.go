@@ -140,13 +140,31 @@ func runCIStatus(ctx *Context, args []string) error {
 		if s := ci.SlowestStepLine(runs); s != "" {
 			out["slowest_step"] = s
 		}
+		times := map[string]string{}
+		for _, name := range st.TierNames() {
+			if s := ci.TierTimesLine(name, ci.RecentRuns(root, 0)); s != "" {
+				times[name] = s
+			}
+		}
+		if len(times) > 0 {
+			out["tier_times"] = times
+		}
 		return writeJSON(ctx.Stdout, out)
 	}
 	fmt.Fprintln(ctx.Stdout, line)
 	// Every tier with a run gets its line, so a red slow tier shows without
 	// --tier; --tier names one that has no run yet.
+	// Each tier's line is followed by its commands' times in its newest run,
+	// read from every kept run: the five recent ones are mostly default-tier.
+	var allRuns []ci.Run
+	if len(st.TierNames()) > 0 {
+		allRuns = ci.RecentRuns(root, 0)
+	}
 	for _, name := range st.TierNames() {
 		fmt.Fprintln(ctx.Stdout, ci.TierLine(name, st.Tiers[name], branch, ctx.now()))
+		if s := ci.TierTimesLine(name, allRuns); s != "" {
+			fmt.Fprintln(ctx.Stdout, s)
+		}
 	}
 	if *tierFlag != "" {
 		if _, ok := st.Tier(*tierFlag); !ok {
@@ -224,7 +242,7 @@ func runCIRun(ctx *Context, args []string) error {
 		return errors.New(ciNotConfigured)
 	}
 	root := ciRoot(proj)
-	if lock, alive := ci.ReadLock(root); alive {
+	if lock, alive := ci.ReadLock(root); alive && lock.Tier != ci.ReleaseTier {
 		fmt.Fprintf(ctx.Stdout, "already running at %s (pid %d); it tests the newest head when done\n", gitdir.ShortSHA(lock.Sha), lock.PID)
 		return nil
 	}
@@ -248,6 +266,10 @@ func runCIRun(ctx *Context, args []string) error {
 	if ctx.JSONOutput {
 		out = ctx.Stderr
 	}
+	// Each command runs in a session of its own, which a signal to ci run
+	// (its tmux window closed, a kill) never reaches; the lock names this
+	// process, so the next run finds it dead and goes ahead.
+	defer stopChildrenOnSignal(&ci.Children, time.Second, func() {})()
 	runs, held, err := ci.Execute(ci.Options{
 		Root:         root,
 		Config:       wf.CI,

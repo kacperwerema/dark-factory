@@ -1,0 +1,25 @@
+statuses:
+  - {name: "idea", description: "A thought"}
+  - {name: "in progress", description: "Being built"}
+  - {name: "done", description: "Finished"}
+
+transitions:
+  - {from: "idea", to: "in progress"}
+  - {from: "in progress", to: "done"}
+
+project_actions:
+  - id: "triage-backlog"
+    label: "Triage backlog"
+    agent: "claude"
+    prompt: |
+      Review every issue in the {{project}} backlog.
+  - id: "stock-check"
+    label: "Stock check of every shelf in the depot, with a label long enough to be cut on a phone"
+    agent: "not a command"
+    prompt: |
+      Count the shelves.
+  - id: "count-crates"
+    label: "Count crates"
+    agent: "true"
+    prompt: |
+      Count the crates in {{project}}.

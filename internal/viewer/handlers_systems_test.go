@@ -1,8 +1,6 @@
 package viewer
 
 import (
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,121 +116,6 @@ func assertContains(t *testing.T, page string, want ...string) {
 	}
 }
 
-func TestSystemsIndex_CardsMostOpenFirst(t *testing.T) {
-	f := setupSystemsProject(t)
-	noBranches(t)
-	ts := newTestServer(t, []tracker.Project{f.proj})
-	defer ts.Close()
-
-	page := pageGet(t, ts.URL+"/p/rd/systems?classic=1")
-	assertContains(t, page,
-		`data-testid="systems.card.ai"`, `data-testid="systems.card.sim"`,
-		"How teams choose plays", "docs/ai/play-calls.md", "Play calls · 1 of 2 done",
-		"11 open · 2 done · 1 obsolete", // "ai" and "AI" are one system
-		`data-testid="systems.nosystem"`, "No system: 1 open, 0 done",
-	)
-	if strings.Index(page, "systems.card.ai") > strings.Index(page, "systems.card.sim") {
-		t.Error("AI (11 open) should come before Sim (2 open)")
-	}
-	assertContains(t, page, `data-testid="nav.tab.systems"`, `aria-current="page"`, `data-testid="nav.panel.system.ai"`, `data-testid="nav.panel.family.play_calls"`)
-}
-
-func TestSystemPage_Configured(t *testing.T) {
-	f := setupSystemsProject(t)
-	noBranches(t)
-	ts := newTestServer(t, []tracker.Project{f.proj})
-	defer ts.Close()
-
-	page := pageGet(t, ts.URL+"/p/rd/systems/AI?classic=1")
-	assertContains(t, page,
-		`data-testid="system.summary"`, "How teams choose plays",
-		"11 open · 2 done · 1 obsolete",
-		"Play calls · 1 of 2 done",
-		"workflow.yaml › workbench.systems.AI",
-		`Open on <a href="/p/rd/hall">Board</a>`, `href="/p/rd/decisions?system=AI"`,
-		// furthest along first: the testing child before the in-progress umbrella
-		"system.issue.ai/caller-fit",
-		"epic · 1/2",
-		"3 idea, 2 done and 1 obsolete not shown", "All 14 in the list",
-		// families and the derived epic from another system
-		`data-testid="system.family.play_calls"`, `data-testid="system.epic.sim/siege"`,
-		"The epic has 2 children in 2 systems (0 of 2 done); 1 of them are AI.",
-		// design doc: the section citing replaced D-1 is stale
-		`data-testid="system.doc.section.shouts_and_tempo" data-state="stale"`,
-		"cites D-1, replaced by D-2",
-		`href="/p/rd/docs/ai/play-calls#shouts-and-tempo"`,
-		`data-testid="system.doc.section.rules" data-state="current"`,
-		// decisions, newest first, bold kept
-		`data-testid="system.decision.d-2"`, "replaces D-1", "<strong>tempo</strong>",
-		// balance notes from the typed comment
-		`data-testid="system.balance"`, "dominant-plays", "one card per book dominates",
-	)
-	if strings.Index(page, "system.issue.ai/caller-fit") > strings.Index(page, "system.issue.ai/play-calls") {
-		t.Error("testing should rank before in progress")
-	}
-	if strings.Contains(page, `data-testid="system.hint"`) {
-		t.Error("a configured system shows the config hint")
-	}
-}
-
-func TestSystemPage_Family(t *testing.T) {
-	f := setupSystemsProject(t)
-	noBranches(t)
-	ts := newTestServer(t, []tracker.Project{f.proj})
-	defer ts.Close()
-
-	page := pageGet(t, ts.URL+"/p/rd/systems/ai/play%20CALLS?classic=1")
-	assertContains(t, page,
-		`<a href="/p/rd/systems/AI">AI</a> / Play calls`,
-		"Calls per stage", "1 open · 1 done", "umbrella · 1 of 2 done",
-		"system.issue.ai/caller-fit", "system.issue.ai/call-modal",
-		"(the system's)", `data-testid="nav.panel.family.play_calls"`,
-	)
-	if strings.Contains(page, "system.issue.ai/idea-a") {
-		t.Error("a family page lists issues outside the umbrella")
-	}
-}
-
-func TestSystemPage_Unconfigured(t *testing.T) {
-	f := setupSystemsProject(t)
-	noBranches(t)
-	ts := newTestServer(t, []tracker.Project{f.proj})
-	defer ts.Close()
-
-	page := pageGet(t, ts.URL+"/p/rd/systems/Sim?classic=1")
-	assertContains(t, page,
-		`data-testid="system.hint"`, "workbench.systems.Sim",
-		"Epics with issues here", `data-testid="system.epic.sim/siege"`,
-		"1 Sim issue keeps a <code>## Decisions</code> section",
-	)
-	for _, absent := range []string{`data-testid="system.doc"`, `data-testid="system.balance"`, `data-testid="system.summary"`} {
-		if strings.Contains(page, absent) {
-			t.Errorf("unconfigured page shows %s", absent)
-		}
-	}
-}
-
-func TestSystemPage_UnknownIs404(t *testing.T) {
-	f := setupSystemsProject(t)
-	ts := newTestServer(t, []tracker.Project{f.proj})
-	defer ts.Close()
-
-	for _, path := range []string{"/p/rd/systems/Nope", "/p/rd/systems/AI/Nope", "/p/rd/systems/AI/Play%20calls/x"} {
-		resp, err := http.Get(ts.URL + path + "?classic=1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Errorf("GET %s = %d, want 404", path, resp.StatusCode)
-		}
-		if !strings.Contains(string(body), `data-testid="systems.notfound"`) || !strings.Contains(string(body), `systems.card.ai`) {
-			t.Errorf("GET %s: 404 page should name the miss and list the systems", path)
-		}
-	}
-}
-
 func TestSidebar_SystemsEntryVisibility(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "workflow.yaml"), []byte("statuses:\n  - name: idea\n  - name: done\n"), 0644); err != nil {
@@ -243,12 +126,12 @@ func TestSidebar_SystemsEntryVisibility(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	if page := pageGet(t, ts.URL+"/p/pl/board?classic=1"); strings.Contains(page, `data-testid="nav.tab.systems"`) {
+	if page := pageGet(t, ts.URL+"/p/pl/graph"); strings.Contains(page, `data-testid="nav.tab.systems"`) {
 		t.Error("Systems shows for a project whose issues have no system")
 	}
 	writeSystemIssue(t, root, "sys", "With system", "idea", "Core", "", "")
-	page := pageGet(t, ts.URL+"/p/pl/board?classic=1")
-	assertContains(t, page, `data-testid="nav.tab.systems"`, `href="/p/pl/board?classic=1&amp;system=Core"`)
+	page := pageGet(t, ts.URL+"/p/pl/graph")
+	assertContains(t, page, `data-testid="nav.tab.systems"`)
 }
 
 func TestBalance_SystemFilter(t *testing.T) {
@@ -268,7 +151,7 @@ func TestBalance_SystemFilter(t *testing.T) {
 	if strings.Contains(page, "creep-gold") {
 		t.Error("?system=ai shows a Sim note")
 	}
-	sys := pageGet(t, ts.URL+"/p/rd/systems/AI?classic=1")
+	sys := pageGet(t, ts.URL+"/p/rd/systems/AI")
 	assertContains(t, sys, `href="/p/rd/balance?system=AI"`)
 }
 
@@ -363,22 +246,5 @@ func TestDocPanel_BranchEditsSinceMergeBase(t *testing.T) {
 	m := s.docPanel(&f.proj, issues, "/p/rd", "docs/ai/heroes.md", "", index)
 	if !m.Missing || len(m.OnBranches) != 1 || m.OnBranches[0] != "work/ai/caller-fit" {
 		t.Errorf("branch-only doc: missing %v on %v", m.Missing, m.OnBranches)
-	}
-}
-
-func TestSystemPage_MetricPanels(t *testing.T) {
-	r := setupMetricsRepo(t, metricsTestWorkflow)
-	withMockTmuxSessions(t, nil)
-	ts := newTestServer(t, []tracker.Project{r.proj})
-	defer ts.Close()
-
-	page := pageGet(t, ts.URL+"/p/mp/systems/Sim?classic=1")
-	assertContains(t, page, `data-testid="panel.guard_metrics"`, `data-testid="panel.guard_metrics.row.stuck"`, `data-testid="panel.knobs"`)
-	// A system that lists no metrics or knobs gets neither panel (no typed nil
-	// slipping through {{with}}).
-	writeSystemIssue(t, filepath.Dir(r.proj.IssueDir), "economy/shop", "Shop", "idea", "Economy", "", "")
-	other := pageGet(t, ts.URL+"/p/mp/systems/Economy?classic=1")
-	if strings.Contains(other, "panel.guard_metrics") || strings.Contains(other, "panel.knobs") {
-		t.Error("Economy lists no metrics or knobs but shows a panel")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kacperwerema/dark-factory/internal/clilog"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 	"github.com/kacperwerema/dark-factory/internal/tracker/statustest"
 )
@@ -105,5 +106,87 @@ func TestTestingStartFollowsTheVerifyRole(t *testing.T) {
 	rows := []tracker.TransitionStat{{To: statustest.Name(tracker.StatusRoleWork), TS: at.Add(-time.Hour)}, {To: statustest.Name(tracker.StatusRoleVerify), TS: at}}
 	if got := TestingStart(rows, wf); !got.Equal(at) {
 		t.Fatalf("TestingStart = %v", got)
+	}
+}
+
+// A design whose last gate event is a critique run that holds waits on the
+// worker fixing the blocks, not on the owner: the time from the hold to
+// the band's end is rework (working), and the band's Waiting is 0. The
+// same band with a clear or by-hand run keeps the old rule; an approval
+// after the hold does not end it (D-1, D-2 of this issue).
+func TestDesignHeldByCritiqueIsNotWaiting(t *testing.T) {
+	wf := tracker.DefaultWorkflow()
+	if wf.RequiredHumanApproval("in design", "backlog") == "" {
+		t.Fatal("fixture: in design → backlog must need the owner's approval in the bundled workflow")
+	}
+	call := func(min int) Call {
+		c := Call{Record: clilog.Record{TS: at(min).Format(time.RFC3339Nano), Args: []string{"show"}}, Agent: true}
+		c.At = c.Start()
+		return c
+	}
+	base := func(crit []CritiqueRun, approvedAt *time.Time) Sources {
+		return Sources{
+			Dispatches: []time.Time{at(0)},
+			Transitions: []tracker.TransitionStat{
+				{From: "idea", To: "in design", TS: at(5)},
+				{From: "in design", To: "backlog", TS: at(600), ApprovedAt: approvedAt},
+			},
+			// The agent writes the design, runs the critic at 45, then
+			// stops until the lead moves the issue at 600.
+			Calls:     []Call{call(1), call(5), call(12), call(24), call(35), call(46), call(600)},
+			Critiques: crit,
+		}
+	}
+	in := In{Status: "backlog", Now: at(610), WF: wf}
+	design := func(r Result) Band {
+		for _, b := range r.Bands {
+			if b.Status == "in design" {
+				return b
+			}
+		}
+		t.Fatalf("no in design band: %+v", r.Bands)
+		return Band{}
+	}
+	held := CritiqueRun{At: at(45), From: "in design", To: "backlog", Holds: true}
+
+	r := Split(base([]CritiqueRun{held}, nil), in)
+	b := design(r)
+	if b.Waiting != 0 {
+		t.Errorf("held band: Waiting = %v, want 0", b.Waiting)
+	}
+	if want := 555 * time.Minute; b.Rework != want || b.Working < want {
+		t.Errorf("held band: Rework = %v, Working = %v, want rework %v inside working", b.Rework, b.Working, want)
+	}
+	var loop bool
+	for _, l := range r.Loops {
+		if l.From.Equal(at(45)) && l.To.Equal(at(600)) && strings.Contains(l.Label, "critique held") {
+			loop = true
+		}
+	}
+	if !loop {
+		t.Errorf("no critique-held rework loop from the hold to the band's end: %+v", r.Loops)
+	}
+
+	// The same band without a hold waits on the owner, as before.
+	for name, crit := range map[string][]CritiqueRun{
+		"no run":                 nil,
+		"clear run":              {{At: at(45), From: "in design", To: "backlog"}},
+		"by hand":                {{At: at(45), From: "in design", Holds: true}},
+		"other band":             {{At: at(3), From: "idea", To: "in design", Holds: true}},
+		"cleared after the hold": {held, {At: at(50), From: "in design", To: "backlog"}},
+	} {
+		if got := design(Split(base(crit, nil), in)).Waiting; got != 554*time.Minute {
+			t.Errorf("%s: Waiting = %v, want 554m", name, got)
+		}
+	}
+	// An approval after the hold does not pass a held critic: the band's
+	// wait up to the approval is the worker's too.
+	if got := design(Split(base([]CritiqueRun{held}, ptr(at(500))), in)).Waiting; got != 0 {
+		t.Errorf("approval after the hold: Waiting = %v, want 0", got)
+	}
+	// An approval before the hold keeps its wait: the owner was the
+	// blocker then (call 35 to the approval at 40, 5m).
+	if got := design(Split(base([]CritiqueRun{held}, ptr(at(40))), in)).Waiting; got != 5*time.Minute {
+		t.Errorf("approval before the hold: Waiting = %v, want 5m", got)
 	}
 }

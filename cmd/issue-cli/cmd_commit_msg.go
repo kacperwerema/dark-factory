@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -101,7 +102,12 @@ exit $code
 func runCommitMsg(ctx *Context, args []string) error {
 	fs := newFlagSet("workflow commit-msg", ctx)
 	install := fs.Bool("install", false, "write the repository's commit-msg hook")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		if *install {
+			return nil
+		}
+		return exactArgs(1, &usageError{msg: fmt.Sprintf("commit-msg takes the message file git passes\n\n%s", commitMsgUsage)})(fs)
+	}); err != nil {
 		return err
 	}
 	root, rootErr := catalogGit("", "rev-parse", "--show-toplevel")
@@ -118,9 +124,6 @@ func runCommitMsg(ctx *Context, args []string) error {
 			fmt.Fprintln(ctx.Stdout, "✓ The existing commit-msg hook is kept as commit-msg.local and runs first")
 		}
 		return nil
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: fmt.Sprintf("commit-msg takes the message file git passes\n\n%s", commitMsgUsage)}
 	}
 	data, err := os.ReadFile(fs.Arg(0))
 	if err != nil {

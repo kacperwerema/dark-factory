@@ -20,7 +20,7 @@ func pageViolations(t *testing.T, html string, w, h int, rules ...string) []stri
 	needChrome(t)
 	b, err := NewBrowser(false, w, h)
 	if err != nil {
-		t.Skip(err)
+		t.Skip("no Chrome:", err)
 	}
 	t.Cleanup(b.Close)
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { fmt.Fprint(rw, html) }))

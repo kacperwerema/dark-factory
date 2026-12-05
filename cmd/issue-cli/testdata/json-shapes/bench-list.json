@@ -1,0 +1,9 @@
+{
+  "command": "bench list",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].name": "string",
+    "[].tasks": "number"
+  }
+}

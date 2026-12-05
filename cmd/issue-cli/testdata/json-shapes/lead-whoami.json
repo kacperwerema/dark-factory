@@ -1,0 +1,20 @@
+{
+  "command": "lead whoami",
+  "keys": {
+    ".": "object",
+    "guards": "string",
+    "issue": "string",
+    "lead": "string",
+    "lead_live": "bool",
+    "may_tick": "string",
+    "reach": "string",
+    "role": "string",
+    "sandbox": "object",
+    "sandbox.folder": "string",
+    "sandbox.marked": "bool",
+    "sandbox.pass": "bool",
+    "sandbox.why": "string",
+    "session": "string",
+    "signal": "string"
+  }
+}

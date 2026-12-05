@@ -1,0 +1,11 @@
+{
+  "command": "worktrees prune --dry-run --json",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].branch": "string",
+    "[].kind": "string",
+    "[].path": "string",
+    "[].why": "string"
+  }
+}

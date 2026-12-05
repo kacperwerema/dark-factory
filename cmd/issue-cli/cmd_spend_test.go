@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -144,6 +145,37 @@ func TestSpendContextPrintsBoxesAndTopSessions(t *testing.T) {
 		t.Error("--days 0 accepted")
 	}
 
+	// --since/--until read a window, as --kinds does; an RFC 3339 time
+	// with an offset takes its seconds or leaves them out.
+	out.Reset()
+	if err := runSpend(ctx, []string{"--context", "--since", "2026-10-28T09:30+01:00", "--until", "2026-10-28T10:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(), "Context per turn, 2026-10-28 08:30 → 2026-10-28 10:00 (0.1 days); Claude Code transcripts")
+	assertContains(t, out.String(), "Workers: 1 session · 1 turn · floor 1.5M")
+	out.Reset()
+	if err := runSpend(ctx, []string{"--context", "--since", "2026-10-28T10:30+01:00"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(), "No session of this project in the window.")
+	if err := runSpend(ctx, []string{"--context", "--since", "2026-10-28T09:30"}); err == nil || !strings.Contains(err.Error(), "2026-11-11T20:00+01:00") {
+		t.Errorf("--since without an offset: err = %v", err)
+	}
+	if err := runSpend(ctx, []string{"--context", "--days", "2", "--since", "2026-10-28"}); err == nil {
+		t.Error("--days and --since together accepted")
+	}
+	jctx, jout := goalsCtx(t, proj, true)
+	if err := runSpend(jctx, []string{"--context", "--since", "2026-10-28", "--until", "2026-10-28"}); err != nil {
+		t.Fatal(err)
+	}
+	var rep spend.ContextReport
+	if err := json.Unmarshal(jout.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Days != 0 || rep.Until.Sub(rep.Since) != 24*time.Hour || rep.All.Sessions != 3 {
+		t.Errorf("json window: days %d, %v → %v, %d sessions", rep.Days, rep.Since, rep.Until, rep.All.Sessions)
+	}
+
 	// Plain spend names --context.
 	out.Reset()
 	if err := runSpend(ctx, nil); err != nil {
@@ -168,7 +200,7 @@ func TestSpendContextPrintsTheFloorByPart(t *testing.T) {
 	lead := spend.ContextSession{Agent: "lead-acme", Lead: true, Start: time.Date(2026, 10, 28, 9, 0, 0, 0, time.UTC), Turns: 2, Floor: 60700, Parts: parts, Median: 61000, Max: 70000, Context: 130700}
 	stats := spend.SumContext([]spend.ContextSession{lead})
 	old := loadContext
-	loadContext = func(*Context, int) *spend.ContextReport {
+	loadContext = func(*Context, spendWindow, int) *spend.ContextReport {
 		return &spend.ContextReport{Days: 7, All: stats, Leads: stats, Top: []spend.ContextSession{lead},
 			Boxes: []*spend.ContextBox{{Key: "hq", Name: "HQ", ContextStats: stats, Top: []spend.ContextSession{lead}}}}
 	}

@@ -14,7 +14,8 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// issueSlug is requireSlug for the commands in tracker.OwnSlugCommands: a
+// issueSlug is requireSlug for the commands in tracker.OwnSlugCommands (and
+// close and approve, which a worker's briefing writes with the slug): a
 // dispatched worker may leave its own slug out, and the slug comes from
 // ISSUE_VIEWER_ISSUE_SLUG. A slug on the command line always wins.
 //

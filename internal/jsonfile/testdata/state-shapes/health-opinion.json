@@ -1,0 +1,31 @@
+{
+  "file": ".health/opinions/<time>.json",
+  "type": "health.Opinion",
+  "keys": {
+    ".": "object",
+    "assessment": "string",
+    "date": "string",
+    "derived": "number",
+    "model": "string",
+    "recommendations": "array",
+    "recommendations[]": "object",
+    "recommendations[].decided": "string",
+    "recommendations[].effort": "string",
+    "recommendations[].evidence": "array",
+    "recommendations[].evidence[]": "object",
+    "recommendations[].evidence[].lines": "string",
+    "recommendations[].evidence[].metric": "string",
+    "recommendations[].evidence[].path": "string",
+    "recommendations[].evidence[].shows": "string",
+    "recommendations[].expected_effect": "string",
+    "recommendations[].id": "string",
+    "recommendations[].issue": "string",
+    "recommendations[].kind": "string",
+    "recommendations[].reason": "string",
+    "recommendations[].state": "string",
+    "recommendations[].title": "string",
+    "reviewer": "string",
+    "score": "number",
+    "snapshot": "string"
+  }
+}

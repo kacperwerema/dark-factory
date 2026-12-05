@@ -600,23 +600,7 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	case r.URL.Path == "/push/key" && r.Method == http.MethodGet:
-		st, err := s.push.store.Read()
-		if err != nil {
-			writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": scrubHome(err.Error())})
-			return
-		}
-		ok, why := s.push.active(st)
-		resp := map[string]any{"ready": ok && pushSubject(st.Settings, s.allowedHosts) != ""}
-		if !ok {
-			resp["why"] = why
-		} else if k, err := s.push.Keys(); err == nil {
-			resp["key"] = k.PublicKey()
-		}
-		if pushSubject(st.Settings, s.allowedHosts) == "" {
-			resp["why"] = "set a contact for the push services on /push first"
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSONStatus(w, http.StatusOK, resp)
+		s.pushKey(w)
 		return
 	case r.Method != http.MethodPost:
 		http.NotFound(w, r)
@@ -631,53 +615,7 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 	now := s.push.now()
 	switch rest {
 	case "subscribe", "change":
-		var req pushSubscribeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "bad subscription JSON"})
-			return
-		}
-		sub := webpush.Subscription{Endpoint: req.Endpoint, P256dh: req.Keys.P256dh, Auth: req.Keys.Auth}
-		if err := sub.Validate(); err != nil {
-			writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		if !webpush.AllowedEndpoint(sub.Endpoint) {
-			writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "the endpoint is not a browser push service"})
-			return
-		}
-		// What waits now, read before the lock: the new device is seeded
-		// with it, so subscribing never floods.
-		seen, scanned := s.pushSeen(now)
-		dev := push.Device{Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth, Origin: requestOrigin(r), Label: deviceLabel(r.UserAgent())}
-		var refusal string
-		known := true
-		err := s.push.store.Update(func(st *push.State) error {
-			if ok, why := s.push.active(st); !ok {
-				refusal = why
-				return errPushInactive
-			}
-			if st.Settings.Config == "" {
-				st.Settings.Config = s.push.config
-			}
-			st.Observe(seen, scanned, now)
-			if rest == "change" && req.OldEndpoint != "" {
-				known = st.Change(req.OldEndpoint, dev, now)
-				if known {
-					return nil
-				}
-			}
-			st.Subscribe(dev, now)
-			return nil
-		})
-		if refusal != "" {
-			writeJSONStatus(w, http.StatusConflict, map[string]string{"error": refusal})
-			return
-		}
-		if err != nil {
-			writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": scrubHome(err.Error())})
-			return
-		}
-		writeJSONStatus(w, http.StatusOK, map[string]any{"id": push.DeviceID(sub.Endpoint), "label": dev.Label})
+		s.pushSubscribe(w, r, rest == "change", now)
 	case "unsubscribe":
 		var req pushSubscribeRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Endpoint == "" {
@@ -695,88 +633,179 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}, func() { http.Redirect(w, r, "/push?saved=1", http.StatusSeeOther) })
 	case "settings":
-		q := push.Quiet{From: strings.TrimSpace(r.FormValue("quiet_from")), To: strings.TrimSpace(r.FormValue("quiet_to"))}
-		if !push.ValidQuiet(q) {
-			http.Redirect(w, r, "/push?bad=quiet", http.StatusSeeOther)
-			return
-		}
-		subject := strings.TrimSpace(r.FormValue("subject"))
-		if subject != "" && !validSubject(subject) {
-			http.Redirect(w, r, "/push?bad=subject", http.StatusSeeOther)
-			return
-		}
-		var muted []string
-		for _, p := range s.projects {
-			if r.FormValue("mute_"+p.Slug) != "" {
-				muted = append(muted, p.Slug)
-			}
-		}
-		s.pushMutate(w, func(st *push.State) error {
-			st.Settings.Quiet = q
-			st.Settings.Muted = muted
-			if r.Form.Has("subject") {
-				if subject != "" && !strings.Contains(subject, ":") {
-					subject = "mailto:" + subject
-				}
-				st.Settings.Subject = subject
-			}
-			return nil
-		}, func() { http.Redirect(w, r, "/push?saved=1", http.StatusSeeOther) })
+		s.pushSettings(w, r)
 	case "rebind":
-		if !s.push.claimed || !s.push.canBind() {
-			http.Error(w, "this viewer can't send notifications: it is a sandbox", http.StatusConflict)
-			return
-		}
-		seen, scanned := s.pushSeen(now)
-		err := s.push.store.Update(func(st *push.State) error {
-			st.Settings.Config = s.push.config
-			st.Observe(seen, scanned, now)
-			for _, d := range st.Devices {
-				st.Subscribe(d, now)
-			}
-			return nil
-		})
-		if err != nil {
-			http.Error(w, scrubHome(err.Error()), http.StatusInternalServerError)
-			return
-		}
-		http.Redirect(w, r, "/push?rebound=1", http.StatusSeeOther)
+		s.pushRebind(w, r, now)
 	case "test":
-		var req pushSubscribeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Endpoint == "" {
-			writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "bad JSON"})
-			return
-		}
-		st, err := s.push.store.Read()
-		if err != nil {
-			writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": scrubHome(err.Error())})
-			return
-		}
-		if ok, why := s.push.active(st); !ok {
-			writeJSONStatus(w, http.StatusConflict, map[string]string{"error": why})
-			return
-		}
-		dev, ok := st.Device(push.DeviceID(req.Endpoint))
-		if !ok {
-			writeJSONStatus(w, http.StatusNotFound, map[string]string{"error": "this device is not subscribed"})
-			return
-		}
-		subject := pushSubject(st.Settings, s.allowedHosts)
-		if subject == "" {
-			writeJSONStatus(w, http.StatusConflict, map[string]string{"error": "set a contact for the push services first"})
-			return
-		}
-		keys, err := s.push.Keys()
-		if err != nil {
-			writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": scrubHome(err.Error())})
-			return
-		}
-		body, _ := json.Marshal(push.Payload{Title: "Test from " + r.Host, Kind: "test", URL: "/needs-you", Tag: "test"})
-		res := keys.Send(r.Context(), s.push.client, dev.Sub(), subject, webpush.Message{Payload: body, Topic: "test"}, now)
-		writeJSONStatus(w, http.StatusOK, map[string]string{"outcome": string(res.Outcome), "why": res.Why})
+		s.pushTest(w, r, now)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// pushKey answers GET /push/key: whether this viewer sends, and its public
+// key when it does.
+func (s *Server) pushKey(w http.ResponseWriter) {
+	st, err := s.push.store.Read()
+	if err != nil {
+		writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": scrubHome(err.Error())})
+		return
+	}
+	ok, why := s.push.active(st)
+	resp := map[string]any{"ready": ok && pushSubject(st.Settings, s.allowedHosts) != ""}
+	if !ok {
+		resp["why"] = why
+	} else if k, err := s.push.Keys(); err == nil {
+		resp["key"] = k.PublicKey()
+	}
+	if pushSubject(st.Settings, s.allowedHosts) == "" {
+		resp["why"] = "set a contact for the push services on /push first"
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSONStatus(w, http.StatusOK, resp)
+}
+
+// pushSubscribe answers POST /push/subscribe and /push/change (change: a
+// device's new subscription replaces its old one, when that is known).
+func (s *Server) pushSubscribe(w http.ResponseWriter, r *http.Request, change bool, now time.Time) {
+	var req pushSubscribeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "bad subscription JSON"})
+		return
+	}
+	sub := webpush.Subscription{Endpoint: req.Endpoint, P256dh: req.Keys.P256dh, Auth: req.Keys.Auth}
+	if err := sub.Validate(); err != nil {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if !webpush.AllowedEndpoint(sub.Endpoint) {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "the endpoint is not a browser push service"})
+		return
+	}
+	// What waits now, read before the lock: the new device is seeded
+	// with it, so subscribing never floods.
+	seen, scanned := s.pushSeen(now)
+	dev := push.Device{Endpoint: sub.Endpoint, P256dh: sub.P256dh, Auth: sub.Auth, Origin: requestOrigin(r), Label: deviceLabel(r.UserAgent())}
+	var refusal string
+	known := true
+	err := s.push.store.Update(func(st *push.State) error {
+		if ok, why := s.push.active(st); !ok {
+			refusal = why
+			return errPushInactive
+		}
+		if st.Settings.Config == "" {
+			st.Settings.Config = s.push.config
+		}
+		st.Observe(seen, scanned, now)
+		if change && req.OldEndpoint != "" {
+			known = st.Change(req.OldEndpoint, dev, now)
+			if known {
+				return nil
+			}
+		}
+		st.Subscribe(dev, now)
+		return nil
+	})
+	if refusal != "" {
+		writeJSONStatus(w, http.StatusConflict, map[string]string{"error": refusal})
+		return
+	}
+	if err != nil {
+		writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": scrubHome(err.Error())})
+		return
+	}
+	writeJSONStatus(w, http.StatusOK, map[string]any{"id": push.DeviceID(sub.Endpoint), "label": dev.Label})
+}
+
+// pushSettings answers POST /push/settings: quiet hours, muted projects
+// and the push services' contact.
+func (s *Server) pushSettings(w http.ResponseWriter, r *http.Request) {
+	q := push.Quiet{From: strings.TrimSpace(r.FormValue("quiet_from")), To: strings.TrimSpace(r.FormValue("quiet_to"))}
+	if !push.ValidQuiet(q) {
+		http.Redirect(w, r, "/push?bad=quiet", http.StatusSeeOther)
+		return
+	}
+	subject := strings.TrimSpace(r.FormValue("subject"))
+	if subject != "" && !validSubject(subject) {
+		http.Redirect(w, r, "/push?bad=subject", http.StatusSeeOther)
+		return
+	}
+	var muted []string
+	for _, p := range s.projects {
+		if r.FormValue("mute_"+p.Slug) != "" {
+			muted = append(muted, p.Slug)
+		}
+	}
+	s.pushMutate(w, func(st *push.State) error {
+		st.Settings.Quiet = q
+		st.Settings.Muted = muted
+		if r.Form.Has("subject") {
+			if subject != "" && !strings.Contains(subject, ":") {
+				subject = "mailto:" + subject
+			}
+			st.Settings.Subject = subject
+		}
+		return nil
+	}, func() { http.Redirect(w, r, "/push?saved=1", http.StatusSeeOther) })
+}
+
+// pushRebind answers POST /push/rebind: this viewer becomes the sender,
+// every device subscribed again.
+func (s *Server) pushRebind(w http.ResponseWriter, r *http.Request, now time.Time) {
+	if !s.push.claimed || !s.push.canBind() {
+		http.Error(w, "this viewer can't send notifications: it is a sandbox", http.StatusConflict)
+		return
+	}
+	seen, scanned := s.pushSeen(now)
+	err := s.push.store.Update(func(st *push.State) error {
+		st.Settings.Config = s.push.config
+		st.Observe(seen, scanned, now)
+		for _, d := range st.Devices {
+			st.Subscribe(d, now)
+		}
+		return nil
+	})
+	if err != nil {
+		http.Error(w, scrubHome(err.Error()), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/push?rebound=1", http.StatusSeeOther)
+}
+
+// pushTest answers POST /push/test: one test notification to the device.
+func (s *Server) pushTest(w http.ResponseWriter, r *http.Request, now time.Time) {
+	var req pushSubscribeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Endpoint == "" {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "bad JSON"})
+		return
+	}
+	st, err := s.push.store.Read()
+	if err != nil {
+		writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": scrubHome(err.Error())})
+		return
+	}
+	if ok, why := s.push.active(st); !ok {
+		writeJSONStatus(w, http.StatusConflict, map[string]string{"error": why})
+		return
+	}
+	dev, ok := st.Device(push.DeviceID(req.Endpoint))
+	if !ok {
+		writeJSONStatus(w, http.StatusNotFound, map[string]string{"error": "this device is not subscribed"})
+		return
+	}
+	subject := pushSubject(st.Settings, s.allowedHosts)
+	if subject == "" {
+		writeJSONStatus(w, http.StatusConflict, map[string]string{"error": "set a contact for the push services first"})
+		return
+	}
+	keys, err := s.push.Keys()
+	if err != nil {
+		writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": scrubHome(err.Error())})
+		return
+	}
+	body, _ := json.Marshal(push.Payload{Title: "Test from " + r.Host, Kind: "test", URL: "/needs-you", Tag: "test"})
+	res := keys.Send(r.Context(), s.push.client, dev.Sub(), subject, webpush.Message{Payload: body, Topic: "test"}, now)
+	writeJSONStatus(w, http.StatusOK, map[string]string{"outcome": string(res.Outcome), "why": res.Why})
 }
 
 var errPushInactive = fmt.Errorf("push: this viewer doesn't send")

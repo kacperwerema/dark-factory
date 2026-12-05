@@ -48,7 +48,7 @@ scenario: basic
 steps:
   - id: %s
     title: a step
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
 `, stepID))
 	t.Setenv("PLAYTEST_PROJECT", "")
 	t.Setenv("ISSUE_VIEWER_PROJECT", "")

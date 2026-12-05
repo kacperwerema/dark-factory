@@ -99,6 +99,9 @@ var guardVerbs = map[string]guardRule{
 	// Provisional (factory/a-project-can-name-its-deploy-steps-…, decided
 	// in its design): a deploy goes out of the machine.
 	"deploy": neverInSandbox,
+	// Provisional (cli/issue-cli-ship-refuses-to-land-…#D-2, decided under
+	// YOLO): the strictest rule until the owner says whether a sandbox may.
+	"ship --by-hand": neverInSandbox,
 	// Provisional (factory/a-lead-waits-in-the-shell-…, question asked): the
 	// strictest rule until the owner says whether a sandbox may run a probe.
 	"lead watch": neverInSandbox,

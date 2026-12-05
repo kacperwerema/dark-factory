@@ -74,6 +74,19 @@ func checkRouting(env *Env) []Finding {
 			add(fmt.Sprintf("routing codex approval: %q is not a known policy, so a Codex start keeps asking", c.Approval), "approval: "+strings.Join(tracker.CodexApprovalValues, " | "))
 		}
 	}
+	if st := cfg.Stages; st != nil {
+		for _, m := range []string{st.PlanModel, st.BuildModel} {
+			if m = strings.TrimSpace(m); m != "" && !strings.EqualFold(m, tracker.ModelDefault) && !routing.ValidModel(m) {
+				add(fmt.Sprintf("routing stages: model %q is not a model name, so the stage runs without --model", m), "plan_model / build_model: claude-sonnet-5-5 (a name your agent CLI takes), or default for the project's own")
+			}
+		}
+		if strings.TrimSpace(st.Agent) != "" {
+			agentOK("routing stages agent", strings.TrimSpace(st.Agent))
+		}
+		for _, p := range wf.StagesProblems() {
+			add(p, "docs/agent-dispatch.md#the-model-per-stage")
+		}
+	}
 	catchAll := -1
 	for i, r := range cfg.Rules {
 		name := fmt.Sprintf("routing rule %d (%s)", i+1, r.Describe())

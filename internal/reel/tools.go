@@ -196,6 +196,28 @@ func ParseBlack(stderr string) []Span {
 	return out
 }
 
+var freezeLine = regexp.MustCompile(`freeze_(start|end):\s*(-?[\d.]+)`)
+
+// ParseFrozen reads freezedetect's still stretches in a file of total
+// seconds: one that runs to the end of the file prints no end, so it ends
+// at total.
+func ParseFrozen(stderr string, total float64) []Span {
+	var out []Span
+	open := false
+	for _, m := range freezeLine.FindAllStringSubmatch(stderr, -1) {
+		v, _ := strconv.ParseFloat(m[2], 64)
+		switch {
+		case m[1] == "start":
+			out = append(out, Span{v, math.Max(v, total)})
+			open = true
+		case open:
+			out[len(out)-1].End = v
+			open = false
+		}
+	}
+	return out
+}
+
 var (
 	silenceStart = regexp.MustCompile(`silence_start:\s*(-?[\d.]+)`)
 	silenceEnd   = regexp.MustCompile(`silence_end:\s*(-?[\d.]+)`)
@@ -273,4 +295,59 @@ func parseLoudnorm(stderr string) (loudnormStats, error) {
 	}
 	err := json.Unmarshal([]byte(stderr[i:j+1]), &st)
 	return st, err
+}
+
+// ffmpegOut runs ffmpeg and returns what it wrote to stdout.
+func (t Tools) ffmpegOut(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, t.FFmpeg, append([]string{"-hide_banner", "-nostdin", "-loglevel", "error"}, args...)...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("ffmpeg %s: %w\n%s", strings.Join(args, " "), err, tail(stderr.String(), 6))
+	}
+	return stdout.Bytes(), nil
+}
+
+// ThumbSide is the side of the grey thumbnail repeated-shot compares.
+const ThumbSide = 16
+
+// Thumbnail is one frame of a file at seconds at, as ThumbSide x ThumbSide
+// grey pixels.
+func (t Tools) Thumbnail(ctx context.Context, file string, at float64) ([]byte, error) {
+	args := []string{}
+	if at > 0 {
+		args = append(args, "-ss", strconv.FormatFloat(at, 'f', 3, 64))
+	}
+	args = append(args, "-i", file, "-frames:v", "1", "-vf", fmt.Sprintf("scale=%d:%d:flags=area,format=gray", ThumbSide, ThumbSide), "-f", "rawvideo", "-")
+	out, err := t.ffmpegOut(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) != ThumbSide*ThumbSide {
+		return nil, fmt.Errorf("%s at %.2f s: no frame (%d bytes)", file, at, len(out))
+	}
+	return out, nil
+}
+
+// Loud is one momentary loudness reading: M (LUFS, 400 ms window) at t.
+type Loud struct {
+	T float64 `json:"t"`
+	M float64 `json:"m"`
+}
+
+var momentaryLine = regexp.MustCompile(`\bt:\s*(-?[\d.]+)\s+TARGET:\S+\s+LUFS\s+M:\s*(-?[\d.]+|-inf)`)
+
+// ParseMomentary reads ebur128's per-frame lines (framelog=info): the
+// momentary loudness every 0.1 s.
+func ParseMomentary(stderr string) []Loud {
+	var out []Loud
+	for _, m := range momentaryLine.FindAllStringSubmatch(stderr, -1) {
+		t, _ := strconv.ParseFloat(m[1], 64)
+		v := math.Inf(-1)
+		if m[2] != "-inf" {
+			v, _ = strconv.ParseFloat(m[2], 64)
+		}
+		out = append(out, Loud{t, v})
+	}
+	return out
 }

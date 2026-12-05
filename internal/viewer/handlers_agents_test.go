@@ -128,23 +128,14 @@ func TestAgentsModel(t *testing.T) {
 	}
 }
 
-func TestAgentsPageRenders(t *testing.T) {
+func TestSidebarLinksToAgentsAndStartsTheCEO(t *testing.T) {
 	proj := setupAgentsProject(t)
 	withMockTmuxSessions(t, nil)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	resp, html := getResp(t, ts.URL+"/p/agents/agents?classic=1")
-	if resp.StatusCode != 200 {
-		t.Fatalf("status %d: %s", resp.StatusCode, html)
-	}
-	for _, want := range []string{`class="nav-item active" data-testid="nav.tab.agents" aria-current="page">Agents`, `data-layout="radial"`, `id="opt-stopped"`, `Start the CEO`, `"/p/agents"`} {
-		if !strings.Contains(html, want) {
-			t.Errorf("page missing %q", want)
-		}
-	}
-	_, board := getResp(t, ts.URL+"/p/agents/board?classic=1")
-	if !strings.Contains(board, `href="/p/agents/agents"`) || !strings.Contains(board, "spawnProjectLead(") {
-		t.Errorf("board lacks the Agents tab or the Start the CEO button")
+	_, page := getResp(t, ts.URL+"/p/agents/graph")
+	if !strings.Contains(page, `href="/p/agents/agents"`) || !strings.Contains(page, "spawnProjectLead(") {
+		t.Errorf("the sidebar lacks the Agents tab or the Start the CEO button")
 	}
 }
 
@@ -340,12 +331,12 @@ func TestDetailShowsLeadSection(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	_, html := getResp(t, ts.URL+"/p/agents/issue/ui/epic?classic=1")
-	if !strings.Contains(html, `data-testid="detail.lead.name">lead-agents</div>`) || strings.Contains(html, "sub-lead") {
+	_, html := getResp(t, ts.URL+"/p/agents/issue/ui/epic")
+	if !strings.Contains(html, `<a href="/p/agents/agents?agent=lead-agents">lead-agents · not running</a>`) || strings.Contains(html, "sub-lead") {
 		t.Errorf("epic page should name the project lead and no sub-lead")
 	}
-	_, html = getResp(t, ts.URL+"/p/agents/issue/ui/child?classic=1")
-	if !strings.Contains(html, `<div class="active-session-name" data-testid="detail.lead.name">lead-agents</div>`) || !strings.Contains(html, `· epic <a href="/p/agents/issue/ui/epic">ui/epic</a>`) {
+	_, html = getResp(t, ts.URL+"/p/agents/issue/ui/child")
+	if !strings.Contains(html, `<a href="/p/agents/agents?agent=lead-agents">lead-agents · not running</a>`) || !strings.Contains(html, `<a href="/p/agents/issue/ui/epic">ui/epic</a>`) {
 		t.Errorf("child page should name the project lead and its epic")
 	}
 }

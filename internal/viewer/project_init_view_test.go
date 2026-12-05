@@ -33,22 +33,22 @@ func TestProjectInitGivesABoardWithTheNewDepartmentTile(t *testing.T) {
 	}
 	ts := newTestServer(t, projects)
 	defer ts.Close()
-	for _, page := range []string{"/p/shop/", "/p/shop/workboard"} {
+	for _, page := range []string{"/p/shop/", "/p/shop/hall"} {
 		if code, _ := getBody(t, ts.URL+page); code != http.StatusOK {
 			t.Errorf("%s: status %d", page, code)
 		}
 	}
-	code, body := getBody(t, ts.URL+"/p/shop/company?classic=1")
+	code, body := getBody(t, ts.URL+"/p/shop/company")
 	if code != http.StatusOK {
 		t.Fatalf("company: status %d", code)
 	}
 	for _, want := range []string{
 		`data-testid="tile.new_department"`,
-		`action="/p/shop/departments/new" data-testid="company.new_dept.form"`,
-		`data-testid="company.new_dept.template.marketing"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("company page missing %q", want)
 		}
 	}
+	_, pick := getBody(t, ts.URL+"/p/shop/departments/new")
+	assertContains(t, pick, `action="/p/shop/departments/new" data-testid="company.new_dept.form"`, `data-testid="company.new_dept.template.marketing"`)
 }

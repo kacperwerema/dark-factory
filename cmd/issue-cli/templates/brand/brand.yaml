@@ -1,0 +1,55 @@
+# Brand profile: the facts every department's work needs about the brand,
+# read into the briefing of each department issue (Video, Marketing, Legal,
+# Sales, ...). Written by `issue-cli brand init`; fill it in with the owner,
+# then run `issue-cli brand check` until it says ok. Every field is named in
+# docs/brand-profile.md. Required: version, name, voice.tone, usp, icp (each
+# with who). Never put a key, token or account id here.
+version: 1
+# The brand as written (captions, copy, the end card).
+name: ""
+# One line under the name; optional.
+tagline: ""
+branding:
+  # Hex colours: #rgb, #rrggbb or #rrggbbaa.
+  colors:
+    primary: ""
+    accent: ""
+    text: ""
+    background: ""
+  # Font family names.
+  fonts:
+    heading: ""
+    body: ""
+  # Path relative to the project root, e.g. assets/logo.svg.
+  logo: ""
+voice:
+  # How the brand speaks, one line (required).
+  tone: ""
+  # Sentence length, person, formality.
+  style: ""
+  do: []
+  dont: []
+  # How a TTS voice must be given a word it misreads: say goes into the TTS
+  # text only, captions keep the word. One entry per word and voice:
+  #   - word: "<brand>"
+  #     say: "<spelling the voice says right>"
+  #     voice: "<placement or voice id; empty for every voice>"
+  #     checked: "<the take or date it was heard right>"
+  pronunciation: []
+# What sets the brand apart, one line each (at least one).
+usp: []
+# Who the brand is for, one entry per segment (at least one):
+#   - who: "<segment>"
+#     problem: "<their problem>"
+#     where: "<where they are, how to reach them>"
+icp: []
+legal:
+  # Lines a piece must carry word for word; for: names department keys
+  # (video, marketing), empty for every department:
+  #   - text: "<the line>"
+  #     for: [video]
+  disclaimers: []
+# Longer docs this profile rests on, relative to the project root, e.g.
+# departments/marketing/brand.md and departments/marketing/icp.md (the brand
+# foundation's).
+sources: []

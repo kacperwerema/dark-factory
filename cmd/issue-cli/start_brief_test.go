@@ -130,6 +130,77 @@ func TestStartFullAndUndispatchedPrintEverything(t *testing.T) {
 	}
 }
 
+// The briefing embeds the body, not the comments: a lead: comment from
+// before it prints in the dispatched start, once, apart from those since
+// and from what the briefing quotes; other comments from before do not.
+func TestDispatchedStartPrintsLeadCommentsFromBeforeTheBriefing(t *testing.T) {
+	proj, slug, _, _ := dispatchedProject(t)
+	issue := loadLeadIssue(t, proj, slug)
+	before := time.Now().Add(-2 * time.Hour)
+	quoted := "lead: keep the flag's name"
+	comments := append([]tracker.Comment{
+		{ID: 11, Date: rfcAt(before), Text: "lead: does this cover the --json path too?\nsecond line", Status: "open", Author: "lead-proj"},
+		{ID: 12, Date: rfcAt(before), Text: "progress: an earlier session's note", Status: "open", Author: "someone"},
+		{ID: 13, Date: rfcAt(before), Text: quoted, Status: "open", Author: "lead-proj"},
+		// Before v0.54 a date was a day only: its midnight is before the briefing.
+		{ID: 14, Date: before.Format("2006-01-02"), Text: "lead: a comment dated by day", Status: "open", Author: "lead-proj"},
+	}, issue.Comments()...)
+	data, err := os.ReadFile(issue.FilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := tracker.ParseComments(string(data))
+	mustWrite(t, issue.FilePath, body+tracker.SerializeComments(comments))
+	path := dispatchPromptPath(proj, slug)
+	prompt, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, path, string(prompt)+"\n"+quoted+"\n")
+	written := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, written, written); err != nil {
+		t.Fatal(err)
+	}
+
+	out := startOut(t, proj, slug)
+	_, rest, found := strings.Cut(out, startLeadHeading)
+	if !found {
+		t.Fatalf("no %q block:\n%s", startLeadHeading, out)
+	}
+	block, _, found := strings.Cut(rest, "== Comments since your briefing ==")
+	if !found {
+		t.Fatalf("the block doesn't come before the comments since:\n%s", out)
+	}
+	for _, want := range []string{"lead-proj: lead: does this cover the --json path too?", "      second line", "lead: a comment dated by day"} {
+		assertContains(t, block, want)
+	}
+	for _, never := range []string{"an earlier session's note", quoted} {
+		if strings.Contains(out, never) {
+			t.Errorf("start prints %q:\n%s", never, out)
+		}
+	}
+	if n := strings.Count(out, "lead: also cover the reprompt path"); n != 1 {
+		t.Errorf("the comment since the briefing prints %d times, want 1:\n%s", n, out)
+	}
+}
+
+// Without a briefing (--full, or start outside the dispatched session) no
+// comment was read yet: every lead: comment prints.
+func TestFullStartPrintsEveryLeadComment(t *testing.T) {
+	proj, slug, _, _ := dispatchedProject(t)
+	out := startOut(t, proj, slug, "--full")
+	assertContains(t, out, startLeadHeading)
+	assertContains(t, out, "lead: also cover the reprompt path")
+}
+
+// No lead: comment left to print: no block.
+func TestDispatchedStartWithoutEarlierLeadCommentsPrintsNoBlock(t *testing.T) {
+	proj, slug, _, _ := dispatchedProject(t)
+	if out := startOut(t, proj, slug); strings.Contains(out, startLeadHeading) {
+		t.Errorf("start prints an empty lead block:\n%s", out)
+	}
+}
+
 // AC3: the worker briefing doesn't send the worker to show before it
 // starts: it already holds the body; show is for re-reading.
 func TestWorkerBriefingDropsTheRunShowStep(t *testing.T) {

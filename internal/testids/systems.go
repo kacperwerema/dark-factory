@@ -2,19 +2,10 @@ package testids
 
 func init() {
 	IDs = append(IDs,
-		// Systems index and system / family pages (templates/systems.html, system.html).
-		"systems.index",
-		"systems.notfound",
-		"systems.waiting",
-		"systems.empty",
-		"systems.card.*",
-		"systems.nosystem",
-
 		// The Workshop Board Systems page (templates/systems_wb.html and
 		// _workshop_systems.html, /p/<project>/systems): L2.
 		"systems.wb.page",
 		"systems.wb.legend",
-		"systems.wb.classic",
 		"systems.wb.empty",
 		"systems.wb.card.*",
 		"systems.wb.gates",
@@ -41,7 +32,6 @@ func init() {
 		"system.wb.summary",
 		"system.wb.hint",
 		"system.wb.umbrella",
-		"system.wb.classic",
 		"system.wb.floor",
 		"system.wb.floor.empty",
 		"system.wb.crates",
@@ -66,25 +56,5 @@ func init() {
 		"system.wb.knobs.edits",
 		"system.wb.umbrella.whole",
 		"system.wb.balance",
-		"system.header",
-		"system.summary",
-		"system.hint",
-		"system.chip.counts",
-		"system.chip.umbrella",
-		"system.chip.waiting",
-		"system.links",
-		"system.statusbar",
-		"system.issues",
-		"system.issue.*",
-		"system.issues.more",
-		"system.families",
-		"system.family.*",
-		"system.epic.*",
-		"system.doc",
-		"system.doc.missing",
-		"system.doc.section.*",
-		"system.decisions",
-		"system.decision.*",
-		"system.balance",
 	)
 }

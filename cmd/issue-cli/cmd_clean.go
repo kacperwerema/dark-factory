@@ -33,7 +33,9 @@ project in projects.yaml). The viewer runs it every night at clean.at
 Areas, one report line each with the MB freed, then the volume's use
 before and after:
   gocache       Go's build cache over clean.gocache_cap_gb (40): the
-                oldest entries go until it is under the cap
+                oldest entries go until it is under the cap, the
+                binaries Go caches for go run and go test (<hash>-d/
+                folders) counted and trimmed whole as Go's own trim does
   transcripts   *.jsonl under Claude Code's projects/ and Codex's
                 sessions/ older than clean.transcript_days (14); never a
                 memory/ folder, never another file
@@ -98,11 +100,21 @@ var (
 	cleanHolds          = cleanHoldsNow
 	cleanAreaHolds      = cleanAreaHoldsNow
 	cleanCache          = clean.CacheNow
-	cleanGoBusy         = func() string { ps, _ := procs.Mine(); return clean.GoBusy(ps) }
+	cleanGoBusy         = cleanGoBusyNow
 	cleanStatePath      = clean.Path
 	cleanTmpDir         = os.TempDir
 	cleanTmpInUse       = procs.InUseUnder
 )
+
+// cleanGoBusyNow names what builds or tests Go now. An unread process list
+// holds the cache as a running build does.
+func cleanGoBusyNow() string {
+	ps, err := procs.Mine()
+	if err != nil {
+		return "can't tell whether Go is running: " + err.Error()
+	}
+	return clean.GoBusy(ps)
+}
 
 func runClean(ctx *Context, args []string) error {
 	fs := newFlagSet("clean", ctx)

@@ -1,0 +1,21 @@
+{
+  "command": "jobs marketing",
+  "keys": {
+    ".": "object",
+    "jobs": "array",
+    "jobs[]": "object",
+    "jobs[].department": "string",
+    "jobs[].due": "bool",
+    "jobs[].due_at": "string",
+    "jobs[].key": "string",
+    "jobs[].name": "string",
+    "jobs[].next": "string",
+    "jobs[].outputs": "number",
+    "jobs[].period": "string",
+    "jobs[].reason": "string",
+    "jobs[].runs": "number",
+    "jobs[].schedule": "string",
+    "jobs[].to_review": "number",
+    "jobs[].verdict": "string"
+  }
+}

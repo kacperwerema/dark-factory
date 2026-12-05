@@ -275,21 +275,20 @@ func TestDetailPage_DependencyFields(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{r.proj})
 	defer ts.Close()
 
-	alpha := pageGet(t, ts.URL+"/p/mp/issue/sim/alpha?classic=1")
+	alpha := pageGet(t, ts.URL+"/p/mp/issue/sim/alpha")
 	assertHas(t, alpha,
-		`data-testid="detail.field.depends_on"`,
-		`<a href="/p/mp/issue/sim/beta" class="mono dep-target">sim/beta</a> <span class="chip chip-blue">in progress</span>`,
-		`data-testid="detail.field.decided_by"`,
-		`sim/beta#D-1</a> <span class="chip chip-green">active</span>`,
-		`data-testid="detail.field.shared_files"`,
-		"1 hot file with 1 other branch",
+		`data-testid="station.relations.depends_on"`,
+		`<a class="wb-mono-inline" href="/p/mp/issue/sim/beta">sim/beta</a><span class="wb-chip wb-chip--idle">in progress</span>`,
+		`data-testid="station.relations.decided_by"`,
+		`sim/beta#D-1</a><span class="wb-chip wb-chip--green">active</span>`,
+		`<a href="/p/mp/metrics?tab=branches">1 hot file with 1 other branch</a>`,
 	)
-	if strings.Contains(alpha, "<h3>Depends On</h3>") {
+	if strings.Contains(alpha, "<dt>Depends On</dt>") {
 		t.Error("depends_on also listed as a custom field")
 	}
-	beta := pageGet(t, ts.URL+"/p/mp/issue/sim/beta?classic=1")
-	assertHas(t, beta, `data-testid="detail.field.depended_on_by"`, `sim/alpha</a>`)
-	if strings.Contains(beta, `data-testid="detail.field.depends_on"`) {
+	beta := pageGet(t, ts.URL+"/p/mp/issue/sim/beta")
+	assertHas(t, beta, `data-testid="station.relations.depended_on_by"`, `sim/alpha</a>`)
+	if strings.Contains(beta, `data-testid="station.relations.depends_on"`) {
 		t.Error("beta has no depends_on row")
 	}
 }
@@ -307,17 +306,17 @@ func TestSystemMetricsPanels(t *testing.T) {
 		t.Fatalf("panels = %+v %+v", mp, kp)
 	}
 	var buf bytes.Buffer
-	if err := srv.tmpl.ExecuteTemplate(&buf, "system-guard-metrics", mp); err != nil {
+	if err := srv.tmpl.ExecuteTemplate(&buf, "wb/guard-metrics", mp); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.tmpl.ExecuteTemplate(&buf, "system-knobs", kp); err != nil {
+	if err := srv.tmpl.ExecuteTemplate(&buf, "wb/knobs", kp); err != nil {
 		t.Fatal(err)
 	}
 	assertHas(t, buf.String(),
-		`data-testid="panel.guard_metrics.row.stuck"`,
-		"2 of 2 Sim metrics · 1 off",
+		`data-testid="system.wb.metrics.row.stuck"`,
+		"2 of 2 · 1 off",
 		`href="/p/mp/metrics?system=Sim&amp;tab=metrics"`,
-		`data-testid="panel.knobs.row.preptime"`,
+		`data-testid="system.wb.knobs.row.preptime"`,
 		"also edited on 2 branches",
 	)
 	if mp, kp := systemMetricsPanels(&r.proj, issues, "/p/mp", "Economy", ""); mp != nil || kp != nil {

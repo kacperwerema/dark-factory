@@ -58,7 +58,7 @@ func TestReleaseCardListsMainCommitsWithoutRefs(t *testing.T) {
 	page, md := getStatusBoth(t, proj)
 	wantAll(t, "page", page,
 		`data-testid="status.release_wait.norefs"`,
-		`Not on release/v0.53, no Refs: line · 1`,
+		`Not on <span class="wb-mono-inline">release/v0.53</span>, no Refs: line · 1`,
 		`data-testid="status.release_wait.norefs.commit.`+short+`"`,
 		`the fixture uses a placeholder home`,
 		pick,

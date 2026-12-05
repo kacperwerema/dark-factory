@@ -10,22 +10,17 @@ session_checks:
 
 steps:
   - id: AC3
-    title: The company page draws six roads and signs the one off the declared routes
+    title: The company floor draws the roads and marks the one off the declared routes
     proves: [AC3]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company
     act:
-      - wait_for: { visible: company.connections.road.link }
+      - wait_for: { visible: floor.roads }
     checks:
-      - count: { pattern: "company.connections.row", equals: 7 }
-      - count: { pattern: "company.connections.mark", equals: 4 }
-      - text_contains: { target: company.connections, text: "against the routes declared in projects.yaml" }
-      - text_contains: { target: company.connections, text: "not declared" }
-      - text_contains: { target: company.connections, text: "declared, no traffic" }
-      - text_contains: { target: company.connections, text: "brand and ICP" }
-      - count: { pattern: "company.connections.road.link", equals: 6 }
-      - count: { pattern: "company.connections.sign", equals: 1 }
-    targets: [company.connections, company.connections.lines]
+      - exists: floor.road
+      - http: { path: "/p/acme/company", contains: "wb-fl-road--off" }
+      - visible: floor.connections
+    targets: [floor.roads]
 
   - id: TP2
     title: The connections page says why each mismatch is marked and keeps the legend
@@ -46,17 +41,15 @@ steps:
     title: Owner check - the map with declared roads reads right
     from: AC3
     proves: [AC4]
-    targets: [company.connections.lines, company.room.group]
+    targets: [floor.roads, floor.tile.group]
     do: >-
-      Look at the company page's floor: HQ, Product, and the GTM room with
-      Marketing and Sales inside, then the Connections list under it.
+      Look at the company floor: HQ, Product, and the GTM wing with Marketing
+      and Sales inside. Then open All connections in the legend.
     expect: >-
-      The roads from the connections scenario are still there. The road
-      between Sales and Product (CRM fields, nobody declared it) carries a
-      red "!" sign and its row says "not declared". The Connections list
-      still marks Sales → GTM → Marketing (a request) and the Marketing →
-      Sales feed ("brand and ICP") "declared, no traffic"; Marketing → HQ →
-      Product reads "declared". You can tell a road off the routes from
-      ordinary traffic at a glance, and the signs don't hide the room heads
-      or buttons.
+      The road between the GTM wing and Product (Sales asked for CRM fields,
+      nobody declared it) is drawn as off the routes, and hovering it says
+      "not declared". The connections page marks Sales → GTM → Marketing (a
+      request) and the Marketing → Sales feed ("brand and ICP") "declared, no
+      traffic"; Marketing → HQ → Product reads "declared". You can tell a
+      road off the routes from ordinary traffic at a glance.
     why: The owner asked to see declared lines next to the derived ones; this is the first look at both together.

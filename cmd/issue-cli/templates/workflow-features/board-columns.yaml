@@ -2,17 +2,18 @@ id: board-columns
 version: v0.36.0
 category: board
 propose: false
-sources: ["internal/tracker/workflow_config.go#WorkflowBoardConfig", "internal/viewer/handlers_board.go"]
-title: "Custom board columns"
+sources: ["internal/tracker/workflow_config.go#WorkflowBoardConfig"]
+title: "Custom board columns (not read any more)"
 what: |
-  `board.columns` sets which statuses the board shows, in order (default: the whole
-  lifecycle).
+  `board.columns` set which columns the classic board and the workboard drew. Both
+  pages are gone and the hall does not read the key: its line is every status in
+  `statuses:`, in that order.
 why: |
-  Hide statuses nobody watches, or reorder them.
+  Nothing to adopt. A workflow file that sets it still loads; leave it or delete it.
 where: "board.columns"
 snippet: |
   board:
     columns: [backlog, in progress, testing, done]
-question: "Should the board show only some statuses, or in a different order?"
+question: "Nothing to decide: the hall does not read board.columns. Leave it, or delete it?"
 detect:
   - path: board.columns

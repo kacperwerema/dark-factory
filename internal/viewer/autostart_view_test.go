@@ -51,7 +51,7 @@ func TestAutostartCard(t *testing.T) {
 			t.Errorf("Auto-start card lacks %q", want)
 		}
 	}
-	if board := pageGet(t, ts.URL+"/p/yp/board?classic=1"); !strings.Contains(board, `data-testid="nav.autostart"`) || !strings.Contains(board, "on below 50% · cap 2") {
+	if page := pageGet(t, ts.URL+"/p/yp/graph"); !strings.Contains(page, `data-testid="nav.autostart"`) || !strings.Contains(page, "on below 50% · cap 2") {
 		t.Error("sidebar lacks the Auto-start line")
 	}
 	md := pageGet(t, ts.URL+"/p/yp/status.md")

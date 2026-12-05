@@ -1,0 +1,24 @@
+{
+  "command": "balance cli/sample --metric full-holds --state needs-pieces --pass 3",
+  "keys": {
+    ".": "object",
+    "board_enabled": "bool",
+    "board_url": "string",
+    "note": "object",
+    "note.change": "string",
+    "note.comment_id": "number",
+    "note.date": "string",
+    "note.metric": "string",
+    "note.pass": "number",
+    "note.slug": "string",
+    "note.state": "string",
+    "replaces": "object",
+    "replaces.change": "string",
+    "replaces.comment_id": "number",
+    "replaces.date": "string",
+    "replaces.hypothesis": "string",
+    "replaces.metric": "string",
+    "replaces.slug": "string",
+    "replaces.state": "string"
+  }
+}

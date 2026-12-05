@@ -2,7 +2,6 @@ package procs
 
 import (
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -19,8 +18,8 @@ type Mem struct {
 
 // psMem is `ps -axww -o pid=,ppid=,uid=,etime=,rss=,command=`; a var for
 // tests.
-var psMem = func() ([]byte, error) {
-	return exec.Command("ps", "-axww", "-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "etime=", "-o", "rss=", "-o", "command=").Output()
+var psMem = func() (string, error) {
+	return runPS(psTimeout, "-axww", "-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "etime=", "-o", "rss=", "-o", "command=")
 }
 
 // Mems lists this user's processes with their RSS, read at now.
@@ -29,7 +28,7 @@ func Mems(now time.Time) ([]Mem, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseMems(string(out), os.Getuid(), now), nil
+	return parseMems(out, os.Getuid(), now), nil
 }
 
 func parseMems(out string, uid int, now time.Time) []Mem {

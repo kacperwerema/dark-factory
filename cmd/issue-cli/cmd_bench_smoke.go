@@ -25,11 +25,8 @@ func runBenchSmoke(ctx *Context, args []string) error {
 	setup := fs.String("setup", "", "smoke the issue-cli built from this engine ref, as bench run --setup uses it")
 	engine := fs.String("engine", "", "the engine checkout --setup is resolved in (default: the current git repository)")
 	keep := fs.Bool("keep", false, "leave the smoke's folder (fixture, benchmark, sandboxes) in place")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(0, &usageError{msg: "usage: issue-cli bench smoke [--setup <ref>] [--engine <dir>] [--keep] [--json]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 0 {
-		return &usageError{msg: "usage: issue-cli bench smoke [--setup <ref>] [--engine <dir>] [--keep] [--json]"}
 	}
 	runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kacperwerema/dark-factory/internal/clilog"
 	"github.com/kacperwerema/dark-factory/internal/period"
 	"github.com/kacperwerema/dark-factory/internal/telemetry"
 )
@@ -128,6 +129,7 @@ func runTelemetryReport(ctx *Context, args []string) error {
 	report := telemetry.Aggregate(events, buildManifest(), telemetry.Options{Source: path, Since: since, Top: *topFlag})
 	report.Enabled = disabled == ""
 	report.Disabled = disabled
+	report.RefusingRules = refusingRules(ctx, *globalFlag, *topFlag)
 
 	if ctx.JSONOutput {
 		return writeJSON(ctx.Stdout, report)
@@ -137,8 +139,28 @@ func runTelemetryReport(ctx *Context, args []string) error {
 	}
 	telemetry.RenderText(ctx.Stdout, report)
 	fmt.Fprintln(ctx.Stdout)
+	telemetry.RenderRefusingRules(ctx.Stdout, report.RefusingRules)
+	fmt.Fprintln(ctx.Stdout)
 	fmt.Fprintln(ctx.Stdout, shareStatusLine())
 	return nil
+}
+
+// refusingRules is the top refusing rules of the last
+// telemetry.RefusingRulesDays calendar days, from the project's clilog (the
+// machine one with global): the telemetry events carry no rule.
+func refusingRules(ctx *Context, global bool, top int) []telemetry.RuleCount {
+	path, project := clilog.GlobalPath(), ""
+	if !global && ctx.Project != nil {
+		root := ctx.Project.TelemetryRoot()
+		if root == "" {
+			return nil
+		}
+		path, project = clilog.ProjectPath(root), ctx.Project.Slug
+	}
+	if path == "" {
+		return nil
+	}
+	return clilog.TopRules(path, project, period.DaysBack(ctx.now(), telemetry.RefusingRulesDays), top)
 }
 
 func runTelemetryPath(ctx *Context, args []string) error {

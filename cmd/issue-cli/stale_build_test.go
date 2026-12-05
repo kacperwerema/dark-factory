@@ -103,7 +103,7 @@ func TestStaleBuildWarning(t *testing.T) {
 // code is older than it.
 func TestAStaleBranchBuildWarnsAfterAnyCommand(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds issue-cli")
+		t.Skip("-short: builds issue-cli")
 	}
 	root := t.TempDir()
 	cli := filepath.Join(root, tracker.BranchBuild)
@@ -146,5 +146,85 @@ func TestAStaleBranchBuildWarnsAfterAnyCommand(t *testing.T) {
 	}
 	if _, stderr := run(); strings.Contains(stderr, "older than") {
 		t.Fatalf("a build newer than its code warned:\n%s", stderr)
+	}
+}
+
+// A docs-only commit after the build prints nothing, the changelog's included
+// (it is embedded, so it sits under cmd/); a commit touching the code under
+// cmd/ or internal/ still prints the line.
+func TestStaleBuildWarningAfterACommit(t *testing.T) {
+	const changelog = "cmd/issue-cli/CHANGELOG.md"
+	tests := []struct {
+		name  string
+		files []string
+		warns bool
+	}{
+		{"docs", []string{"docs/a.md"}, false},
+		{"changelog", []string{changelog}, false},
+		{"docs and changelog", []string{"docs/a.md", changelog}, false},
+		{"cmd", []string{"cmd/issue-cli/main.go"}, true},
+		{"internal", []string{"internal/pkg/pkg.go"}, true},
+		{"changelog and code", []string{changelog, "internal/pkg/pkg.go"}, true},
+		{"a file nothing embeds", []string{"internal/pkg/CHANGELOG.md"}, false},
+		{"a test", []string{"internal/pkg/pkg_test.go"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, build, _ := staleCheckout(t, time.Now().Add(-2*time.Hour))
+			git := func(at time.Time, args ...string) {
+				t.Helper()
+				cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@t", "-c", "user.name=t",
+					"-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
+				cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+					"GIT_COMMITTER_DATE="+at.Format(time.RFC3339))
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+			write := func(rel, body string, at time.Time) {
+				t.Helper()
+				path := filepath.Join(root, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, after := time.Now().Add(-2*time.Hour), time.Now()
+			write("cmd/issue-cli/main.go", "package main\n\nimport _ \"embed\"\n\n//go:embed CHANGELOG.md\nvar changelog string\n", before)
+			write(changelog, "old\n", before)
+			write(".gitignore", "/issue-cli\n", before)
+			git(before, "init", "-q")
+			git(before, "add", "-A")
+			git(before, "commit", "-q", "-m", "first")
+			if got := staleBuildWarning(build); got != "" {
+				t.Fatalf("a build newer than every commit warned:\n%s", got)
+			}
+
+			for _, rel := range tt.files {
+				body := "new\n"
+				if strings.HasSuffix(rel, ".go") {
+					body = "package changed\n"
+				}
+				if rel == "cmd/issue-cli/main.go" {
+					body = "package main\n"
+				}
+				write(rel, body, after)
+			}
+			git(after, "add", "-A")
+			git(after, "commit", "-q", "-m", "second")
+			if got := staleBuildWarning(build); (got != "") != tt.warns {
+				t.Errorf("after a commit of %v: warns = %v, want %v: %q", tt.files, got != "", tt.warns, got)
+			}
+			// check-script --yes counts the changelog too.
+			refused := tt.warns || strings.Contains(strings.Join(tt.files, " "), changelog)
+			if err := refuseStaleBuild(root, build); (err != nil) != refused {
+				t.Errorf("after a commit of %v: refused = %v, want %v", tt.files, err, refused)
+			}
+		})
 	}
 }

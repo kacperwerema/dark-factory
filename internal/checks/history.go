@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -50,13 +49,13 @@ func FromHistory(root, slug string) []Removed {
 		return nil
 	}
 	refs := []string{"HEAD"}
-	if exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "refs/heads/work/"+slug).Run() == nil {
+	if boundedRun("git", "-C", root, "rev-parse", "--verify", "--quiet", "refs/heads/work/"+slug) == nil {
 		refs = append(refs, "refs/heads/work/"+slug)
 	}
 	// --full-history: main never had the file, so a merge is the same as its
 	// first parent for this path, and plain git log would skip the branch.
 	args := append([]string{"-C", root, "log", "--full-history", "--diff-filter=D", "--name-only", "--format=commit %H"}, refs...)
-	out, err := exec.Command("git", append(args, "--", Dir+"/")...).Output()
+	out, err := boundedOutput("git", append(args, "--", Dir+"/")...)
 	if err != nil {
 		return nil
 	}
@@ -87,7 +86,7 @@ func FromHistory(root, slug string) []Removed {
 			if seen[name] {
 				continue
 			}
-			content, err := exec.Command("git", "-C", root, "show", rm.commit+"^:"+line).Output()
+			content, err := boundedOutput("git", "-C", root, "show", rm.commit+"^:"+line)
 			if err != nil || issueOfContent(content) != slug {
 				continue
 			}
@@ -107,12 +106,12 @@ func filesBeside(root, commit, name string, paths []string) []File {
 		if !ok || !Beside(name, rel) {
 			continue
 		}
-		content, err := exec.Command("git", "-C", root, "show", commit+"^:"+p).Output()
+		content, err := boundedOutput("git", "-C", root, "show", commit+"^:"+p)
 		if err != nil {
 			continue
 		}
 		// "100755 blob <sha>\t<path>"; --format needs git 2.36.
-		tree, _ := exec.Command("git", "-C", root, "ls-tree", commit+"^", "--", p).Output()
+		tree, _ := boundedOutput("git", "-C", root, "ls-tree", commit+"^", "--", p)
 		files = append(files, File{Rel: rel, Content: content, Exec: strings.HasPrefix(string(tree), "100755 ")})
 	}
 	return files

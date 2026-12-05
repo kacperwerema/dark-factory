@@ -1,5 +1,6 @@
 session: canvas-basics
-issue: ui/issues-canvas-epics-umbrellas-and-versions-on-one-map
+issue: ui/remove-the-classic-issue-page-classic1
+issue_was: ui/issues-canvas-epics-umbrellas-and-versions-on-one-map
 title: Issues canvas - epic and system rows, version columns, highlight, zoom
 scenario: canvas
 
@@ -135,14 +136,9 @@ steps:
       - text_equals: { target: canvas.card.ui/orphan-task.unknown_parent, text: "⚠ unknown parent: core/does-not-exist" }
 
   - id: TP11
-    title: An epic's detail page links to the canvas with the epic highlighted
+    title: A canvas link with hl= opens with the epic highlighted
     setup:
-      - open: /p/{project}/issue/core/index-issue-bodies?classic=1
-    act:
-      - check: { absent: detail.canvas_link }
-      - open: /p/{project}/issue/core/search-everywhere?classic=1
-      - click: detail.canvas_link
-      - wait_for: { url: { contains: "/canvas?hl=" } }
+      - open: /p/{project}/canvas?hl=core/search-everywhere
     checks:
       - text_equals: { target: canvas.highlight.name, text: Search everywhere }
       - selected: canvas.lane.core/search-everywhere.highlight

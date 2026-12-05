@@ -79,7 +79,7 @@ func bigSystemsProject(t *testing.T) tracker.Project {
 // sessions, jobs or shelf.
 func TestSystemsPageFastOnABigProject(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds an 800-issue project")
+		t.Skip("-short: builds an 800-issue project")
 	}
 	withMockTmuxSessions(t, nil)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -102,6 +102,7 @@ func TestSystemsPageFastOnABigProject(t *testing.T) {
 	cold := get("systems")
 	r := timing.Check{Limit: 300 * time.Millisecond, Ratio: statsVsIssues}.Run(
 		func() time.Duration { return get("systems") }, func() time.Duration { return get("issues.json") })
+	r.SkipSaturated(t)
 	if r.Slow {
 		t.Errorf("/systems warm: %s (baseline: /issues.json)", r)
 	}

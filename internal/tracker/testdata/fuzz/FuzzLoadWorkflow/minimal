@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("statuses:\n  - name: idea\n  - name: done\ntransitions:\n  - from: idea\n    to: done\n")

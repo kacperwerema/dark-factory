@@ -38,7 +38,7 @@ func TestHealthWbPageRenders(t *testing.T) {
 	for _, want := range []string{
 		`data-testid="health.page"`, `data-testid="hall.tabs"`, `aria-current="page" data-testid="hall.tab.health"`,
 		`href="/p/test-project/hall" data-testid="hall.tab.line"`, `href="/p/test-project/status" data-testid="hall.tab.report"`,
-		`data-testid="health.range.30d"`, `href="/p/test-project/health?classic=1" data-testid="health.classic"`,
+		`data-testid="health.range.30d"`,
 		`data-testid="health.score.value">86<`, `data-testid="health.score.bar"`,
 		`data-testid="health.sensor_group.code"`, `data-testid="health.sensor_group.tests"`,
 		`data-testid="health.sensor.big_files"`, "good 5.0%", "18.2%", `data-testid="health.sensor.flaky"`, "No data: No ux-test run in 14 days",
@@ -56,13 +56,6 @@ func TestHealthWbPageRenders(t *testing.T) {
 	for _, unwanted := range []string{`data-testid="nav.tab.health"`, `data-testid="health.score_gauge"`} {
 		if strings.Contains(page, unwanted) {
 			t.Errorf("health page has %s", unwanted)
-		}
-	}
-
-	_, classic := getBody(t, ts.URL+"/p/test-project/health?classic=1&range=7d")
-	for _, want := range []string{`data-testid="health.score_gauge"`, `data-testid="nav.tab.health"`, `data-testid="health.component.big_files"`} {
-		if !strings.Contains(classic, want) {
-			t.Errorf("classic page lacks %s", want)
 		}
 	}
 

@@ -56,7 +56,7 @@ func viewerBaseURL(proj *tracker.Project) string {
 
 // fragmentStatus normalises a status name for use in a URL fragment. Spaces
 // become hyphens so "in progress" → "in-progress", which matches the id
-// emitted on the approve button in templates/detail.html.
+// emitted on the stamp in templates/_workshop_station.html.
 func fragmentStatus(status string) string {
 	return strings.ReplaceAll(strings.TrimSpace(status), " ", "-")
 }

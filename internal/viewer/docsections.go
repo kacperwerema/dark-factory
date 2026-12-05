@@ -233,7 +233,8 @@ func diffSections(base, head string) []sectionChange {
 	return out
 }
 
-// gitTimeout bounds every git call the doc panel makes.
+// gitTimeout bounds every git call the doc panel and the pages' reads
+// (gitRead) make.
 const gitTimeout = 5 * time.Second
 
 func gitOutput(root string, args ...string) (string, bool) {
@@ -244,6 +245,20 @@ func gitOutput(root string, args ...string) (string, bool) {
 		return "", false
 	}
 	return string(out), true
+}
+
+// gitRead is git args' stdout, killed after gitTimeout: the release,
+// status and agent pages read refs, counts and files with it on a request.
+func gitRead(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, "git", args...).Output()
+}
+
+// gitSucceeds reports whether git args exits 0 within gitTimeout.
+func gitSucceeds(args ...string) bool {
+	_, err := gitRead(args...)
+	return err == nil
 }
 
 // gitShow returns the doc's text at rev, ok false when it isn't there.

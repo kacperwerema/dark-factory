@@ -1,5 +1,5 @@
 id: local-ci
-version: v0.64.0
+version: v0.66.0
 category: automation
 propose: true
 sources: ["internal/ci/**", "internal/tracker/ci.go", "internal/viewer/ci_watch.go", "internal/viewer/ci_view.go", "cmd/issue-cli/cmd_ci.go"]
@@ -19,10 +19,13 @@ what: |
   that is one whole-tree install (`npm ci`, `pnpm install`, `yarn`) is skipped
   while the lock file, package.json and node are as at its last green run, so
   node_modules is not rewritten on every merge (`ci run --reinstall` forces it).
+  A command's `rerun:` template (`go test -count=1 {packages} -run '{tests}'`)
+  re-runs a red test step's failing tests once before main is marked red; green
+  again, main stays green and `ci status` names the flaky test.
 why: |
   Agents merge into main many times a day. Without CI nobody notices a red main
   until the next agent trips over it, and then nobody knows which merge broke it.
-where: "top-level ci: (run, tier, failures, timeout, on_red, nightly); docs/workflow.md, Local CI"
+where: "top-level ci: (run, tier, failures, rerun, timeout, on_red, nightly); docs/workflow.md, Local CI"
 snippet: |
   ci:
     timeout: 15m
@@ -30,6 +33,7 @@ snippet: |
     run:
       - cmd: make check
         failures: '--- FAIL: (\S+)'
+        rerun: "go test -count=1 {packages} -run '{tests}'"
       - cmd: make ux-test
         tier: slow
     nightly:

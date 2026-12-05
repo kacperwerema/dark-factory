@@ -43,6 +43,7 @@ with their ids. Flags may come before or after the ids or text.
 
 A box that doesn't fit the change: tick it with its N/A reason, in a named form
   issue-cli check <slug> T4 --na "no page changes"
+Several ids take the one reason, all or nothing: check <slug> T4 TP2 --na "..."
 The forms:
 ` + tracker.NAFormsHelp("  ") + `
 An agent never ticks an owner box (Human Testing, "(owner)", owner-only
@@ -73,7 +74,7 @@ func runCheck(ctx *Context, args []string) error {
 	sectionFlag := fs.String("section", "", "section to scope the match to (\"## <name>\")")
 	indexFlag := fs.Int("index", 0, "1-based stable index of the checkbox within the section (or whole body)")
 	allFlag := fs.Bool("all", false, "check every open box in --section")
-	naFlag := fs.String("na", "", "tick one box as not applicable, with the reason in a named form")
+	naFlag := fs.String("na", "", "tick boxes by id as not applicable, with the one reason in a named form")
 	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
 		return err
 	}
@@ -81,8 +82,8 @@ func runCheck(ctx *Context, args []string) error {
 	positional := fs.Args()
 	query := strings.Join(positional, " ")
 
-	if *naFlag != "" && (*allFlag || *indexFlag != 0 || section != "" || len(positional) != 1) {
-		return naRefusal("--na ticks one box by id\n\nExample:\n  issue-cli check %s T4 --na \"no page changes\"", slug)
+	if *naFlag != "" && (*allFlag || *indexFlag != 0 || section != "" || len(positional) == 0) {
+		return naRefusal("--na ticks boxes by id\n\nExample:\n  issue-cli check %s T4 --na \"no page changes\"", slug)
 	}
 	if *allFlag {
 		if section == "" {
@@ -115,14 +116,14 @@ func runCheck(ctx *Context, args []string) error {
 	}
 	if err := refuseCriteria(ctx, issue, section, *indexFlag, *allFlag, positional, query); err != nil {
 		if *naFlag != "" {
-			return naRefusal("%v", err)
+			err = naRefusal("%v", err)
 		}
-		return err
+		return ctx.refuse("check/criteria_by_proof", err)
 	}
 
 	switch {
 	case *naFlag != "":
-		return checkNA(ctx, issue, positional[0], normalizeEscapedText(*naFlag))
+		return ctx.refuse("check/na", checkNA(ctx, issue, positional, normalizeEscapedText(*naFlag)))
 	case *allFlag:
 		return checkSectionAll(ctx, issue, section)
 	case *indexFlag != 0:
@@ -222,6 +223,7 @@ func splitCriteriaRefs(ctx *Context, issue *tracker.Issue, refs []string) (keep,
 // refusal when an owner box was named, else the criteria's.
 func checkByRefs(ctx *Context, issue *tracker.Issue, refs, proofOnly []string) error {
 	owners := newOwnerTicks(ctx, issue)
+	ff := fastForwardTickGuard(ctx, issue)
 	var ticked, already []tracker.CheckboxItem
 	var refused []proof.OwnerItem
 	var unknown []string
@@ -265,7 +267,7 @@ func checkByRefs(ctx *Context, issue *tracker.Issue, refs, proofOnly []string) e
 		if hit := owners.of(body, next); len(hit) > 0 {
 			return body, false, owners.refusal(hit) // the backstop
 		}
-		return next, true, nil
+		return next, true, ff(body, next)
 	})
 	if err != nil {
 		return writeErr("failed to update", err)
@@ -290,23 +292,116 @@ func checkByRefs(ctx *Context, issue *tracker.Issue, refs, proofOnly []string) e
 		fmt.Fprintf(ctx.Stdout, "✗ Not ticked: %s is ticked by its proof, not by hand (issue-cli prove %s --list)\n", id, issue.Slug)
 	}
 	if len(proofOnly) > 0 && len(ticked) == 0 {
-		return fmt.Errorf("nothing was ticked: acceptance criteria are ticked by their proof, not by hand: %s\n\nSee what proves each one and what is missing:\n  issue-cli prove %s --list", strings.Join(proofOnly, ", "), issue.Slug)
+		return ctx.refuse("check/criteria_by_proof", fmt.Errorf("nothing was ticked: acceptance criteria are ticked by their proof, not by hand: %s\n\nSee what proves each one and what is missing:\n  issue-cli prove %s --list", strings.Join(proofOnly, ", "), issue.Slug))
 	}
 	return nil
 }
 
-// checkNA ticks one box as not applicable: its reason, in a named form
-// (tracker.NAForms), goes into the box's text. The owner's boxes are
-// refused: an N/A never takes a box from the owner.
-func checkNA(ctx *Context, issue *tracker.Issue, ref, reason string) error {
+// checkNA ticks boxes as not applicable: the reason, in a named form
+// (tracker.NAForms), goes into each box's text. All or nothing: one box it
+// can't tick refuses the call. The owner's boxes are refused: an N/A never
+// takes a box from the owner. A shipping box that says "or none" is ticked
+// with its text unchanged and the reason becomes a comment: "none" is one of
+// the box's own answers, not an N/A.
+func checkNA(ctx *Context, issue *tracker.Issue, refs []string, reason string) error {
 	reason = strings.TrimSpace(reason)
-	it, st := tracker.ResolveCheckboxRef(tracker.ListCheckboxes(issue.BodyRaw), ref)
-	if st != tracker.RefFound {
-		fmt.Fprintf(ctx.Stdout, "No checkbox with id %s — nothing was ticked.\n\nCheckboxes:\n", ref)
+	boxes, unknown := resolveNABoxes(issue.BodyRaw, refs)
+	if len(unknown) > 0 {
+		list := strings.Join(unknown, ", ")
+		fmt.Fprintf(ctx.Stdout, "No checkbox with id %s — nothing was ticked.\n\nCheckboxes:\n", list)
 		printIssueCheckboxes(ctx, ctx.Stdout, issue, issue.BodyRaw)
-		return naRefusal("unknown checkbox id: %s", ref)
+		return naRefusal("unknown checkbox id: %s", list)
 	}
 	report := boxProofReport(ctx, issue)
+	for _, b := range boxes {
+		if err := refuseNABox(ctx, issue, report, b, reason); err != nil {
+			if len(boxes) > 1 {
+				return &exitCodeError{Code: 1, Msg: err.Error() + "\n\nNothing changed: the other boxes of the call were not ticked either."}
+			}
+			return err
+		}
+	}
+
+	var ticked, already, orNone []tracker.CheckboxItem
+	newBody, _, err := tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
+		next := body
+		var lines []int
+		for _, b := range boxes {
+			if orNoneBox(b.item) {
+				orNone = append(orNone, b.item)
+				if b.item.Checked {
+					already = append(already, b.item)
+					continue
+				}
+				ticked = append(ticked, b.item)
+				lines = append(lines, b.item.Line)
+				continue
+			}
+			edited, item, err := tracker.EditCheckboxText(next, b.ref, tracker.WithNA(b.item.Label(), reason))
+			if err != nil {
+				return body, false, err
+			}
+			next = edited
+			ticked = append(ticked, item)
+			lines = append(lines, item.Line)
+		}
+		if len(lines) == 0 {
+			return body, false, nil
+		}
+		return tracker.CheckLines(next, lines), true, nil
+	})
+	if err != nil {
+		return naRefusal("%v\n\nRun: issue-cli checklist %s", err, issue.Slug)
+	}
+	// The lines as they read now, with the reason in them.
+	now := map[int]tracker.CheckboxItem{}
+	for _, it := range tracker.ListCheckboxes(newBody) {
+		now[it.Line] = it
+	}
+	for i, it := range ticked {
+		if cur, ok := now[it.Line]; ok {
+			ticked[i] = cur
+		}
+	}
+	printCheckResult(ctx.Stdout, issue, newBody, ticked, already)
+	for _, it := range orNone {
+		text := fmt.Sprintf("progress: %s ticked as none: %s", it.ID, reason)
+		if err := tracker.AddCommentBy(issue.FilePath, 0, text, "cli", commentAuthor(ctx.Project, issue)); err != nil {
+			return err
+		}
+		fmt.Fprintf(ctx.Stdout, "✓ %s says \"or none\": ticked as it is, the reason is a comment (%s)\n", it.ID, text)
+	}
+	return nil
+}
+
+// naBox is one box of a check --na call: the id as typed, and its box.
+type naBox struct {
+	ref  string
+	item tracker.CheckboxItem
+}
+
+// resolveNABoxes finds the boxes refs name, each once, and the refs that
+// name none.
+func resolveNABoxes(body string, refs []string) (boxes []naBox, unknown []string) {
+	items := tracker.ListCheckboxes(body)
+	seen := map[int]bool{}
+	for _, ref := range refs {
+		it, st := tracker.ResolveCheckboxRef(items, ref)
+		if st != tracker.RefFound {
+			unknown = append(unknown, ref)
+			continue
+		}
+		if !seen[it.Line] {
+			seen[it.Line] = true
+			boxes = append(boxes, naBox{ref, it})
+		}
+	}
+	return boxes, unknown
+}
+
+// refuseNABox is why --na can't tick a box with this reason, nil when it can.
+func refuseNABox(ctx *Context, issue *tracker.Issue, report boxReport, b naBox, reason string) error {
+	it := b.item
 	if why := report.OwnerBoxWhy(it); why != "" {
 		hint := ""
 		if h := report.JudgementHint(it.ID); h != "" {
@@ -315,36 +410,30 @@ func checkNA(ctx *Context, issue *tracker.Issue, ref, reason string) error {
 		return naRefusal("%s is the owner's box (%s): an N/A can't skip it, and nothing changed. Leave it for the owner; under YOLO it waits in the review queue.%s\n\nAsk on your issue trail if it really doesn't apply:\n  %s",
 			it.ID, why, hint, tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli comment %s \"question: ...\"", issue.Slug)))
 	}
-	if tracker.NANoForm(it.Section) && endsInOrNone(it.Label()) {
-		return checkOrNone(ctx, issue, it, reason)
+	if orNoneBox(it) {
+		if reason == "" {
+			return naRefusal("%s says \"or none\": give the reason it is none, e.g. --na \"no check scripts on this branch\"", it.ID)
+		}
+		return nil
 	}
-	if tracker.NANoForm(it.Section) && !noRemoteNA(ctx, it, reason) {
-		return naRefusal("%s is a %s box: shipping steps have no N/A form. Tick it plainly when it's done (a box that says \"or none\" is ticked as it is). The one exception: a push or PR box in a repo with no git remote takes --na %s (the move into shipping ticks those itself):\n  %s",
+	if tracker.IsNABoardDataOnly(reason) && !(tracker.IsCodeOnlyBox(it) && boardDataOnly(ctx, issue)) {
+		return naRefusal("%s: %q fits only the code-only boxes (tests, ux-test, changelog) of a tweak whose branch changes no file", it.ID, tracker.NABoardDataOnly)
+	}
+	if tracker.NANoForm(it.Section) && !tracker.IsNABoardDataOnly(reason) && !noRemoteNA(ctx, it, reason) && !isShipChangelogBox(issue.BodyRaw, it) {
+		return naRefusal("%s is a %s box: shipping steps have no N/A form. Tick it plainly when it's done (a box that says \"or none\" is ticked as it is). The exceptions: a push or PR box in a repo with no git remote takes --na %s, a tweak whose branch changes no file has its changelog box ticked N/A (the move into shipping ticks both itself), and the changelog box of a branch that rightly has no entry takes --na with the reason (ship --no-changelog ticks it itself):\n  %s",
 			it.ID, it.Section, shell.Quote(tracker.NANoGitRemote), tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli check %s %s", issue.Slug, it.ID)))
 	}
 	if p := tracker.CheckNA(reason); p != "" {
 		return naRefusal("%s.\n\nWrite it in one of these forms:\n%s\n\nExample:\n  issue-cli check %s %s --na \"no page changes\"",
-			p, tracker.NAFormsHelp("  "), issue.Slug, ref)
+			p, tracker.NAFormsHelp("  "), issue.Slug, b.ref)
 	}
-	var item tracker.CheckboxItem
-	newBody, _, err := tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
-		next, edited, err := tracker.EditCheckboxText(body, ref, tracker.WithNA(it.Label(), reason))
-		if err != nil {
-			return body, false, err
-		}
-		item = edited
-		return tracker.CheckLines(next, []int{edited.Line}), true, nil
-	})
-	if err != nil {
-		return naRefusal("%v\n\nRun: issue-cli checklist %s", err, issue.Slug)
-	}
-	for _, now := range tracker.ListCheckboxes(newBody) {
-		if now.Line == item.Line {
-			item = now
-		}
-	}
-	printCheckResult(ctx.Stdout, issue, newBody, []tracker.CheckboxItem{item}, nil)
 	return nil
+}
+
+// orNoneBox reports whether --na ticks a box as it is: a shipping box whose
+// text ends in "or none".
+func orNoneBox(it tracker.CheckboxItem) bool {
+	return tracker.NANoForm(it.Section) && endsInOrNone(it.Label())
 }
 
 // endsInOrNone reports whether a box's text ends in "or none" (a shipping
@@ -355,38 +444,6 @@ func endsInOrNone(label string) bool {
 	return strings.HasSuffix(l, " or none") || strings.HasSuffix(l, ",or none")
 }
 
-// checkOrNone ticks a shipping box that says "or none" plainly, its text
-// unchanged, and records the --na reason as a comment: "none" is one of
-// the box's own answers, not an N/A.
-func checkOrNone(ctx *Context, issue *tracker.Issue, it tracker.CheckboxItem, reason string) error {
-	if reason == "" {
-		return naRefusal("%s says \"or none\": give the reason it is none, e.g. --na \"no check scripts on this branch\"", it.ID)
-	}
-	newBody, _, err := tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
-		if it.Checked {
-			return body, false, nil
-		}
-		return tracker.CheckLines(body, []int{it.Line}), true, nil
-	})
-	if err != nil {
-		return naRefusal("%v\n\nRun: issue-cli checklist %s", err, issue.Slug)
-	}
-	text := fmt.Sprintf("progress: %s ticked as none: %s", it.ID, reason)
-	if err := tracker.AddCommentBy(issue.FilePath, 0, text, "cli", commentAuthor(ctx.Project, issue)); err != nil {
-		return err
-	}
-	var ticked, already []tracker.CheckboxItem
-	if it.Checked {
-		already = append(already, it)
-	} else {
-		it.Checked = true
-		ticked = append(ticked, it)
-	}
-	printCheckResult(ctx.Stdout, issue, newBody, ticked, already)
-	fmt.Fprintf(ctx.Stdout, "✓ %s says \"or none\": ticked as it is, the reason is a comment (%s)\n", it.ID, text)
-	return nil
-}
-
 // naRefusal is every check --na refusal: it exits non-zero and starts
 // with "✗ not ticked:", so a refused N/A never reads as a tick.
 func naRefusal(format string, args ...any) error {
@@ -394,7 +451,7 @@ func naRefusal(format string, args ...any) error {
 }
 
 func checkSectionAll(ctx *Context, issue *tracker.Issue, section string) error {
-	guard := ownerTickGuard(ctx, issue)
+	guard := checkTickGuard(ctx, issue)
 	var ticked, inSection []tracker.CheckboxItem
 	newBody, _, err := tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
 		var lines []int
@@ -437,7 +494,7 @@ func checkSectionAll(ctx *Context, issue *tracker.Issue, section string) error {
 }
 
 func checkByIndex(ctx *Context, issue *tracker.Issue, section string, index int) error {
-	guard := ownerTickGuard(ctx, issue)
+	guard := checkTickGuard(ctx, issue)
 	var matched tracker.CheckboxItem
 	var already, ok bool
 	newBody, _, err := tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
@@ -496,7 +553,7 @@ func checkByText(ctx *Context, issue *tracker.Issue, section, query string) erro
 	}
 
 	target := matches[0]
-	guard := ownerTickGuard(ctx, issue)
+	guard := checkTickGuard(ctx, issue)
 	newBody, _, err := tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
 		updated, _, _, found := tracker.CheckByIndex(body, target.Section, target.Index)
 		return updated, found, guard(body, updated)

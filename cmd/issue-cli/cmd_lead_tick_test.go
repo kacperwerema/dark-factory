@@ -21,6 +21,7 @@ func tickProject(t *testing.T) (proj *tracker.Project, finished *[]agentrun.Fini
 	var f []agentrun.Finished
 	var c []string
 	origSweep, origClose, origStalls := sweepFinished, closeWorkerSession, scanStalls
+	stubSample(t, nil)
 	sweepFinished = func(*tracker.Project, []*tracker.Issue, map[string]bool) []agentrun.Finished { return f }
 	closeWorkerSession = func(_ *tracker.Project, name string) error { c = append(c, name); return nil }
 	scanStalls = func(*tracker.Project, string, time.Time) []agentrun.PaneStall { return nil }
@@ -120,13 +121,17 @@ func TestLeadTickSaysEachThingOnce(t *testing.T) {
 
 	// The hold goes away and comes back: said again.
 	autostart.ReadMemory = func() autostart.Memory { return autostart.Memory{Found: true, Used: 31, CanStart: true} }
-	os.WriteFile(filepath.Join(ciDir, "state.json"), []byte(`{"branch":"main","state":"green","green_sha":"deadbeefcafe"}`), 0o644)
+	// Green after a red test step's re-run: the flaky test is said once.
+	os.WriteFile(filepath.Join(ciDir, "state.json"), []byte(`{"branch":"main","state":"green","last_sha":"deadbeefcafe","green_sha":"deadbeefcafe","flaky":["TestLeadView_WindowSlot"]}`), 0o644)
 	out = tick(t, proj)
 	assertContains(t, out, "start: ✓ Started queue item 2: low")
+	assertContains(t, out, "ci: flaky: TestLeadView_WindowSlot (green on re-run) at deadbee: search for an open issue naming the test and comment there; file one only if none  (")
 	clearGap()
 	mustQ(t, proj, "add", "base", "--quote", queueWords)
 	autostart.ReadMemory = func() autostart.Memory { return autostart.Memory{Found: true, Used: 61, CanStart: true} }
-	assertContains(t, tick(t, proj), "hold: memory 61% ≥ 50%")
+	out = tick(t, proj)
+	assertContains(t, out, "hold: memory 61% ≥ 50%")
+	assertNotContains(t, out, "flaky")
 }
 
 // A tick starts only what queue next --start starts: with no owner's words

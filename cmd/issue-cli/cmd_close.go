@@ -35,7 +35,7 @@ func init() {
 }
 
 func runClose(ctx *Context, args []string) error {
-	slug, rest, err := requireSlug(args, "close")
+	slug, rest, err := issueSlug(ctx, args, "close")
 	if err != nil {
 		return err
 	}

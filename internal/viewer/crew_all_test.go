@@ -124,13 +124,17 @@ func crewSession(t *testing.T, tmux func(...string) (string, error), name, dir s
 // exactly what the Crew page reads as an agent that exited ("only a shell is
 // left"). Under load that window lasts long enough for a page read to land
 // in it (main went red at 73e4ae1 that way), so a stand-in session is ready
-// only once its command runs.
+// only once its command runs. A session that is gone fails at once: its
+// command will never run.
 func waitPaneRuns(t *testing.T, tmux func(...string) (string, error), name, command string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		out, err := tmux("list-panes", "-t", "="+name+":", "-F", "#{pane_current_command}")
-		if err == nil && strings.TrimSpace(out) == command {
+		if err != nil {
+			t.Fatalf("session %s is gone before it ran %s: %v %q", name, command, err, out)
+		}
+		if strings.TrimSpace(out) == command {
 			return
 		}
 		if time.Now().After(deadline) {

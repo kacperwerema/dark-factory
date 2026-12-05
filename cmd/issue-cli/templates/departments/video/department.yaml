@@ -17,8 +17,9 @@ mission: "Videos the owner is glad to show"
 workflow: video
 # Starter files the owner edits, written to departments/<key>/ (never over
 # one): reel-legal.yaml holds the phrases the reel type's legal check looks
-# for (docs/departments.md, "Reels").
-files: [reel-legal.yaml]
+# for (docs/departments.md, "Reels"); social.env.example names the keys
+# the publishing connectors read, each beside its Keychain item, no values.
+files: [reel-legal.yaml, social.env.example]
 # The partners catalog's slots this department fills: department add names
 # the tools listed for each (issue-cli department partners --slot <slot>)
 # and installs none of them.

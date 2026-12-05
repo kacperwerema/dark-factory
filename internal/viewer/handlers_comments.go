@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -96,7 +97,7 @@ func (s *Server) handleToggleComment(w http.ResponseWriter, r *http.Request, pro
 	}
 
 	if err := tracker.ToggleComment(issue.FilePath, req.ID); err != nil {
-		http.Error(w, "failed: "+err.Error(), http.StatusInternalServerError)
+		commentWriteError(w, err)
 		return
 	}
 
@@ -120,10 +121,20 @@ func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request, pro
 	}
 
 	if err := tracker.DeleteComment(issue.FilePath, req.ID); err != nil {
-		http.Error(w, "failed: "+err.Error(), http.StatusInternalServerError)
+		commentWriteError(w, err)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+// commentWriteError answers a toggle or delete that failed: 404 for an id
+// the issue has no comment under, 500 for a file that could not be written.
+func commentWriteError(w http.ResponseWriter, err error) {
+	if errors.Is(err, tracker.ErrCommentNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	http.Error(w, "failed: "+err.Error(), http.StatusInternalServerError)
 }

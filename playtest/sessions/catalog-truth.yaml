@@ -1,5 +1,6 @@
 session: catalog-truth
-issue: workflow/feature-catalog-says-what-isnt-so-always-on-features-read-as-switchable-a-declined-features-hint-still-shows-upgrade-calls-a-stale-record-up-to-date
+issue: cli/workflow-upgrade-tells-missing-features-from-present-but-unrecorded-ones-so-a-stale-record-doesnt-read-as-17-features-to-adopt
+issue_was: workflow/feature-catalog-says-what-isnt-so-always-on-features-read-as-switchable-a-declined-features-hint-still-shows-upgrade-calls-a-stale-record-up-to-date
 title: Feature catalog truth - a declined feature's hint, a stale record, a health glob that matched nothing
 scenario: catalog-truth
 
@@ -12,11 +13,10 @@ steps:
   - id: TP2
     title: The repro re-run - the declined changelog hint is gone, the stale record is reported, the empty glob is said
     setup:
-      - open: /p/{project}/status?classic=1
+      - open: /p/{project}/status
     act:
-      - check: { visible: status.released }
-      - check: { absent: status.released.hint }
-      - click: nav.tab.health
+      - check: { text_contains: { target: report.released.empty, text: "No releases yet." } }
+      - open: /p/{project}/health
       - wait_for: health.page
     checks:
       - url: { contains: "/p/ledger/health" }

@@ -114,6 +114,12 @@ func (l *callLog) write(inv *invocation, runErr error, panicked bool) {
 	if inv != nil && inv.ctx != nil {
 		rec.Sandbox, rec.SandboxRefused = inv.ctx.sandboxPassed, inv.ctx.sandboxRefused
 		rec.Red = inv.ctx.red
+		if exit != 0 {
+			rec.Rule = inv.ctx.refusedRule
+		}
+	}
+	if exit != 0 && rec.Rule == "" {
+		rec.Rule = tracker.RefusingRule(runErr)
 	}
 
 	// A read-only call on a project the caller isn't working in leaves no
@@ -291,11 +297,12 @@ func tailRecords(path string, n int64) []clilog.Record {
 
 func main() {
 	// A worker's Claude Code hook (agentrun.ReadNudgeHooks) runs this after
-	// every tool call: it stays out of the command registry so it writes no
+	// every tool call (the read nudge, and the context rotation of workers:
+	// rotate_context): it stays out of the command registry so it writes no
 	// clilog line or telemetry event each time, and prints only the hook's
 	// answer.
 	if len(os.Args) == 3 && os.Args[1] == "hook" && os.Args[2] == "read-nudge" {
-		_ = spend.ReadNudge(os.Stdin, os.Stdout, "")
+		_ = spend.WorkerHook(os.Stdin, os.Stdout, "", hookRotator(os.Getenv, hookProject))
 		return
 	}
 	start := time.Now()
@@ -543,8 +550,35 @@ func splitGlobalAndCommand(args []string) (splitArgs, error) {
 		default:
 			split.command = a
 			split.args = append([]string{}, args[i+1:]...)
+			if cmd := lookupCommand(a); cmd != nil && cmd.LateProject {
+				split.global, split.args = hoistProject(split.global, split.args)
+			}
 			return split, nil
 		}
 	}
 	return split, nil
+}
+
+// hoistProject moves each --project <slug> or --project=<slug> of args, up
+// to a "--", to global's end. One with no value stays, so the command's own
+// parse refuses it.
+func hoistProject(global, args []string) (g, rest []string) {
+	g, rest = global, []string{}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return g, append(rest, args[i:]...)
+		}
+		value, hasValue := strings.CutPrefix(a, "--project=")
+		switch {
+		case hasValue && value != "":
+			g = append(g, "--project", value)
+		case a == "--project" && i+1 < len(args) && !isFlagToken(args[i+1]):
+			g = append(g, a, args[i+1])
+			i++
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return g, rest
 }

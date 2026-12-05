@@ -13,9 +13,9 @@ steps:
     title: The company's switch opens the turn-on dialog; turning on draws the band
     proves: [AC9]
     setup:
-      - open: /p/{project}/company?classic=1
+      - open: /p/{project}/company
     act:
-      - check: { absent: yolo.band }
+      - check: { absent: floor.yolo }
       - click: yolo.switch
       - wait_for: yolo.dialog
       - check: { text_contains: { target: yolo.dialog.gates, text: "Gates skipped · 2" } }
@@ -24,11 +24,10 @@ steps:
       - check: { text_contains: { target: yolo.dialog.guards, text: "Agent tests" } }
       - type: { target: yolo.dialog.words, text: "go yolo till morning" }
       - click: yolo.dialog.go
-      - wait_for: { visible: yolo.band, ms: 8000 }
+      - wait_for: { visible: floor.yolo, ms: 8000 }
     checks:
-      - visible: [yolo.band, yolo.band.extend, yolo.band.off]
-      - text_contains: { target: yolo.band, text: "Gates pass without you" }
-      - text_contains: { target: yolo.band, text: "no releases" }
+      - visible: [floor.yolo, floor.yolo.extend, floor.yolo.off]
+      - text_contains: { target: floor.yolo.never, text: "never passes:" }
       - absent: yolo.dialog
     targets:
       - { id: yolo.switch, note: "The switch, only on the company" }
@@ -56,16 +55,16 @@ steps:
       - check: { visible: yolo.band }
       - open: /p/{project}/decisions
       - check: { visible: yolo.band }
-      - open: /p/{project}/company?classic=1
-      - click: yolo.band.extend
-      - click: yolo.band.off
-      - wait_for: { absent: yolo.band, ms: 8000 }
+      - open: /p/{project}/company
+      - click: floor.yolo.extend
+      - click: floor.yolo.off
+      - wait_for: { absent: floor.yolo, ms: 8000 }
     checks:
-      - absent: yolo.band
+      - absent: floor.yolo
       - visible: yolo.switch
     targets:
       - { id: yolo.band, note: "The hazard band" }
-      - { id: yolo.band.off, note: "Turn off now" }
+      - { id: floor.yolo.off, note: "Turn off, on the company floor" }
     do: |
       1. With YOLO on, walk the company, the hall and its tabs, and an issue.
       2. Open Extend and read its three ends; then click Turn off now.
@@ -115,9 +114,9 @@ steps:
       - check: { text_equals: { target: station.yolo.back, text: Back to backlog } }
       - click: station.yolo.agree
       - wait_for: { absent: station.yolo, ms: 8000 }
-      - open: /p/{project}/company?classic=1
+      - open: /p/{project}/company
     checks:
-      - absent: company.yolo_queue
+      - absent: floor.after_yolo.row
       - absent: yolo.count
     targets:
       - { id: hall.gate.raised, note: "The barrier up" }

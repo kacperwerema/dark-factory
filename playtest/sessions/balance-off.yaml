@@ -1,5 +1,6 @@
 session: balance-off
-issue: ui/workbench-balance-board-from-typed-balance-comments
+issue: ui/remove-the-classic-decisions-updates-health-stats-retros-docs-and-systems-pages-classic1
+issue_was: ui/workbench-balance-board-from-typed-balance-comments
 title: Balance board on a project without workbench.balance
 scenario: basic
 
@@ -12,7 +13,7 @@ steps:
   - id: TP12
     title: Without workbench.balance there is no Balance tab, and /balance explains how to turn it on
     setup:
-      - open: /p/{project}/?classic=1
+      - open: /p/{project}/graph
     act:
       - check: { visible: nav.tab.decisions }
       - check: { absent: nav.tab.balance }

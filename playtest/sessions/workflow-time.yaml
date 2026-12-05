@@ -1,5 +1,6 @@
 session: workflow-time
-issue: workflow/health-workflow-timeline-where-agents-and-owners-spend-time
+issue: ui/station-timeline-and-evidence-tabs-gaps-g77-g78
+issue_was: workflow/health-workflow-timeline-where-agents-and-owners-spend-time
 title: Where the time goes - the project aggregate on /stats and agent time per status on the Timeline tab
 scenario: timeline
 

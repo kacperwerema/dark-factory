@@ -624,3 +624,58 @@ func TestPickRefusesACommitThatDoesNotNameTheSlug(t *testing.T) {
 		t.Errorf("refusal = %v, want it to name %s and its subject", err, gitdir.ShortSHA(other))
 	}
 }
+
+// A main commit that adds a guided check script beside a code change, then
+// the script's drop: pick <slug> applies the code change and leaves the
+// script out, in the pick's own commit with a line naming it.
+func TestPickLeavesOutCheckScriptsOfAMixedCommit(t *testing.T) {
+	t.Parallel()
+	r, wt := pickRepo(t)
+	write(t, filepath.Join(r.root, "scripts/checks/x.sh"), "echo check\n")
+	mixed := r.commitMain(t, "fix.go", "package main // fix\n", "", agentMsg("fix: the fix and its guided check", "ui/fix"))
+	run(t, r.root, "git", "rm", "-q", "scripts/checks/x.sh")
+	run(t, r.root, "git", "commit", "-q", "-m", agentMsg("chore(checks): drop the guided check script before the merge", "ui/fix"))
+	res, err := Pick(r.root, "v0.54.0", []string{"ui/fix"}, PickOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(res.Picked, " "); got != gitdir.ShortSHA(mixed) {
+		t.Errorf("picked %q, want the mixed commit %s", got, gitdir.ShortSHA(mixed))
+	}
+	if _, err := os.Stat(filepath.Join(wt, "fix.go")); err != nil {
+		t.Errorf("fix.go did not reach the release branch: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "scripts/checks/x.sh")); err == nil {
+		t.Errorf("scripts/checks/x.sh reached the release branch")
+	}
+	if ls := run(t, wt, "git", "ls-files", "scripts/checks"); ls != "" {
+		t.Errorf("the release branch tracks %q", ls)
+	}
+	if strings.Join(res.CheckScripts, " ") != "scripts/checks/x.sh" {
+		t.Errorf("CheckScripts = %v, want scripts/checks/x.sh", res.CheckScripts)
+	}
+	msg := run(t, wt, "git", "log", "-1", "--format=%B")
+	if !strings.Contains(msg, "scripts/checks/x.sh") || !strings.Contains(msg, "(cherry picked from commit "+mixed+")") {
+		t.Errorf("the pick's message does not name the left-out script and its source:\n%s", msg)
+	}
+	if st := run(t, wt, "git", "status", "--porcelain"); st != "" {
+		t.Errorf("the release worktree is not clean:\n%s", st)
+	}
+}
+
+// A release branch holding a guided check script that main's tip lacks
+// (a pick before the fix brought it): StrayChecks names it; one main also
+// has is not a stray.
+func TestStrayChecksNamesScriptsMainLacks(t *testing.T) {
+	t.Parallel()
+	r, wt := pickRepo(t)
+	write(t, filepath.Join(wt, "scripts/checks/stray.sh"), "echo stray\n")
+	write(t, filepath.Join(wt, "scripts/checks/kept.sh"), "echo kept\n")
+	run(t, wt, "git", "add", ".")
+	run(t, wt, "git", "commit", "-q", "-m", "fix: a pick that brought check scripts")
+	r.commitMain(t, "scripts/checks/kept.sh", "echo kept\n", "", "test(checks): kept on main")
+	got, err := StrayChecks(r.root, "release/v0.54", "main")
+	if err != nil || strings.Join(got, " ") != "scripts/checks/stray.sh" {
+		t.Errorf("StrayChecks = %v, %v; want [scripts/checks/stray.sh]", got, err)
+	}
+}

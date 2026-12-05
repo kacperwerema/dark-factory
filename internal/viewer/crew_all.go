@@ -369,7 +369,13 @@ func (s *Server) crewProject(p *tracker.Project, snap *agentrun.Snapshot, now ti
 		} else if q.Paused {
 			c.Queue.State, c.Queue.Tone, c.Queue.Action, c.Queue.URL = "paused", "sand", "resume", prefix+"/queue/resume"
 		} else {
-			c.Queue.State = fmt.Sprintf("%d open", len(q.ActiveItems()))
+			stands, open := agentrun.QueueStands(p, issues), 0
+			for _, it := range q.Items {
+				if stands(it) == agentrun.StandsOpen {
+					open++
+				}
+			}
+			c.Queue.State = fmt.Sprintf("%d open", open)
 		}
 	}
 	return c

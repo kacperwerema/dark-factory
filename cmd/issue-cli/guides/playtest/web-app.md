@@ -47,14 +47,14 @@ In a dispatched worktree (branch `work/<slug>`) `ISSUE` defaults to `<slug>`, so
   an index.
 - Templates build dynamic segments with `tid`, which lower-cases and turns
   spaces and dots into `_`:
-  `data-testid="board.column.{{tid .Status}}"` gives
-  `board.column.in_progress`.
+  `data-testid="issues.shelf.{{tid .Status}}"` gives
+  `issues.shelf.in_progress`.
 - Ids set from JS take two forms that the test can read:
-  - `el.dataset.testid = 'detail.body.checkbox.' + i`
-  - a literal `data-testid="detail.comment.eye.' + idx + '"` inside an HTML
+  - `el.dataset.testid = 'station.fullbody.box.' + i`
+  - a literal `data-testid="issues.crate.' + idx + '"` inside an HTML
     string.
 - Every id goes in its page's file under `internal/testids/` (`sidebar.go`,
-  `workboard.go`, ...), which appends to `testids.IDs`. `TestTemplateTestIDs`
+  `hall.go`, ...), which appends to `testids.IDs`. `TestTemplateTestIDs`
   fails on an unlisted template id or an unused entry. `playtest check`
   rejects a session target that matches no entry, and suggests the closest.
   It checks step ids against the board named by `LIVE_BOARD`, else the
@@ -68,7 +68,37 @@ In a dispatched worktree (branch `work/<slug>`) `ISSUE` defaults to `<slug>`, so
 
 ## Scenarios: isolation lives in the runner
 
-Each step at each viewport starts a fresh scenario:
+Each step at each viewport runs on a scenario no earlier step changed, in
+its own browser context (cookies, storage and page state never carry over).
+A session's steps share one staged scenario (cmd/playtest/shared.go). A
+pristine board serves any step. A step whose actions start with a setup of
+`post:`, `write:`, `cli:` or `tmux:` (its leading setup) leaves the board
+in that state, and the next step that starts with the very same setup runs
+on it and skips those actions (its log says so); any other step gets a
+fresh board. A step hands its board on unless one of these holds:
+
+- a `post:`, `write:`, `upload:`, `cli:` or `tmux:` action comes after its
+  leading setup, or it has a `cli:` check;
+- its page sent the board anything but GET, HEAD or OPTIONS (a button that
+  posts, a form, a drag);
+- a file under the scenario changed after its leading setup (the board's own
+  start-up writes aside: `proj/.health` and its stats warm-up's line in
+  `proj/.agent-logs/clilog.jsonl`; its health snapshot's cli start-up run
+  folder, `state/ai-workflow-engine/machine/cli-startup/`; and issue-cli's
+  sha-keyed git cache, `proj/.git/issue-cli-gitcache.jsonl`);
+- it failed, or the board is 60 s old.
+
+When the next step can't use the board a step leaves, its board is staged
+in the background while the step runs, and finished boards stop in the
+background. Each run prints `boards: N staged, M reused by a later step`; each step's log
+says `shared board: not shared on: <why>`. When a step passes alone
+(`STEP=`) and fails in its session, rule sharing out with
+`make ux-test FRESH=1` (`playtest ux-test -fresh`): a board per step, staged
+and stopped in line, the old way. `scripts/ux-test-ab.sh [SESSION …]` runs
+sessions both ways and prints the time each took and every step whose
+status differs.
+
+Each staged scenario has:
 
 - **Its own project:** a temp dir under `/tmp/pt-…`, with a marker file in
   it. The fixtures are copied into `proj/issues/` and committed to a new git
@@ -134,8 +164,7 @@ generate:
 - `extra` is raw frontmatter added to each issue, and `body` is the body.
 - A bad entry (no count, no status, or a title without one `%`) fails
   `make playtest-check`.
-- **Example:** `playtest/scenarios/workboard-scale/` (~520 issues for the
-  workboard).
+- **Example:** `playtest/scenarios/status-scale/`.
 
 `kind: retro` writes retrospectives instead, into the project root's
 `retros/`, in the form `issue-cli retrospective` writes (for the Retro
@@ -158,6 +187,31 @@ generate:
   `make playtest-check`.
 - **Example:** `playtest/scenarios/retro-pager/` (67 to sort, 33
   processed).
+
+### Dates relative to the run (`{{at -Nd}}`)
+
+A record a time-windowed page counts (a critique run, a decision audit
+event) ages out of the window if its date is fixed: the Stats page's
+`?range=all` is the last 30 days when no fixture health snapshot is older.
+Write its timestamp as a token instead; the runner replaces every one in
+the staged project (the `issues:` tree and `root:`) before the first
+commit:
+
+```json
+{"run": {"id": "20261031T100000.000000000Z", "at": "{{at -8d 10:00}}", ...}}
+```
+
+- `{{at -8d}}` is midnight UTC eight days before the run's date,
+  `{{at -8d 10:00}}` 10:00 UTC that day, written as RFC 3339
+  (`2026-11-22T10:00:00Z`).
+- Any other `{{at …}}` fails the staging, naming the file; other `{{…}}`
+  (a workflow's `{{slug}}`) is left alone.
+- A record id that carries a date stays as written: ids are opaque.
+- `TestWindowedPageScenariosDoNotRot` (cmd/playtest) fails a session step
+  that reads a windowed page (`/stats`, `/telemetry` short of
+  `?range=all`) over pinned `.jsonl` records that no fixture snapshot or
+  `?days=3650` keeps in range.
+- **Example:** `playtest/scenarios/critique/`, `playtest/scenarios/decisions-stats/`.
 
 ### Claude Code transcripts (spend)
 
@@ -278,8 +332,8 @@ branches:
 
 | Action | Example |
 |:--|:--|
-| `open` | `open: /p/{project}/board` (`{project}`, `{base}`, `{dir}` expand) |
-| `reload` | `reload: true` |
+| `open` | `open: /p/{project}/hall` (`{project}`, `{base}`, `{dir}` expand); a load Chrome fails on a suspended network (`net::ERR_NETWORK_IO_SUSPENDED`, `net::ERR_NETWORK_CHANGED`), or one the page's own navigation interrupted (`Not attached to an active page`, `net::ERR_ABORTED`: a board page reloads itself when its project changes), is loaded again until it loads, up to the action budget; a page still navigating on its own past the budget fails the step with `the page kept navigating on its own` |
+| `reload` | `reload: true`; loaded again like `open` |
 | `click` / `hover` | `click: board.transition_modal.confirm`. A real mouse event at the centre; refused when the target is hidden, disabled or covered. |
 | `type` | `type: { target: list.search, text: csv, enter: true }` (clears first unless `clear: false`; `text: "{owner_code}"` types the owner sign-in code the board printed last, after a page asked for one) |
 | `select` | `select: { target: list.filter.status, value: backlog }` |
@@ -313,7 +367,7 @@ A step can install scripts that run in its page before the page's own (`stubs: [
 | `visible` / `hidden` | shown with a size / present but not shown |
 | `enabled` / `disabled` | shown and not disabled / disabled |
 | `selected` | checked, selected, aria-selected/pressed, or class `active`/`selected`/`approved` |
-| `text_equals` / `text_contains` | `{ target, text }` on whitespace-normalised text (an input's value) |
+| `text_equals` / `text_contains` | `{ target, text }` on whitespace-normalised text (an input's value). A shown element is read as it looks (`innerText`), so text under `text-transform: uppercase` is matched in capitals (`text: "PROJECT ACTIONS · 3"`); a hidden one is read as written |
 | `value_equals` | `{ target, value }` on a form control |
 | `count` | `{ pattern, within?, equals\|min\|max }` visible matches |
 | `buttons` | `{ max\|min\|equals, within? }` visible buttons on the page or inside `within`: `button`, input buttons, `role=button`, and a link or summary with "btn" in its class; toggles (`aria-pressed`, `role=tab`), Copy (`data-copy`), the header and nav, and anything hidden (a closed menu) don't count. A failure lists the counted labels |
@@ -360,7 +414,12 @@ A list such as `visible: [a, b]` becomes one check per item.
   - Alt+N records an opinion on the element under the mouse.
   - F10 hides the dock, and Alt+Q quits.
 - **Results:** the playtest reuses the last ux-test of the same build, or
-  runs one first. It writes a `-judge` run.
+  runs one first. It writes a `-judge` run. A build is the short commit, plus
+  `+<hash>` of the uncommitted change for a dirty tree: the diff against HEAD
+  and each untracked file's name and content, so an edit to a new file is a
+  new build. The id is read again once the binaries are built: a tree that
+  changed during `go build` is build `unknown`, which no run reuses and the
+  flaky count pairs with nothing.
 - **Several sessions** (an issue with two sessions):
   - When every judgement step of a session has a verdict, the next session
     starts in its own tab. The previous tab is blanked.
@@ -397,6 +456,24 @@ that element instead (and implies `FULL=1`); a selector that matches nothing
 fails the shot. Point it at a throwaway board (the
 demo staged by `scripts/readme-shots.sh --serve`, or a scenario), not the
 owner's viewer.
+
+## One page's weight and speed (make page-metrics)
+
+`make page-metrics URL=<page> [W=390] [H=844] [ROUNDS=5] [BASE=<ref>] [SCENARIO=<name>]`
+runs `playtest page-metrics` in the same headless Chrome: it loads the page
+ROUNDS times (default 5), each in a fresh browser context with the cache
+off, and prints the bytes over the wire (the document, and the requests
+that ended by the load event: a poll after it is left out), the HTML's
+decoded size, the DOM's element count at the load event, and the load
+event's time as best and median (DOMContentLoaded beside it). A load time
+means little without the machine's load, so it measures the way
+`timing.Check` does: each page load is followed by a blank baseline page
+served from the runner, the report gives the baseline's best and the
+page's multiple of it, and the 1-minute load average and core count before
+and after, with `saturated` above the cores and `overloaded` past
+`timing.OverloadFactor` of them. Nothing is injected into the page (no
+reduced-motion style), so the node count is the page's own. `URL=` and
+`BASE=` work as for `make shot` below.
 
 ## A scenario board on demand (make serve) and before/after shots
 
@@ -481,6 +558,7 @@ example each.
   the ones that match:
   `/usr/bin/grep -rln "Lead" playtest/sessions` then
   `make ux-test ISSUE= S=<session>`.
+- **A step on the company floor opens on Product, and `open: /p/{project}/company#room-<box>` picks the room.** HQ is `#room-hq`. Use the link instead of a click when a step needs another room (it was checked at 390px, `make shot URL='/p/<project>/company#room-hq' W=390`). The page's `/hash` baseline is taken 4 s after load (`static/workshop.js`), so a change made in the first 4 s does not reload it.
 - **A step's shot is its last page.** To show two pages, split the step and
   chain the second with `from: <first step's id>`.
 - **playtest-report reads runs by build.** It marks a run from before your last
@@ -505,12 +583,10 @@ example each.
 - Waive a known layout bug with `layout_ignore` on its container and a
   comment naming the bug; remove the waiver when it is fixed. A pan surface
   (`canvas.world`) is waived for good: it is meant to run past the screen.
-- A page the Workshop Board replaced keeps its classic version at
-  `?classic=1` (issue page, Status, Decisions, Docs, Systems, Health). A
-  step that checks the classic page or its sidebar opens that URL, and an
-  `http:` check on it carries the same query. When a sidebar tab now leads
-  to a Workshop page, the step checks the URL after the click, then opens the
-  classic page for its checks.
+- The classic pages with the sidebar are the graph, the canvas, Metrics,
+  Balance and GitHub: a step that checks the sidebar opens one of them. A
+  sidebar tab that leads to a Workshop page is checked by its URL after the
+  click; `?classic=1` opens no page of its own.
 - On macOS the scenario lives under `/var`, a link to `/private/var`, and
   tmux can report a session's folder resolved. Code that matches paths
   (agentrun.ForProject) has to accept both forms.

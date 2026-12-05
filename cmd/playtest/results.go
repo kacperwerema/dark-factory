@@ -117,8 +117,11 @@ func ReadResults(dir string) (*Results, error) {
 
 // LatestRun returns the newest run dir of a session in mode (auto|judge),
 // optionally only for one build. Run dirs are named <time>-<mode>, so the
-// newest sorts last.
+// newest sorts last. Build "unknown" names no code, so it matches no run.
 func LatestRun(runsRoot, session, mode, build string) (string, *Results) {
+	if build == "unknown" {
+		return "", nil
+	}
 	dirs, _ := filepath.Glob(filepath.Join(runsRoot, session, "*-"+mode))
 	sort.Strings(dirs)
 	for i := len(dirs) - 1; i >= 0; i-- {
@@ -224,8 +227,10 @@ func canonical(r *Results) []string {
 }
 
 // BuildID names the code a run tested: the commit, plus a hash of
-// uncommitted changes. The overlay reuses an ux-test only from the same
-// build.
+// uncommitted changes, an untracked file's content as well as its name (an
+// edit to a new template is a new build). The overlay reuses an ux-test only
+// from the same build, and a step that failed and passed on one build counts
+// as flaky (internal/playtestruns.Flaky).
 func BuildID(repo string) string {
 	rev, err := exec.Command("git", "-C", repo, "rev-parse", "--short", "HEAD").Output()
 	if err != nil {
@@ -233,11 +238,16 @@ func BuildID(repo string) string {
 	}
 	id := strings.TrimSpace(string(rev))
 	diff, _ := exec.Command("git", "-C", repo, "diff", "HEAD").Output()
-	untracked, _ := exec.Command("git", "-C", repo, "status", "--porcelain", "--untracked-files=all").Output()
+	untracked, _ := exec.Command("git", "-C", repo, "ls-files", "--others", "--exclude-standard", "-z").Output()
 	if len(diff) > 0 || len(untracked) > 0 {
 		h := sha1.New()
 		h.Write(diff)
-		h.Write(untracked)
+		for _, name := range strings.Split(strings.TrimSuffix(string(untracked), "\x00"), "\x00") {
+			h.Write([]byte("\x00untracked " + name + "\x00"))
+			if b, err := os.ReadFile(filepath.Join(repo, name)); err == nil {
+				h.Write(b)
+			}
+		}
 		id += fmt.Sprintf("+%x", h.Sum(nil)[:4])
 	}
 	return id

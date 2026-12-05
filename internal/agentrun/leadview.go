@@ -125,7 +125,7 @@ func leadViewStep(proj *tracker.Project, name string, steps *[]Step) bool {
 // findLeadView returns the index of the window in session tagged as the tab
 // for the lead called name.
 func findLeadView(session, name string) (string, bool) {
-	out, err := exec.Command("tmux", "list-windows", "-t", "="+session, "-F", Format("window_index", leadViewOption)).Output()
+	out, err := ReadOutput("tmux", "list-windows", "-t", "="+session, "-F", Format("window_index", leadViewOption))
 	if err != nil {
 		return "", false
 	}

@@ -1,6 +1,8 @@
 package agentrun
 
 import (
+	"github.com/kacperwerema/dark-factory/internal/shell"
+	"strings"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/autostart"
@@ -71,4 +73,14 @@ func DepartmentLeadSpec(proj *tracker.Project, dept *tracker.Department, wf *tra
 			Live: func(name string) bool { return IsLive(proj, name) }}),
 		Decisions: leadInjected(proj, wf, dept.Name, tracker.DepartmentLeadName(proj, dept.Name), now),
 	}
+}
+
+// LeadRestartCommand is the command that starts the lead of scope again
+// (tracker.LeadScopeProject, or "department:<name>"), with --project.
+func LeadRestartCommand(proj *tracker.Project, scope string) string {
+	cmd := "issue-cli lead spawn"
+	if dept, ok := strings.CutPrefix(scope, tracker.LeadScopeDepartmentPrefix); ok && dept != "" {
+		cmd += " --department " + shell.Quote(tracker.DepartmentKey(dept))
+	}
+	return tracker.InjectProject(proj, cmd)
 }

@@ -37,7 +37,7 @@ func TestSystemsWbPage(t *testing.T) {
 		`data-testid="systems.wb.card.auth"`, `data-testid="systems.wb.card.ui"`, `data-testid="systems.wb.card.docs"`,
 		`2 open · 0 done`, `0 open · 1 done`,
 		`href="/p/test-project/decisions?system=Auth"`, `Decisions · 0`, `href="/p/test-project/hall"`, `On the line`,
-		`href="/p/test-project/systems/Auth"`, `href="/p/test-project/systems?classic=1"`,
+		`href="/p/test-project/systems/Auth"`,
 		// The file the issue names is on Auth's CODE row and the code map; the
 		// missing one is not.
 		`title="web/src/screens/Login.tsx">screens/Login.tsx</span>`, `<div class="wb-code-pkg-name">web/src</div>`,
@@ -100,26 +100,6 @@ func TestSystemsWbCrateStates(t *testing.T) {
 	)
 	if strings.Contains(html, `Start the CEO on the Company page first`) {
 		t.Error("the CEO is live")
-	}
-}
-
-func TestSystemsWbClassicAndSystemPage(t *testing.T) {
-	proj, _ := setupTestProject(t)
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	_, classic := getBody(t, ts.URL+"/p/test-project/systems?classic=1")
-	assertContains(t, classic, `data-testid="systems.index"`, `data-testid="systems.card.auth"`)
-	if strings.Contains(classic, "systems.wb.page") {
-		t.Error("?classic=1 is the old index")
-	}
-	code, sys := getBody(t, ts.URL+"/p/test-project/systems/Auth")
-	if code != 200 || !strings.Contains(sys, `data-testid="system.wb.page"`) {
-		t.Errorf("/systems/<name> is the Workshop page: %d", code)
-	}
-	code, sys = getBody(t, ts.URL+"/p/test-project/systems/Auth?classic=1")
-	if code != 200 || !strings.Contains(sys, `data-testid="system.header"`) {
-		t.Errorf("/systems/<name>?classic=1 stays the classic system page: %d", code)
 	}
 }
 

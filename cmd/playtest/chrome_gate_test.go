@@ -34,10 +34,10 @@ func chromeGateSkip() string {
 func needChrome(t testing.TB) {
 	t.Helper()
 	if why := chromeGateSkip(); why != "" {
-		t.Skip(why)
+		t.Skip(chromeGateVar + "=0: " + why)
 	}
 	if _, err := ChromePath(); err != nil {
-		t.Skip(err)
+		t.Skip("no Chrome:", err)
 	}
 }
 

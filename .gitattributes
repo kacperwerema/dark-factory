@@ -2,3 +2,7 @@
 # sides' new lines instead of conflicting. TestChangelogBranchEntriesUnreleased
 # catches a line that lands under a released heading.
 cmd/issue-cli/CHANGELOG.md merge=union
+# One `<package> <TestName>` per line, in any order and read as a set, so both
+# sides' new lines stay. TestGuardCheckListsEveryGuardTest catches a removed
+# test's line that a merge brings back.
+scripts/guard-tests.txt merge=union

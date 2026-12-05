@@ -1,5 +1,6 @@
 session: timeline-tab
-issue: ui/timeline-tab-replaces-the-agent-timeline
+issue: ui/station-timeline-and-evidence-tabs-gaps-g77-g78
+issue_was: ui/timeline-tab-replaces-the-agent-timeline
 title: Timeline tab - where an issue's time went, and the old Agent Timeline under CLI calls
 scenario: timeline
 
@@ -10,22 +11,22 @@ session_checks:
 
 steps:
   - id: TP4
-    title: Every issue page has the tab bar; Issue is the default, Timeline opens at ?tab=timeline
+    title: Every station has the tab strip; Station is the default, Timeline opens at ?tab=timeline
     setup:
-      - open: /p/{project}/issue/ui/timeline-demo?classic=1
-      - check: { visible: [detail.pagetabs, detail.pagetab.issue, detail.pagetab.timeline, detail.pagetab.evidence, detail.body, detail.sidebar] }
-      - check: { selected: detail.pagetab.issue }
-      - check: { text_contains: { target: detail.pagetab.timeline, text: "3h 0m" } }
-      - click: detail.pagetab.timeline
+      - open: /p/{project}/issue/ui/timeline-demo
+      - check: { visible: [station.tabs, station.tab.station, station.tab.timeline, station.tab.evidence, station.fullbody] }
+      - check: { selected: station.tab.station }
+      - check: { text_contains: { target: station.tab.timeline, text: "3h 0m" } }
+      - click: station.tab.timeline
       - wait_for: timeline.tab
     checks:
       - url: { contains: "tab=timeline" }
-      - selected: detail.pagetab.timeline
+      - selected: station.tab.timeline
       - visible: [timeline.tab, timeline.total, timeline.bar]
-      - absent: [detail.sidebar, detail.body]
-      - below: [detail.pagetabs, timeline.total]
+      - absent: [station.fields, station.fullbody]
+      - below: [station.tabs, timeline.total]
       - http: { path: "/p/{project}/issue/ui/timeline-demo?tab=evidence", contains: 'data-testid="evidence.tab"' }
-      - http: { path: "/p/{project}/issue/ui/timeline-demo?classic=1", contains: 'data-testid="detail.pagetab.issue" aria-current="true"' }
+      - http: { path: "/p/{project}/issue/ui/timeline-demo?classic=1", contains: 'aria-current="page" data-testid="station.tab.station"' }
 
   - id: TP5
     title: Where the time went matches the stats sidecar - totals, waits, idle and the rework loop

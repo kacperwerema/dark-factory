@@ -89,7 +89,7 @@ type Tree struct {
 // ListTrees is the linked worktrees of the repository at root (the main
 // checkout left out), from one `git worktree list --porcelain`.
 func ListTrees(root string) ([]Tree, error) {
-	out, err := exec.Command("git", "-C", root, "worktree", "list", "--porcelain").Output()
+	out, err := gitRead("-C", root, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list: %w", err)
 	}
@@ -120,7 +120,7 @@ func ListTrees(root string) ([]Tree, error) {
 // MergedBranches is every local branch whose head main contains, with that
 // head, from one git call: the contains of gitmain.WorkAt for a sweep.
 func MergedBranches(root, main string) (map[string]string, error) {
-	out, err := exec.Command("git", "-C", root, "for-each-ref", "--merged=refs/heads/"+main, "--format=%(objectname) %(refname:short)", "refs/heads/").Output()
+	out, err := gitRead("-C", root, "for-each-ref", "--merged=refs/heads/"+main, "--format=%(objectname) %(refname:short)", "refs/heads/")
 	if err != nil {
 		return nil, fmt.Errorf("git for-each-ref --merged %s: %w", main, err)
 	}
@@ -138,10 +138,10 @@ func MergedBranches(root, main string) (map[string]string, error) {
 // stub them.
 var LiveDirs = func() []string {
 	var live []string
-	if out, err := exec.Command("tmux", "list-panes", "-a", "-F", "#{pane_current_path}").Output(); err == nil {
+	if out, err := ReadOutput("tmux", "list-panes", "-a", "-F", "#{pane_current_path}"); err == nil {
 		live = append(live, strings.Split(strings.TrimSpace(string(out)), "\n")...)
 	}
-	if out, err := exec.Command("ps", "-Ao", "args=").Output(); err == nil {
+	if out, err := ReadOutput("ps", "-Ao", "args="); err == nil {
 		live = append(live, strings.Split(string(out), "\n")...)
 	}
 	return live
@@ -203,7 +203,7 @@ func idleAndClean(in PruneInput, v TreeVerdict, gone string) TreeVerdict {
 			return keep(TreeRecent, what+" changed "+ago(in.Now.Sub(at)))
 		}
 	}
-	if out, err := exec.Command("git", "-C", v.Path, "status", "--porcelain").Output(); err != nil {
+	if out, err := gitRead("-C", v.Path, "status", "--porcelain"); err != nil {
 		return keep(TreeDirty, "git status failed: "+err.Error())
 	} else if s := strings.TrimSpace(string(out)); s != "" {
 		n := len(strings.Split(s, "\n"))

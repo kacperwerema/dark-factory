@@ -117,6 +117,51 @@ func TestValidateNewDecision(t *testing.T) {
 	}
 }
 
+// A text or how whose end the parser would peel off as one of the line's
+// parts is refused, naming that part, instead of written to read back as
+// something else (a hard decision, a replaced one).
+func TestValidateNewDecisionRefusesTextThatReadsBackAsAPart(t *testing.T) {
+	for _, c := range []struct {
+		d    NewDecision
+		part string
+	}{
+		{NewDecision{Text: "Write {hard}"}, "attribute group"},
+		{NewDecision{Text: "Use the cache (replaces D-1)"}, "(replaces …)"},
+		{NewDecision{Text: "Do it (ref N-2)"}, "(ref …)"},
+		{NewDecision{Text: `Name it, "x"`}, `, "…"`},
+		{NewDecision{Text: "Pick A (also considered: B)"}, "(also considered: …)"},
+		{NewDecision{Text: "x", How: "deferred · lead"}, "deferred"},
+		{NewDecision{Text: "...", Quote: "go"}, "only dots"},
+	} {
+		err := ValidateNewDecision(c.d)
+		if err == nil {
+			t.Errorf("%+v accepted; it reads back as %+v", c.d, readBack(c.d))
+			continue
+		}
+		if !strings.Contains(err.Error(), c.part) {
+			t.Errorf("%+v: error %q does not name %q", c.d, err, c.part)
+		}
+	}
+	for _, d := range []NewDecision{
+		{Text: "Use X (for now)"},
+		{Text: "Keep {from: marketing, to: product}"},
+		{Text: "Do it", Refs: []string{"N-2"}, Quote: "yes (ref N-2)"},
+		{Text: "Pick A", How: "deferred · lead", Deferred: true},
+		{Text: "Write it", Attrs: DecisionAttrs{Scope: ScopeProject, Hard: true}},
+		{Text: "Use the cache", Replaces: []string{"sim/x#D-1"}},
+		{Text: "Write {scope: project}", Attrs: DecisionAttrs{Hard: true}}, // the real group comes after it
+	} {
+		if err := ValidateNewDecision(d); err != nil {
+			t.Errorf("%+v refused: %v", d, err)
+		}
+	}
+}
+
+func readBack(d NewDecision) Decision {
+	got, _ := parseDecisionLine("sim/x", RenderDecisionLine("D-1", d, time.Now()))
+	return got
+}
+
 func decisionIssue(slug, status, body string) *Issue {
 	return &Issue{Slug: slug, Status: status, System: "Sim", BodyRaw: body}
 }

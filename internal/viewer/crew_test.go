@@ -36,7 +36,6 @@ func TestCrewPage(t *testing.T) {
 		`<a class="wb-crumb wb-crumb--link" href="/p/agents/company">Agents</a>`,
 		`<span class="wb-crumb wb-crumb--on" aria-current="page">Crew</span>`,
 		`<h1 class="wb-h1 wb-h1--big" data-testid="wb.title">Crew</h1>`,
-		`href="/p/agents/agents?classic=1" data-testid="crew.classic">Classic view</a>`,
 		// Three live sessions; the CEO is off.
 		`<div class="wb-statbig-num">3</div><div class="wb-statbig-label">live agents</div>`,
 		`data-testid="summary.crew">`, `1 at a gate · 1 with a question · 2 stopped jobs`,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,7 +13,7 @@ import (
 )
 
 const retroUsage = `Usage:
-  issue-cli retro list [--since <date>] [--json]
+  issue-cli retro list [--since <date>] [--sections] [--json]
   issue-cli retro archive --until <time> [--since <date>] [--json]`
 
 // retroWhoFiles is the sweep's one rule on filing, printed with the list.
@@ -31,7 +32,10 @@ the newest one.
   list      the retros and post-mortems in retros/ written since the mark
             (with no mark, all of them), oldest first, and the archive
             command that ends this sweep. --since <YYYY-MM-DD or RFC 3339>
-            reads from that time instead. It only reads.
+            reads from that time instead. --sections prints only each
+            file's Did not work and Proposed actions, the parts a sweep
+            reads of a post-mortem, and says which a file lacks (a plain
+            retro has neither: read it whole). It only reads.
   archive   moves the same files to retros/archive/, writes the log line and
             so moves the mark. --until is the time list printed: a retro
             written while the sweep read stays for the next one. A
@@ -126,6 +130,53 @@ type retroRow struct {
 	// Waiting is the actions the owner hasn't answered, on a post-mortem
 	// that stays in retros/ at archive.
 	Waiting int `json:"waiting,omitempty"`
+	// Sections (heading to text) and Missing are set by --sections only.
+	Sections map[string]string `json:"sections,omitempty"`
+	Missing  []string          `json:"missing,omitempty"`
+}
+
+// retroSweepSections are the parts of a post-mortem a sweep reads.
+var retroSweepSections = []string{"Did not work", "Proposed actions"}
+
+// addSections fills each row's Sections and Missing from its entry.
+func addSections(rows []retroRow, picked []*retro.Entry) {
+	for i, e := range picked {
+		rows[i].Sections = map[string]string{}
+		for _, name := range retroSweepSections {
+			if text, ok := postmortem.SectionText(e.Body, name); ok {
+				rows[i].Sections[name] = text
+			} else {
+				rows[i].Missing = append(rows[i].Missing, name)
+			}
+		}
+	}
+}
+
+// printRetroSections prints list --sections: each file's parts and nothing
+// else.
+func printRetroSections(w io.Writer, rows []retroRow) {
+	if len(rows) == 0 {
+		fmt.Fprintln(w, "none")
+	}
+	for i, r := range rows {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintf(w, "== %s ==\n", r.File)
+		if len(r.Missing) > 0 {
+			fmt.Fprintf(w, "no %s section\n", strings.Join(r.Missing, " or "))
+		}
+		for _, name := range retroSweepSections {
+			text, ok := r.Sections[name]
+			if !ok {
+				continue
+			}
+			if text == "" {
+				text = "(empty)"
+			}
+			fmt.Fprintf(w, "## %s\n%s\n", name, text)
+		}
+	}
 }
 
 func retroRows(picked []*retro.Entry, waits map[string]int) []retroRow {
@@ -144,6 +195,7 @@ func retroRows(picked []*retro.Entry, waits map[string]int) []retroRow {
 func runRetroList(ctx *Context, args []string) error {
 	fs := newFlagSet("retro list", ctx)
 	sinceFlag := fs.String("since", "", "read from this time (YYYY-MM-DD or RFC 3339) instead of the last sweep's mark")
+	sections := fs.Bool("sections", false, "print only each file's Did not work and Proposed actions, and which a file lacks")
 	if err := parseFlags(ctx, fs, args); err != nil {
 		return err
 	}
@@ -157,7 +209,11 @@ func runRetroList(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	rows := retroRows(retro.Select(entries, dir, retro.Window{Since: from, Until: now}), postmortem.Waits(entries))
+	picked := retro.Select(entries, dir, retro.Window{Since: from, Until: now})
+	rows := retroRows(picked, postmortem.Waits(entries))
+	if *sections {
+		addSections(rows, picked)
+	}
 	until := now.Format(time.RFC3339)
 	archive := "issue-cli retro archive --until " + until
 	if *sinceFlag != "" {
@@ -175,6 +231,10 @@ func runRetroList(ctx *Context, args []string) error {
 			out.Since = from.Format(time.RFC3339)
 		}
 		return writeJSON(ctx.Stdout, out)
+	}
+	if *sections {
+		printRetroSections(ctx.Stdout, rows)
+		return nil
 	}
 	switch {
 	case *sinceFlag != "":

@@ -50,14 +50,22 @@ words). docs/reels.md is the page.
       <name>.narration.wav. Runs mem-guard check first (Remotion starts
       Chrome) and refuses when it is blocked. Default --out: the
       storyboard's name with .mp4, beside it.
-  reel qa <file.mp4> --storyboard <storyboard.json> [--template <dir>] [--plan <file>] [--narration <file>]
+  reel qa <file.mp4> --storyboard <storyboard.json> [--template <dir>] [--bounds <file>] [--plan <file>] [--narration <file>]
       Duration, aspect (the storyboard's format), loudness (-14 LUFS
-      ±2), black frames, captions in the format's safe zones, captions
-      in sync with the audio.
-      One line per check; writes <file.mp4>.qa.json; exit 1 on a fail.
-      Bounds: the kit's, then the template's reel.json qa:, then the
+      ±2), black frames, frozen frames (a picture that stands still 2 s
+      or more; not the cta scene, a scene with no clips or an image
+      clip), captions in the format's safe zones, captions in sync with
+      the audio, voice pace (words/s per scene, and between neighbours),
+      repeated shots (a clip's file in two scenes, or near-identical
+      frames), the ending (time after the last word, the last scene's own
+      text, the music fading out) and the AI label over the whole reel
+      (a warning when the format's crop cuts an AI clip's watermark).
+      One line per check, and how much of the reel it sampled; writes
+      <file.mp4>.qa.json; exit 1 on a fail.
+      Bounds: the kit's, then the project's reels/qa.json (--bounds names
+      another file), then the template's reel.json qa:, then the
       storyboard's qa:.
-  reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>]
+  reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>] [--bounds <file>]
       Run QA; refuse a reel that fails it; else put it on the shelf as one
       video output in review, the QA summary as its note and the report
       beside it (the shelf shows it under the player).
@@ -99,11 +107,8 @@ func runReel(ctx *Context, args []string) error {
 		return runReelInit(ctx, args[1:])
 	case "schema":
 		fset := newFlagSet("reel schema", ctx)
-		if err := parseFlagsArgs(ctx, fset, args[1:]); err != nil {
+		if err := parseFlagsArgs(ctx, fset, args[1:], maxArgs(0, &usageError{msg: "usage: issue-cli reel schema"})); err != nil {
 			return err
-		}
-		if fset.NArg() > 0 {
-			return &usageError{msg: "usage: issue-cli reel schema"}
 		}
 		_, err := ctx.Stdout.Write(reel.Schema)
 		return err
@@ -123,11 +128,8 @@ func runReel(ctx *Context, args []string) error {
 
 func runReelInit(ctx *Context, args []string) error {
 	fset := newFlagSet("reel init", ctx)
-	if err := parseFlagsArgs(ctx, fset, args); err != nil {
+	if err := parseFlagsArgs(ctx, fset, args, maxArgs(1, &usageError{msg: "usage: issue-cli reel init [<dir>]"})); err != nil {
 		return err
-	}
-	if fset.NArg() > 1 {
-		return &usageError{msg: "usage: issue-cli reel init [<dir>]"}
 	}
 	dir := reel.DefaultTemplateDir
 	if fset.NArg() == 1 {
@@ -179,10 +181,7 @@ func runReelInit(ctx *Context, args []string) error {
 	return nil
 }
 
-func loadStoryboard(fset *flag.FlagSet, usage string) (*reel.Storyboard, string, error) {
-	if fset.NArg() != 1 {
-		return nil, "", &usageError{msg: usage}
-	}
+func loadStoryboard(fset *flag.FlagSet) (*reel.Storyboard, string, error) {
 	s, err := reel.Load(fset.Arg(0))
 	return s, fset.Arg(0), err
 }
@@ -190,10 +189,10 @@ func loadStoryboard(fset *flag.FlagSet, usage string) (*reel.Storyboard, string,
 func runReelValidate(ctx *Context, args []string) error {
 	fset := newFlagSet("reel validate", ctx)
 	forRender := fset.Bool("render", false, "also want each narration's audio and word timings, as render does")
-	if err := parseFlagsArgs(ctx, fset, args); err != nil {
+	if err := parseFlagsArgs(ctx, fset, args, exactArgs(1, &usageError{msg: "usage: issue-cli reel validate <storyboard.json> [--render]"})); err != nil {
 		return err
 	}
-	s, file, err := loadStoryboard(fset, "usage: issue-cli reel validate <storyboard.json> [--render]")
+	s, file, err := loadStoryboard(fset)
 	if err != nil {
 		return err
 	}
@@ -236,10 +235,10 @@ func runReelRender(ctx *Context, args []string) error {
 	fset := newFlagSet("reel render", ctx)
 	tmpl := fset.String("template", reel.DefaultTemplateDir, "the template project (its reel.json)")
 	out := fset.String("out", "", "the MP4 to write (default: the storyboard's name with .mp4, beside it)")
-	if err := parseFlagsArgs(ctx, fset, args); err != nil {
+	if err := parseFlagsArgs(ctx, fset, args, exactArgs(1, &usageError{msg: "usage: issue-cli reel render <storyboard.json> [--template <dir>] [--out <file.mp4>]"})); err != nil {
 		return err
 	}
-	s, file, err := loadStoryboard(fset, "usage: issue-cli reel render <storyboard.json> [--template <dir>] [--out <file.mp4>]")
+	s, file, err := loadStoryboard(fset)
 	if err != nil {
 		return err
 	}
@@ -271,7 +270,7 @@ func runReelRender(ctx *Context, args []string) error {
 }
 
 // reelQA runs QA on mp4 for the storyboard and writes the report beside it.
-func reelQA(ctx *Context, mp4, sbFile, tmpl, planFile, narration string, tmplSet bool) (*reel.Report, error) {
+func reelQA(ctx *Context, mp4, sbFile, tmpl, planFile, narration string, tmplSet bool, project string, projectSet bool) (*reel.Report, error) {
 	s, err := reel.Load(sbFile)
 	if err != nil {
 		return nil, err
@@ -283,6 +282,14 @@ func reelQA(ctx *Context, mp4, sbFile, tmpl, planFile, narration string, tmplSet
 		return nil, err
 	}
 	b := reel.DefaultBoundsFor(s.Frame())
+	if o, err := reel.LoadQABounds(project); err == nil {
+		if ps := o.Problems(project, s.Frame()); len(ps) > 0 {
+			return nil, reel.ProblemsError(ps)
+		}
+		b.Apply(o, project)
+	} else if projectSet || !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	if tc, err := reel.LoadTemplate(tmpl); err == nil {
 		b.Apply(tc.QA, filepath.Join(tmpl, reel.TemplateConfigFile))
 	} else if tmplSet {
@@ -330,16 +337,18 @@ func runReelQA(ctx *Context, args []string) error {
 	fset := newFlagSet("reel qa", ctx)
 	sb := fset.String("storyboard", "", "the storyboard the reel was rendered from (required)")
 	tmpl := fset.String("template", reel.DefaultTemplateDir, "the template project, for its reel.json qa: bounds")
+	bounds := fset.String("bounds", reel.ProjectQAFile, "the project's QA bounds, laid before the template's and the storyboard's")
 	plan := fset.String("plan", "", "the plan render wrote (default <name>.plan.json beside the MP4)")
 	narration := fset.String("narration", "", "the narration stem (default <name>.narration.wav beside the MP4; without one the reel's own audio)")
-	if err := parseFlagsArgs(ctx, fset, args); err != nil {
+	usage := &usageError{msg: "usage: issue-cli reel qa <file.mp4> --storyboard <storyboard.json> [--template <dir>] [--bounds <file>] [--plan <file>] [--narration <file>]"}
+	if err := parseFlagsArgs(ctx, fset, args, exactArgs(1, usage)); err != nil {
 		return err
 	}
-	if fset.NArg() != 1 || *sb == "" {
-		return &usageError{msg: "usage: issue-cli reel qa <file.mp4> --storyboard <storyboard.json> [--template <dir>] [--plan <file>] [--narration <file>]"}
+	if *sb == "" {
+		return usage
 	}
 	mp4 := fset.Arg(0)
-	r, err := reelQA(ctx, mp4, *sb, *tmpl, *plan, *narration, flagWasSet(fset, "template"))
+	r, err := reelQA(ctx, mp4, *sb, *tmpl, *plan, *narration, flagWasSet(fset, "template"), *bounds, flagWasSet(fset, "bounds"))
 	if err != nil {
 		return err
 	}
@@ -370,17 +379,19 @@ func runReelShelve(ctx *Context, args []string) error {
 	slug := fset.String("issue", "", "the issue that made it (default: ISSUE_VIEWER_ISSUE_SLUG)")
 	dept := fset.String("department", "", "the department, when there is no --issue")
 	tmpl := fset.String("template", reel.DefaultTemplateDir, "the template project, for its reel.json qa: bounds")
-	if err := parseFlagsArgs(ctx, fset, args); err != nil {
+	bounds := fset.String("bounds", reel.ProjectQAFile, "the project's QA bounds, laid before the template's and the storyboard's")
+	usage := &usageError{msg: `usage: issue-cli reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>] [--bounds <file>]`}
+	if err := parseFlagsArgs(ctx, fset, args, exactArgs(1, usage)); err != nil {
 		return err
 	}
-	if fset.NArg() != 1 || *sb == "" || strings.TrimSpace(*title) == "" {
-		return &usageError{msg: `usage: issue-cli reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>]`}
+	if *sb == "" || strings.TrimSpace(*title) == "" {
+		return usage
 	}
 	if ctx.Project == nil {
 		return errors.New("reel shelve puts the reel on a project's shelf: run it in a project (--project <slug>)")
 	}
 	mp4 := fset.Arg(0)
-	r, err := reelQA(ctx, mp4, *sb, *tmpl, "", "", flagWasSet(fset, "template"))
+	r, err := reelQA(ctx, mp4, *sb, *tmpl, "", "", flagWasSet(fset, "template"), *bounds, flagWasSet(fset, "bounds"))
 	if err != nil {
 		return err
 	}

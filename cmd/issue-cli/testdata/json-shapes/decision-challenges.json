@@ -1,0 +1,13 @@
+{
+  "command": "decision challenges",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].by": "string",
+    "[].issue": "string",
+    "[].propose": "string",
+    "[].ref": "string",
+    "[].since": "string",
+    "[].why": "string"
+  }
+}

@@ -305,7 +305,7 @@ func fileThere(path string) bool { _, err := os.Stat(path); return err == nil }
 // kills: it takes the tool and waits for SIGKILL.
 func TestConnectorHoldHelper(t *testing.T) {
 	if os.Getenv("CONNECTOR_HOLD_HELPER") == "" {
-		t.Skip("helper process")
+		t.Skip("CONNECTOR_HOLD_HELPER unset: a helper process")
 	}
 	s := &standIn{t: t, dir: os.Getenv("HELPER_DIR")}
 	s.p = &tracker.Project{Slug: "acme", IssueDir: os.Getenv("HELPER_ISSUES"), Departments: []tracker.Department{{Name: "Marketing", Connectors: []tracker.Connector{{

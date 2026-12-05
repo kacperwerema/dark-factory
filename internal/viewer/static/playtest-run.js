@@ -1,5 +1,5 @@
-// ▶ Run playtest (handlers_playtest.go), on the station, the Issue tab's
-// Needs-you band and the Evidence tab. A [data-playtest] block holds the
+// ▶ Run playtest (handlers_playtest.go), on the station and its
+// Evidence tab. A [data-playtest] block holds the
 // button (data-run-playtest = the POST URL), a [data-playtest-result] line,
 // the hidden Tick passed boxes button ([data-playtest-tick]) and its
 // [data-playtest-note]. The click opens tmux window playtest-<slug>; the
@@ -9,11 +9,6 @@
 (function () {
   var pollMs = 3000;
   var giveUpMs = 30 * 60 * 1000;
-
-  // Keep auto-refresh (detail.html) from wiping the result while it matters.
-  function hold() {
-    if (window.suppressAutoRefresh) window.suppressAutoRefresh(giveUpMs);
-  }
 
   function say(box, text) {
     box.hidden = false;
@@ -44,7 +39,6 @@
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d.running) {
-            hold();
             setTimeout(tick, document.hidden ? pollMs * 3 : pollMs);
             return;
           }
@@ -56,7 +50,6 @@
   }
 
   function showResult(box, tick, note, d) {
-    hold();
     box.hidden = false;
     box.textContent = '';
     if (!d.runs || !d.runs.length) {

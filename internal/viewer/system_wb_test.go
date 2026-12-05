@@ -21,7 +21,6 @@ func TestSystemWb_Configured(t *testing.T) {
 		`data-testid="system.wb.page"`, `<body class="wb">`,
 		`data-testid="system.wb.trail"`, `href="/p/rd/systems">Systems</a>`, `<b aria-current="page">AI</b>`,
 		`data-testid="system.wb.summary"`, "How teams choose plays",
-		`href="/p/rd/systems/AI?classic=1"`,
 		// figures: 11 open, 2 done
 		`<div class="wb-figure-num">11</div><div class="wb-figure-label">open</div>`,
 		`<div class="wb-figure-num">2</div><div class="wb-figure-label">done</div>`,
@@ -62,7 +61,6 @@ func TestSystemWb_Family(t *testing.T) {
 		"Calls per stage",
 		`data-testid="issues.crate.ai/caller-fit"`, `data-testid="issues.crate.ai/call-modal"`,
 		"the system&#39;s design doc",
-		`href="/p/rd/systems/AI/Play%20calls?classic=1"`,
 	)
 	if strings.Contains(page, `data-testid="system.wb.families"`) {
 		t.Error("a family page lists no families")

@@ -103,11 +103,13 @@ what the briefing tells a worker to make when the installed build is behind
 main), else the issue-cli running the scripts. Ticking always uses the latter.
 
 A machine run refuses a branch build (the implicit one, or `--cli` on the same
-file) older than the checkout's code, the newest commit under `cmd/` and
-`internal/` or the newest Go source (not a `_test.go`) or embedded file there (not a clilog or other
-file a run leaves), so a pass is never about old code. It names the change and prints
-the build command. A commit made after the build counts too: rebuild and run
-again. Any other command run by such a build still runs, and ends with a
+file) that does not hold the checkout's code under `cmd/` and `internal/`: Go
+sources (not a `_test.go`) and embedded files (not a clilog or other file a run
+leaves), so a pass is never about old code. A build made from a clean commit is
+compared with that commit's files; one made from uncommitted code by the files'
+mtimes. It names the change and prints the build command. A commit of code the
+build holds, or of tests and docs, is no change; a commit that deletes a file
+after such a build is, so rebuild and run again. Any other command run by such a build still runs, and ends with a
 one-line warning on stderr (docs/CLI/overview.md#flags---help-and-exit-codes). The owner's run from a terminal and a `--cli` path elsewhere are not
 compared.
 
@@ -151,15 +153,35 @@ API reference.
   with one box for the whole check (several: `--all HT1,TP3`).
   `summary --then "Approve documentation when you're happy."` is the owner's
   closing line when nothing failed.
-- A step with no machine check and no question passes.
-- Inside a step: `run <cmd…>` (sets `$out` and `$code`), `expect '<cond>'
-  "<meaning>"`, `eventually '<cond>' "<meaning>" [seconds]` (retried, for
-  things that happen a moment later), `ask "<question>"`, `skip "<why>"`,
+- A step must prove something: one that closes with no `expect`,
+  `eventually`, `ask` or `skip` (only `run` or `show`) fails with "step
+  proves nothing". Each part of a repeated step id counts on its own.
+- `step` clears `$out` and `$code`: a step that reads them without its own
+  `run` fails its check instead of reading the last step's output.
+- Inside a step: `run <cmd…>` (sets `$out` and `$code`, and returns the
+  code, so `run x; expect '[ $? = 0 ]'` reads it; `run` with no command,
+  such as an empty `"$cmd"`, fails the step with "run needs a command"),
+  `expect '<cond>'
+  "<meaning>"`, `eventually '<cond>' "<meaning>" [seconds]` (retried every 0.2 s, for
+  things that happen a moment later; seconds may be 0.5, and a non-number
+  fails the step), `ask "<question>"`, `skip "<why>"`,
   `show <image>` (keeps a copy, opens it in an owner run: `xdg-open`, or
-  `open` on macOS), `keep <file> [name]` (copies it to
+  `open` on macOS; a missing file fails the step), `keep <file> [name]` (copies it to
   `.agent-logs/checks/<name>/files/`, sets `$kept`). In `expect` and
   `eventually`, `$?` is the exit code of the command before them:
   `wait_for_url "$url" 60; expect '[ $? = 0 ]' "the viewer answers"`.
+  The condition runs in a subshell: an `exit` in it is its verdict (a loop
+  ending in `exit 1` / `exit 0` is fine), and a variable it sets doesn't
+  reach later steps. It runs under `pipefail`: `expect 'false | cat'`
+  fails, and so can `printf '%s' "$out" | grep -q x` on a long `$out`
+  (grep stops reading); use `grep -q x <<< "$out"` or `grep x > /dev/null`.
+  An empty condition fails the step ("expect needs a condition"), and so
+  does one that would pass without checking: an unquoted `$out` or `$code`
+  in a `[ ]` test (`[ -n $out ]` on an empty `$out` is `[ -n ]`, true;
+  write `[ -n "$out" ]` or `[[ -n $out ]]`; `[ $code = 0 ]` stays fine, an
+  empty `$code` fails it) and `! is_worker` (write `is_not_worker`).
+  A check that fails with no step open (before the first `step`, after
+  `step_end`) fails the run: `summary` lists it as "failed outside a step".
   `step_active` is true while the step runs (not skipped);
   `step_end` closes it early.
 
@@ -233,8 +255,10 @@ These come from the first scripts' mistakes:
   (`expect_stand_in_got claude "<text>"`), so a re-sent prompt never lands in
   a shell.
 - `background <var> [clean_shell] <cmd…>` (a sandbox viewer, a server: its
-  pid in `$var`, killed on exit), `free_port [var]`, `wait_for_url <url> [seconds]` (default 60 s: a
-  freshly built viewer can take over 10 s to start on a loaded Mac).
+  pid in `$var`, killed on exit), `free_port [var]`, `wait_for_url [--any-status] <url> [seconds]` (true
+  once the url answers below HTTP 400, any status with `--any-status`;
+  seconds may be 0.5; default 60 s: a freshly built viewer can take over
+  10 s to start on a loaded Mac).
 - `sandbox_project` also takes `--workflow <file>` (a copy instead of `init`)
   and `--name <display name>`; its config is headless (`terminal: "none"`).
   The project's own settings can be appended to `$SANDBOX_CONFIG` indented
@@ -294,7 +318,9 @@ What starts an agent stays refused for a worker even on a marked sandbox
 this blocks a check`, and the clilog record gets `"sandbox_refused": true`.
 Skip those steps in a worker's run (`if is_worker; then skip "the owner's
 run covers this"; fi`); `is_worker` asks `issue-cli lead whoami`, the
-guard's own test. Whether a new guarded command passes in a sandbox is the
+guard's own test. It has three answers: 0 a worker, 1 not, 2 issue-cli
+couldn't say. So `! is_worker` is wrong (true on a broken issue-cli): for
+"not a worker" use `is_not_worker`, true only on a real no. Whether a new guarded command passes in a sandbox is the
 owner's call, asked in that command's design
 (`TestEveryWorkerGuardConsultsTheSandboxPass` names a guard with no rule).
 
@@ -347,6 +373,11 @@ Stand-ins that check scripts kept writing for themselves, now in the library:
 - `run` runs its command in a subshell to capture the output. Call helpers
   that change the script's state (`sandbox_dir`, `sandbox_project`,
   `private_tmux`, `on_exit`, `cd`, `export`) directly, never through `run`.
+- `step`, `expect`, `eventually`, `ask`, `skip`, `step_end` and `summary`
+  must run in the script's own shell: in a pipeline's loop (`cmd | while
+  read …`), `( … )` or `$( … )` their result would never reach `summary`, so
+  they stop the subshell naming it and the run fails with exit 2. Loop over
+  a command's lines with `while read -r x; do …; done < <(cmd)`.
 - shellcheck can't see that `sandbox_dir build` assigns `build`, and sees
   `$out`/`$code` used only inside `expect` strings: declare sandbox variables
   first (`build=`) and put `# shellcheck source=/dev/null
@@ -362,8 +393,8 @@ Stand-ins that check scripts kept writing for themselves, now in the library:
   viewer with a temp-folder config leaves the shared `viewer.json` alone,
   so issue-cli outside the script can't find it. Never pass
   `-record-viewer` from a script.
-- A step a script can't take, the briefing's rule: The worker guard refuses issue-cli dispatch, department add and lead spawn from your shell, even with --config on a sandbox projects.yaml (it knows you by environment, tmux name and worktree): walk those steps in a Go test with a clean env and a private tmux server, as TestNewcomerWalkthrough (newcomer_test.go) does. Never strip the guard's environment.
-- A viewer outside a script, the briefing's rule: A sandbox viewer you start by hand gets its own state dir (XDG_STATE_HOME=<sandbox>/state issue-viewer -config <sandbox>/projects.yaml): the shared viewer.json is the owner's viewer's, which every issue-cli follows. Never pass -record-viewer.
+- A step a script can't take, the briefing's rule: The worker guard refuses issue-cli dispatch, department add and lead spawn from your shell, even with --config on a sandbox projects.yaml: walk them in a Go test with a clean env and a private tmux server, as TestNewcomerWalkthrough (newcomer_test.go) does; never strip the guard's environment.
+- A viewer outside a script, the briefing's rule: A sandbox viewer you start by hand gets its own state dir (XDG_STATE_HOME=<sandbox>/state issue-viewer -config <sandbox>/projects.yaml), never the owner's viewer.json; never pass -record-viewer.
 - Read anything you need from the owner's real environment (their tmux
   session, `$TMUX`) before `private_tmux`, and only in an owner run.
 - `sandbox_dir` is removed on exit, with any screenshot in it: `show` or
@@ -424,8 +455,14 @@ the script's PATH. Stock macOS has only bash 3.2: `brew install bash`.
 
 When the workflow uses check scripts, `transition --to human-testing` waits
 for a passing machine run: each script's newest record under
-`.agent-logs/checks/<name>/*-machine.txt` must have no failed step (needs
-your eyes and skipped are fine). `--dry-run` lists it with the fix,
+`.agent-logs/checks/<name>/*-machine.txt` must have at least one step, no
+failed step (needs your eyes and skipped are fine) and `result: pass`.
+`summary` with no steps fails; a script that opened a step and ends before
+`summary` (no summary, or an `exit` before it) fails with a failing record;
+and `check-script --yes` writes a failing record itself when a script wrote
+none after it started or exited non-zero over a passing one, so an older pass
+is never the gate's. A script's own `trap … EXIT` runs from the library's
+handler, in a subshell, and can't hide a failure or skip `on_exit`. `--dry-run` lists it with the fix,
 `issue-cli check-script <slug> --yes`.
 
 Fine for the gate, but not checked: the boxes of a step the newest machine run

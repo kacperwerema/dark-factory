@@ -150,11 +150,8 @@ func runPrivacyHook(ctx *Context, args []string) error {
 
 func runPrivacyPrePush(ctx *Context, args []string) error {
 	fs := newFlagSet("privacy pre-push", ctx)
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, minArgs(1, &usageError{msg: "privacy pre-push needs the remote name and url git passes to the hook"})); err != nil {
 		return err
-	}
-	if fs.NArg() < 1 {
-		return &usageError{msg: "privacy pre-push needs the remote name and url git passes to the hook"}
 	}
 	remote, url := fs.Arg(0), fs.Arg(1)
 	cfg := ctx.Project.LoadWorkflow().Privacy

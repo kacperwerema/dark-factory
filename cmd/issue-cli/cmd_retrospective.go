@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
+
+	"github.com/kacperwerema/dark-factory/internal/retro"
 )
 
 var retrospectiveCommand = &Command{
@@ -54,8 +57,18 @@ func runRetrospective(ctx *Context, args []string) error {
 		return fmt.Errorf("failed to create retrospective directory: %w", err)
 	}
 
-	now := ctx.Now()
 	body := strings.TrimSpace(text)
+	if prev := newestRetroOf(retroDir, issue.Slug); prev != "" {
+		if data, err := os.ReadFile(prev); err == nil {
+			meta, prevBody := retro.Parse(string(data))
+			if meta["Kind"] == "" && meta["Issue"] == issue.Slug && prevBody == body {
+				fmt.Fprintf(ctx.Stdout, "already recorded: %s\n", prev)
+				return nil
+			}
+		}
+	}
+
+	now := ctx.Now()
 	report := fmt.Sprintf(`# Workflow Retrospective
 
 Issue: %s
@@ -76,4 +89,27 @@ Date: %s
 	fmt.Fprintf(ctx.Stdout, "file: %s\n", path)
 	printMemoryReflection(ctx.Stdout, ctx, issue)
 	return nil
+}
+
+// retroStampLen is the length of a retro file name's "20060102-150405-" stamp.
+const retroStampLen = len("20060102-150405-")
+
+// newestRetroOf is the path of slug's newest retro in retroDir or its
+// archive/, newest by file name (the stamp leads it), or "" when it has none.
+func newestRetroOf(retroDir, slug string) string {
+	want := sanitizePathPart(slug) + ".md"
+	var found []string
+	for _, dir := range []string{retroDir, filepath.Join(retroDir, retro.ArchiveDir)} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if !e.IsDir() && len(e.Name()) > retroStampLen && e.Name()[retroStampLen:] == want {
+				found = append(found, filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	sort.Slice(found, func(i, j int) bool { return filepath.Base(found[i]) > filepath.Base(found[j]) })
+	return found[0]
 }

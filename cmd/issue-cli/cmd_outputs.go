@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io"
 	"net/url"
@@ -35,7 +36,8 @@ it, and only an approved output is published.
       worktree (a branch not merged yet) is read there, and the output
       records the branch; once merged it is read from the checkout. The
       department is the issue's, else --department, else Product. When the
-      issue already has a file output of that title, it hints output revise.
+      issue already has a file or --path output of that title, it hints
+      output revise.
       --kind video --file <.mp4|.webm> (up to 200 MB) plays in the shelf's
       reader and on the Station; with ffmpeg on PATH a poster (the frame at
       1 s) is written next to it. --report <file> keeps a file beside a
@@ -56,8 +58,15 @@ it, and only an approved output is published.
       instead (a report's follow-ups, a brief); any other output refuses,
       naming its path or link.
   output revise <id> --file <new version> [--note "..."]
-      A new version of a file output (v2, v3…): copied onto the shelf next
-      to the earlier ones, back in review. The reader shows what changed.
+      A new version of a file or --path output (v2, v3…): copied onto the
+      shelf next to the earlier ones, back in review. The reader shows what
+      changed. A --path output's first revise also copies the path's file
+      as v1 (the repo file is left as it is); from then on it is a shelf file.
+  output revise <id> --append-section "<heading>" (--body "..." | --body-file <file|->) [--note "..."]
+      The same for a markdown output, from a new section alone: the newest
+      version's text is kept byte for byte and the section added at its end
+      ("Follow-ups" is written "## Follow-ups"; "### X" keeps its level). A
+      heading the document already has is refused.
   output comments <id> [--all]
       The owner's comments on the output (from its reader page on the
       shelf): open threads, where each sits in the newest version, the
@@ -78,6 +87,7 @@ Examples:
   issue-cli output use a1b2 --by sales
   issue-cli output comments ab00
   issue-cli output revise ab00 --file brand.md --note "answers the owner's comments"
+  issue-cli output revise ab00 --append-section "Follow-ups" --body-file followups.md
   issue-cli output reply ab00 c-1a2b --text "v2 makes B the line"`,
 	Run:         runOutput,
 	Subcommands: []string{"add", "list", "review", "publish", "use", "show", "revise", "comments", "reply"},
@@ -232,6 +242,9 @@ func printSameTitle(w io.Writer, earlier, added *outputs.Output) {
 	}
 	fmt.Fprintf(w, "Hint: %s on this issue has the same title (now two outputs, %s is the new one). For a new version of it, keeping its history and review: issue-cli output revise %s --file <file>\n",
 		shortID(earlier.ID), shortID(added.ID), shortID(earlier.ID))
+	if earlier.IsMarkdown() {
+		fmt.Fprintf(w, "Only a new section at its end: issue-cli output revise %s --append-section \"<heading>\" --body-file <file|->\n", shortID(earlier.ID))
+	}
 }
 
 // outputDepartment is the department an output is recorded under: the
@@ -271,12 +284,9 @@ func runOutputReview(ctx *Context, args []string) error {
 	fs := newFlagSet("output review", ctx)
 	quote := fs.String("quote", "", "the owner's words (required)")
 	how := fs.String("how", "", "how the words reached you (default: \"in the CEO chat\")")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
-		return err
-	}
 	usage := &usageError{msg: `usage: issue-cli output review <id> approve|reject --quote "<the owner's words>"`}
-	if fs.NArg() != 2 {
-		return usage
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(2, usage)); err != nil {
+		return err
 	}
 	state := map[string]string{"approve": outputs.StateApproved, "reject": outputs.StateRejected}[fs.Arg(1)]
 	if state == "" {
@@ -311,11 +321,8 @@ func runOutputReview(ctx *Context, args []string) error {
 func runOutputPublish(ctx *Context, args []string) error {
 	fs := newFlagSet("output publish", ctx)
 	link := fs.String("url", "", "where it went out (http/https)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli output publish <id> [--url <where it went out>]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli output publish <id> [--url <where it went out>]"}
 	}
 	p := ctx.Project
 	issues, _ := tracker.LoadIssues(p.IssueDir)
@@ -338,10 +345,10 @@ const outputUseUsage = "usage: issue-cli output use <id> --by <department|issue>
 func runOutputUse(ctx *Context, args []string) error {
 	fs := newFlagSet("output use", ctx)
 	by := fs.String("by", "", "the department (marketing, product, hq) or issue slug that uses it")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: outputUseUsage})); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 || strings.TrimSpace(*by) == "" {
+	if strings.TrimSpace(*by) == "" {
 		return &usageError{msg: outputUseUsage}
 	}
 	p := ctx.Project
@@ -377,11 +384,8 @@ func runOutputUse(ctx *Context, args []string) error {
 func runOutputShow(ctx *Context, args []string) error {
 	fs := newFlagSet("output show", ctx)
 	text := fs.Bool("text", false, "print a markdown output's newest version")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli output show <id> [--text]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli output show <id> [--text]"}
 	}
 	list, _ := outputs.Load(ctx.Project)
 	o, err := outputs.Find(list, fs.Arg(0))
@@ -444,16 +448,26 @@ func printOutputText(ctx *Context, o *outputs.Output, path string) error {
 	return nil
 }
 
+// outputsShowHint refuses `outputs show <id>`, which agents type for one
+// output: outputs takes a department, and output show <id> shows one.
+func outputsShowHint(fs *flag.FlagSet) error {
+	if fs.NArg() == 0 || !strings.EqualFold(fs.Arg(0), "show") {
+		return nil
+	}
+	id := "<id>"
+	if fs.NArg() > 1 {
+		id = fs.Arg(1)
+	}
+	return &usageError{msg: fmt.Sprintf("outputs lists a shelf; one output is output show <id>\n\nDid you mean: issue-cli output show %s", id)}
+}
+
 func runOutputs(ctx *Context, args []string) error {
 	fs := newFlagSet("outputs", ctx)
 	state := fs.String("state", "", "only outputs in this state: review, approved, rejected, published")
 	slug := fs.String("issue", "", "only the outputs this issue made")
 	deptFlag := fs.String("department", "", "only this department's shelf (as the positional argument)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, outputsShowHint, maxArgs(1)); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 {
-		return unexpectedArgError(fs, fs.Arg(1))
 	}
 	dept := strings.TrimSpace(*deptFlag)
 	if fs.NArg() == 1 {
@@ -534,7 +548,14 @@ func printOutput(w io.Writer, o *outputs.Output, indent string) {
 	}
 	fmt.Fprintf(w, "%s%s %s%s [%s] %s · %s\n", indent, o.Icon(), shortID(o.ID), ver, o.State, o.Kind, o.Title)
 	where := o.Where()
-	if o.Branch != "" {
+	switch {
+	case o.File != "" && o.Path != "": // a revised --path output
+		from := o.Path
+		if o.Branch != "" {
+			from += " on branch " + o.Branch
+		}
+		where += " (v1 from " + from + ")"
+	case o.Branch != "":
 		where += " (branch " + o.Branch + ")"
 	}
 	if o.Missing {

@@ -69,6 +69,53 @@ func retry(ctx context.Context, budget time.Duration, fn func() (ptResult, error
 	}
 }
 
+// suspendedNet are the page load errors Chrome reports when the machine's
+// network went away under the load (a power suspend, a network change):
+// nothing the page did.
+var suspendedNet = []string{"net::ERR_NETWORK_IO_SUSPENDED", "net::ERR_NETWORK_CHANGED"}
+
+// selfNavigated are the errors Chrome gives a load that a navigation the page
+// started itself interrupted: a board page reloads itself when its project's
+// hash changes (workshop.js), and an open or reload sent while that
+// navigation commits finds no active page, or is aborted by it
+// (ci-red-log/TP2, 2026-11-30).
+var selfNavigated = []string{"Not attached to an active page", "net::ERR_ABORTED"}
+
+// navigate runs load, and again while it fails on a suspended network or
+// because the page navigated on its own, until it loads or budget runs out;
+// the first load after the budget is the last. It waits for the load, not a
+// time: any other error returns at once.
+func navigate(ctx context.Context, budget time.Duration, load func() error) error {
+	deadline := time.Now().Add(budget)
+	for {
+		err := load()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		if !matches(err, selfNavigated) && !matches(err, suspendedNet) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			// Once more: a sleeping machine can wake past the deadline.
+			err = load()
+			if err != nil && matches(err, selfNavigated) {
+				return fmt.Errorf("the page kept navigating on its own for %s, so the runner's load never took: %w", budget, err)
+			}
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func matches(err error, msgs []string) bool {
+	for _, s := range msgs {
+		if strings.Contains(err.Error(), s) {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *stepEnv) logf(format string, a ...any) {
 	fmt.Fprintf(e.log, "%s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, a...)...)
 }
@@ -91,9 +138,9 @@ func (e *stepEnv) do(ctx context.Context, a Action) error {
 	switch a.Kind {
 	case "open":
 		u := e.sc.Base + e.sc.Expand(argString(a.Arg))
-		return e.page.Do(ctx, chromedp.Navigate(u))
+		return navigate(ctx, actionBudget, func() error { return e.page.Do(ctx, chromedp.Navigate(u)) })
 	case "reload":
-		return e.page.Do(ctx, chromedp.Reload())
+		return navigate(ctx, actionBudget, func() error { return e.page.Do(ctx, chromedp.Reload()) })
 	case "click", "hover":
 		t := argString(a.Arg)
 		p, err := retry(ctx, actionBudget, func() (ptResult, error) {

@@ -57,8 +57,8 @@ func TestCheckNARefusesAReasonOutOfForm(t *testing.T) {
 		assertContains(t, err.Error(), "N/A: no page changes")
 		assertContains(t, err.Error(), "N/A: runner-internal, covered by <TestName>")
 	}
-	if err := runCheck(ctx, []string{slug, "T1", "T2", "--na", "no page changes"}); err == nil || !strings.Contains(err.Error(), "--na ticks one box by id") {
-		t.Errorf("--na with two ids: %v", err)
+	if err := runCheck(ctx, []string{slug, "--section", "Testing", "T1", "--na", "no page changes"}); err == nil || !strings.Contains(err.Error(), "--na ticks boxes by id") {
+		t.Errorf("--na with a section: %v", err)
 	}
 	if readFile(t, issuePath) != before {
 		t.Error("a refused check --na changed the file")
@@ -186,7 +186,40 @@ func TestCheckNAEveryRefusalSaysNotTicked(t *testing.T) {
 	before := readFile(t, issuePath)
 	naRefused(t, runCheck(ctx, []string{slug, "ZZ9", "--na", "no page changes"}), issuePath, before, "unknown checkbox id: ZZ9")
 	naRefused(t, runCheck(ctx, []string{slug, "T3", "--na", "no page changes"}), issuePath, before, "the owner's box")
-	naRefused(t, runCheck(ctx, []string{slug, "T1", "T2", "--na", "no page changes"}), issuePath, before, "--na ticks one box by id")
+	naRefused(t, runCheck(ctx, []string{slug, "--na", "no page changes"}), issuePath, before, "--na ticks boxes by id")
+}
+
+// Two ids take the one reason; a refused one leaves both as they were.
+func TestCheckNATicksSeveralBoxesWithOneReason(t *testing.T) {
+	asWorker(t)
+	ctx, slug, issuePath := naProject(t)
+	stdout := ctx.Stdout.(interface{ String() string })
+	data := readFile(t, issuePath) + "\n## Shipping\n- [ ] Check scripts removed, or none\n"
+	if err := os.WriteFile(issuePath, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for id, why := range map[string]string{"ZZ9": "unknown checkbox id: ZZ9", "T3": "the owner's box", "HT1": "the owner's box"} {
+		naRefused(t, runCheck(ctx, []string{slug, "T1", id, "--na", "no page changes"}), issuePath, data, why)
+	}
+	naRefused(t, runCheck(ctx, []string{slug, "T1", "T2", "--na", "none"}), issuePath, data, "too short", "the other boxes of the call were not ticked")
+
+	// T1 named twice is ticked once; S1's "or none" keeps its text.
+	if err := runCheck(ctx, []string{slug, "T1", "T2", "t1", "S1", "--na", "no page changes"}); err != nil {
+		t.Fatalf("check --na with several ids: %v", err)
+	}
+	body := readFile(t, issuePath)
+	assertContains(t, body, "- [x] Tests passing (N/A: no page changes)\n- [x] `make ux-test REPEAT=2` passed (N/A: no page changes)\n- [ ] Repro re-run")
+	assertContains(t, body, "- [x] Check scripts removed, or none\n")
+	if n := strings.Count(body, "N/A: no page changes"); n != 2 {
+		t.Errorf("the reason is in %d boxes, want 2:\n%s", n, body)
+	}
+	for _, want := range []string{"✓ Checked: T1 [Testing #1]", "✓ Checked: T2 [Testing #2]", `S1 says "or none"`} {
+		assertContains(t, stdout.String(), want)
+	}
+	comments, err := tracker.LoadComments(issuePath)
+	if err != nil || len(comments) != 1 || !strings.Contains(comments[0].Text, "S1 ticked as none: no page changes") {
+		t.Errorf("comments = %+v %v, want the or-none reason only", comments, err)
+	}
 }
 
 // Shipping boxes have no N/A form: the refusal says to tick them plainly.

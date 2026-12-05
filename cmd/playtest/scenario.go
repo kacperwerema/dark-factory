@@ -312,6 +312,60 @@ func writeTranscripts(projectsDir, proj string, ts []ScenarioTranscript, now tim
 	return nil
 }
 
+// dateToken is a date a fixture file gives relative to the run:
+// {{at -3d}} is midnight UTC three days ago, {{at -3d 10:01}} 10:01 UTC
+// that day. A record a time-windowed page reads (the Stats page's ?range=all
+// is the last 30 days when no fixture snapshot is older) is dated this way,
+// so it stays in the window on any date.
+var dateToken = regexp.MustCompile(`\{\{at ([^}]*)\}\}`)
+
+// dateTokenArgs is a token's argument: -<days>d and an optional HH:MM.
+var dateTokenArgs = regexp.MustCompile(`^-(\d+)d(?: (\d\d):(\d\d))?$`)
+
+// expandDateTokens replaces every {{at …}} token in the files under dir
+// with its RFC 3339 time, counted from now's UTC date.
+func expandDateTokens(dir string, now time.Time) error {
+	day := now.UTC().Truncate(24 * time.Hour)
+	return filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !d.Type().IsRegular() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(data, []byte("{{at ")) {
+			return nil
+		}
+		var bad error
+		out := dateToken.ReplaceAllFunc(data, func(tok []byte) []byte {
+			m := dateTokenArgs.FindStringSubmatch(string(dateToken.FindSubmatch(tok)[1]))
+			if m == nil {
+				if bad == nil {
+					bad = fmt.Errorf("%s: %s: want {{at -<days>d}} or {{at -<days>d HH:MM}}", p, tok)
+				}
+				return tok
+			}
+			n, _ := strconv.Atoi(m[1])
+			at := day.AddDate(0, 0, -n)
+			if m[2] != "" {
+				h, _ := strconv.Atoi(m[2])
+				mi, _ := strconv.Atoi(m[3])
+				at = at.Add(time.Duration(h)*time.Hour + time.Duration(mi)*time.Minute)
+			}
+			return []byte(at.Format(time.RFC3339))
+		})
+		if bad != nil {
+			return bad
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(p, out, info.Mode().Perm())
+	})
+}
+
 // daysAgoRe is a relative created: date, "-3d".
 var daysAgoRe = regexp.MustCompile(`^-(\d+)d$`)
 
@@ -491,6 +545,9 @@ func StartScenarioWith(scenarioDir, name string, bins *Binaries, log io.Writer, 
 	}
 	if err := generateRetros(filepath.Join(s.Proj, "retros"), spec.Generate, time.Now()); err != nil {
 		return fail(fmt.Errorf("scenario %s: generate: %v", name, err))
+	}
+	if err := expandDateTokens(s.Proj, time.Now()); err != nil {
+		return fail(fmt.Errorf("scenario %s: %v", name, err))
 	}
 	// terminal: none keeps dispatch and lead spawns headless: otherwise the
 	// board falls back to `i3-msg exec alacritty`, which opens a window on the

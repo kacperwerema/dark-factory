@@ -13,10 +13,10 @@ import (
 
 // The crate store (L2, the hall's Issues tab) is the project's issue list:
 // every issue as a crate, on shelves by status in workflow order, with the
-// classic list's filters as pills and side bars. Done and parked shelves
-// fold to the most recently changed crates. The classic list stays at
-// ?classic=1 (handlers_list.go). No owner design yet: drafted from the
-// design system and the decisions page (factory/issue-list-screen D-1).
+// list filters as pills and side bars. Done and parked shelves
+// fold to the most recently changed crates. No owner design yet: drafted
+// from the design system and the decisions page
+// (factory/issue-list-screen D-1).
 
 // storeFolded is how many crates a done or parked shelf shows before "+N".
 const storeFolded = 10
@@ -24,7 +24,7 @@ const storeFolded = 10
 // storeFacetMax is how many rows a side facet lists (most crates first).
 const storeFacetMax = 8
 
-// Quick-pill values (?show=), on top of the classic filters.
+// Quick-pill values (?show=), on top of the list filters.
 const (
 	storeShowOpen  = "open"
 	storeShowYou   = "you"
@@ -33,23 +33,22 @@ const (
 
 // IssuesWbData is the whole crate store page.
 type IssuesWbData struct {
-	Header     WbHeader
-	Count      WbStat
-	Summary    WbSummaryBox
-	Search     WbSearchBar
-	Shelves    []WbShelf
-	Total      int  // every issue in the project
-	NoMatch    bool // issues exist, none passes the filters
-	ClearURL   string
-	ClassicURL string
-	Facets     []WbBars
-	Add        WbCommandCard
-	NewURL     string
-	Create     WbCreateIssue
+	Header   WbHeader
+	Count    WbStat
+	Summary  WbSummaryBox
+	Search   WbSearchBar
+	Shelves  []WbShelf
+	Total    int  // every issue in the project
+	NoMatch  bool // issues exist, none passes the filters
+	ClearURL string
+	Facets   []WbBars
+	Add      WbCommandCard
+	NewURL   string
+	Create   WbCreateIssue
 }
 
 // WbCreateIssue is the store's New issue dialog (wb/create-issue): the
-// classic create modal's fields, posting to /issues/create. Open (from
+// New issue form's fields, posting to /issues/create. Open (from
 // ?new=1) shows it on load with Status preset.
 type WbCreateIssue struct {
 	PostURL   string
@@ -88,7 +87,7 @@ type WbCrateCard struct {
 	ShowStatus bool // a flat list (sorted by score) names the status
 }
 
-// storeFilter is the page's query: the classic list's filters plus show.
+// storeFilter is the page's query: the list filters plus show.
 type storeFilter struct {
 	FilterParams
 	Version    string
@@ -209,7 +208,7 @@ func waitingWords(it WaitingItem) string {
 	return "question"
 }
 
-// match is the classic filters (filterIssues, filterByType) plus show.
+// match is the list filters (filterIssues, filterByType) plus show.
 func (f storeFilter) match(it storeIssue, wf *tracker.WorkflowConfig) bool {
 	if len(filterIssues([]*tracker.Issue{it.Issue}, f.FilterParams)) == 0 {
 		return false
@@ -238,7 +237,7 @@ func buildIssuesWb(items []storeIssue, wf *tracker.WorkflowConfig, prefix string
 		f.Sort = "score"
 	}
 	byScore := f.Sort == "score" && scoring
-	d := IssuesWbData{Total: len(items), ClearURL: prefix + "/", ClassicURL: prefix + "/?classic=1", NewURL: prefix + "/?new=1"}
+	d := IssuesWbData{Total: len(items), ClearURL: prefix + "/", NewURL: prefix + "/?new=1"}
 
 	var shown []storeIssue
 	you, working := 0, 0

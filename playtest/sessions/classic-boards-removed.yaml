@@ -1,0 +1,52 @@
+session: classic-boards-removed
+issue: ui/remove-the-classic-board-and-workboard-classic1
+title: Old ?classic=1 links of the board and the workboard open the hall
+scenario: hall-department
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP4
+    title: Both old links open Product's hall
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/board?classic=1
+    act:
+      - wait_for: { url: { contains: /hall } }
+      - check: { visible: hall.line }
+      - check: { absent: nav.sidebar }
+      - open: /p/{project}/workboard?classic=1&group=epic&all=1
+      - wait_for: { url: { contains: /hall } }
+    checks:
+      - visible: hall.line
+      - text_contains: { target: hall.line, text: "engine/faster-search" }
+      - absent: nav.sidebar
+
+  - id: TP5
+    title: A department's old board opens the department's hall
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/board?classic=1&department=Marketing
+    act:
+      - wait_for: { url: { contains: "/hall?department=marketing" } }
+      - check: { text_contains: { target: hall.line, text: "marketing/refresh-the-pricing-page" } }
+      - open: /p/{project}/workboard?classic=1&department=Marketing
+      - wait_for: { url: { contains: "/hall?department=marketing" } }
+    checks:
+      - text_contains: { target: hall.line, text: "marketing/refresh-the-pricing-page" }
+
+  - id: TP6
+    title: The sidebar has Board and no classic board or workboard
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/graph
+    act:
+      - check: { visible: nav.tab.hall }
+      - check: { absent: [nav.tab.board, nav.tab.workboard] }
+      - click: nav.tab.hall
+      - wait_for: { url: { contains: /hall } }
+    checks:
+      - visible: hall.line

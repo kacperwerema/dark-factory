@@ -21,13 +21,10 @@ func runLeadHistory(ctx *Context, args []string) error {
 	days := fs.Int("days", 30, "how far back the transcripts go (digests are always read)")
 	maxHits := fs.Int("max", 40, "print at most this many lines, newest first")
 	leadFlag := fs.String("lead", "", "whose history (default: you as a lead, else the CEO)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, minArgs(1, &usageError{msg: "lead history needs the words to look for\n\nUsage:\n  issue-cli lead history <words> [--days 30] [--max 40] [--lead <name>]"})); err != nil {
 		return err
 	}
 	words := fs.Args()
-	if len(words) == 0 {
-		return &usageError{msg: "lead history needs the words to look for\n\nUsage:\n  issue-cli lead history <words> [--days 30] [--max 40] [--lead <name>]"}
-	}
 	proj := ctx.Project
 	if proj == nil {
 		return fmt.Errorf("lead history needs a project: pass --project <slug> or run from a project root")

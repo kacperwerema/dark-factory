@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"strings"
 
@@ -40,17 +41,19 @@ func runCheckEdit(ctx *Context, args []string) error {
 	}
 	fs := newFlagSet("check-edit", ctx)
 	textFlag := fs.String("text", "", "the box's new text")
-	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
-		return err
-	}
 	example := fmt.Sprintf("\n\nExample:\n  issue-cli check-edit %s D3 --text \"new box text\"", slug)
-	switch {
-	case fs.NArg() == 0:
-		return &usageError{msg: "check-edit needs exactly one box id (see issue-cli checklist " + slug + ")" + example}
-	case fs.NArg() == 2 && *textFlag != "":
-		return &usageError{msg: "check-edit takes the text once: in --text or after the id, not both" + example}
-	case fs.NArg() > 2:
-		return &usageError{msg: "check-edit takes one box id and one text: quote the text" + example}
+	if err := parseFlagsArgs(ctx, fs, rest, func(fs *flag.FlagSet) error {
+		switch {
+		case fs.NArg() == 0:
+			return &usageError{msg: "check-edit needs exactly one box id (see issue-cli checklist " + slug + ")" + example}
+		case fs.NArg() == 2 && *textFlag != "":
+			return &usageError{msg: "check-edit takes the text once: in --text or after the id, not both" + example}
+		case fs.NArg() > 2:
+			return &usageError{msg: "check-edit takes one box id and one text: quote the text" + example}
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	ref := fs.Arg(0)
 	raw := *textFlag

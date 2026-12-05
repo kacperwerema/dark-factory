@@ -13,8 +13,9 @@ what: |
   listed on the issue's page; the `has_output: report` rule and a `report:`
   comment gate the owner review, whose one box is the owner's. No Implementation,
   Test Plan or Shipping, and no commit: done needs only the owner's approval
-  (the YOLO queue under YOLO). Code fixes the research finds are filed as their
-  own issues; a follow-up that is the owner's call ends "(owner)" (or sits under a
+  (the YOLO queue under YOLO). Code fixes the research finds are listed under the
+  report's Follow-ups, and the lead files them (auto mode refuses a worker's
+  `issue-cli create`); a follow-up that is the owner's call ends "(owner)" (or sits under a
   sub-heading or lead-in naming the owner), and lint's `reports` check, which warns
   once per done report whose Follow-ups nothing quotes, counts only the rest.
   Vendor facts (prices, plans, limits, API fields) are read from the vendor's own

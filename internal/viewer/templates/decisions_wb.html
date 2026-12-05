@@ -9,7 +9,7 @@
     <div class="wb-dechero-top">
         <div class="wb-dechero-title">
             <h1 class="wb-h1 wb-h1--big" data-testid="wb.title">Decisions log</h1>
-            <div class="wb-dechero-sub">Collected from every issue's <span class="wb-mono-inline">## Decisions</span> section. Nobody edits it — agents and the CEO add to it with <span class="wb-mono-inline">issue-cli decide</span>. <a href="{{.ClassicURL}}" data-testid="decisions.classic">Classic view</a></div>
+            <div class="wb-dechero-sub">Collected from every issue's <span class="wb-mono-inline">## Decisions</span> section. Nobody edits it — agents and the CEO add to it with <span class="wb-mono-inline">issue-cli decide</span>.</div>
         </div>
         <div class="wb-dechero-stats">
             <div data-testid="decisions.count">{{template "wb/stat-big" .Count}}</div>
@@ -31,10 +31,8 @@
         <div class="wb-note">Nothing in the log passes this search and these filters. <a href="{{.ClearURL}}" data-testid="decisions.nomatch.clear">Clear them</a></div>
     </div>
     {{else}}
-    {{range .Days}}<section class="wb-decday">
-        {{template "wb/day-label" .Label}}
-        {{range .Threads}}{{template "wb/decision-thread" .}}{{end}}
-    </section>{{end}}
+    {{range .Days}}{{template "wb/decision-day" .}}{{end}}
+    {{with .OpenAllURL}}<a class="wb-decall" href="{{.}}" data-testid="decisions.open_all">Draw every day on one page</a>{{end}}
     {{end}}
 </div>
 <aside class="wb-decside" aria-label="The log at a glance">
@@ -49,7 +47,7 @@
 </main>
 </div>
 </div>
-<div class="wb-toast" role="status" aria-live="polite"></div>
+<div class="wb-toast" role="status" aria-live="polite" data-testid="decisions.toast"></div>
 <script src="/static/workshop.js"></script>
 </body>
 </html>

@@ -196,3 +196,29 @@ func TestFresh_DispatchPromptJSONCarriesTheStage(t *testing.T) {
 		t.Fatalf("backlog carries a stage: %s", stdout)
 	}
 }
+
+// A worker outside tmux (a bench sandbox's) is live to its own transition:
+// AGENT_NAME agent-<slug> gets the mark and the stop lines; anyone else
+// with no live session gets neither.
+func TestFresh_TheIssuesOwnWorkerOutsideTmuxIsMarked(t *testing.T) {
+	proj, _ := freshProject(t, "fresh", "⏺ Done.\n")
+	agentrun.HasSession = func(string) bool { return false }
+	t.Setenv("AGENT_NAME", "agent-other")
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runTransition(ctx, []string{"high", "--to", "in progress"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(highComments(t, proj), "stage:") || strings.Contains(stdout.String(), "fresh session") {
+		t.Fatalf("no live worker, but marked:\n%s", stdout)
+	}
+
+	proj, _ = freshProject(t, "fresh", "⏺ Done.\n")
+	agentrun.HasSession = func(string) bool { return false }
+	t.Setenv("AGENT_NAME", "agent-high")
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runTransition(ctx, []string{"high", "--to", "in progress"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, highComments(t, proj), "stage: fresh session at in progress")
+	assertContains(t, stdout.String(), "Write HANDOFF.md at your worktree's root now")
+}

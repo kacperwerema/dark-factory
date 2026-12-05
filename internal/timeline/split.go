@@ -88,7 +88,9 @@ func Split(src Sources, in In) Result {
 		r.Waits = tracker.OwnerWaits(tracker.StatsStore{Transitions: src.Transitions}, agentCallEnds(src.Calls))
 		segs = OverlayWaits(segs, r.Waits)
 	}
-	r.Loops = ReworkLoops(src, in.WF, r.End)
+	holds := CritiqueHolds(src, bands)
+	segs = UnwaitHolds(segs, holds)
+	r.Loops = mergeLoops(append(ReworkLoops(src, in.WF, r.End), holds...))
 	segs = MarkRework(segs, r.Loops)
 	for i := range r.Loops {
 		r.Loops[i].Agent = KindWithin(segs, KindRework, r.Loops[i].From, r.Loops[i].To)
@@ -416,8 +418,12 @@ func ReworkLoops(src Sources, wf *tracker.WorkflowConfig, end time.Time) []Loop 
 			loops = append(loops, Loop{From: run.Started, To: to, Label: who + " failed " + strings.Join(failed, ", ")})
 		}
 	}
+	return mergeLoops(loops)
+}
+
+// mergeLoops sorts loops by start and joins overlapping windows into one.
+func mergeLoops(loops []Loop) []Loop {
 	sort.SliceStable(loops, func(i, j int) bool { return loops[i].From.Before(loops[j].From) })
-	// Overlapping windows are one loop.
 	var out []Loop
 	for _, l := range loops {
 		if n := len(out); n > 0 && !l.From.After(out[n-1].To) {
@@ -429,6 +435,62 @@ func ReworkLoops(src Sources, wf *tracker.WorkflowConfig, end time.Time) []Loop 
 		out = append(out, l)
 	}
 	return out
+}
+
+// CritiqueHolds are the bands whose last gate event is a critique run that
+// holds: the latest of the band's gated critique runs (From is the band's
+// status, To not "") inside the band. From that run to the band's end the
+// gate waits on the worker fixing the critic's blocks, not on the owner: a
+// rework loop. An approval does not end it, as it does not pass a held
+// critic (only a run that clears or the owner's override does): the
+// decision-ledger epic was approved 8 min after its hold and still sat
+// three weeks. A run by hand or a run that clears leaves the band to the
+// usual rules.
+func CritiqueHolds(src Sources, bands []Band) []Loop {
+	var loops []Loop
+	for _, b := range bands {
+		inside := func(t time.Time) bool { return !t.Before(b.From) && t.Before(b.To) }
+		var last *CritiqueRun
+		for i := range src.Critiques {
+			c := &src.Critiques[i]
+			if c.To == "" || !strings.EqualFold(c.From, b.Status) || !inside(c.At) {
+				continue
+			}
+			if last == nil || !c.At.Before(last.At) {
+				last = c
+			}
+		}
+		if last == nil || !last.Holds {
+			continue
+		}
+		loops = append(loops, Loop{From: last.At, To: b.To, Label: "critique held " + last.From + " → " + last.To})
+	}
+	return loops
+}
+
+// UnwaitHolds turns the waiting inside each critique hold into agent time,
+// which MarkRework then counts as rework: the gate waits on the worker. An
+// approval wait (OverlayWaits) inside the hold goes too.
+func UnwaitHolds(segs []Seg, holds []Loop) []Seg {
+	for _, h := range holds {
+		var out []Seg
+		for _, s := range segs {
+			if s.Kind != KindWaiting || !s.To.After(h.From) || !h.To.After(s.From) {
+				out = append(out, s)
+				continue
+			}
+			lo, hi := maxTime(s.From, h.From), minTime(s.To, h.To)
+			if lo.After(s.From) {
+				out = append(out, Seg{s.From, lo, KindWaiting})
+			}
+			out = append(out, Seg{lo, hi, KindAgent})
+			if s.To.After(hi) {
+				out = append(out, Seg{hi, s.To, KindWaiting})
+			}
+		}
+		segs = out
+	}
+	return segs
 }
 
 // Backward: the transition goes to an earlier status in the workflow.

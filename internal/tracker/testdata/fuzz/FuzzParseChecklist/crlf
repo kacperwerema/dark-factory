@@ -1,0 +1,2 @@
+go test fuzz v1
+string("## Acceptance criteria\r\n- [ ] one $1\r\n- [x] two\r\n  - [ ] nested\r\n")

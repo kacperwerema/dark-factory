@@ -152,8 +152,10 @@ func (w *leadShell) hold(held string) {
 }
 
 // takeHeld returns what an earlier tick of the lead held and never said
-// (it died without a word), with a line that says so, and drops it from
-// the store; "" when there is none.
+// (it died without a word), with a line that says so; "" when there is
+// none. The store keeps the same lines as this tick's own until it says
+// them (done, stopped) or holds more: killed in its first pass, it hands
+// them on.
 func (w *leadShell) takeHeld() string {
 	var out string
 	w.update(func(s *leadstate.Store) {
@@ -164,9 +166,9 @@ func (w *leadShell) takeHeld() string {
 		if h.PID > 0 && h.PID != w.pid && pidAlive(h.PID) && leadTickProcess(h.PID) {
 			return // still its own: it says them itself
 		}
-		s.Held = nil
 		out = fmt.Sprintf("lead tick: the tick before this one (pid %d) ended without a word at or after %s; it held:\n%s\n",
 			h.PID, h.At.Local().Format("01-02 15:04"), strings.Join(h.Lines, "\n"))
+		s.Held = &leadstate.HeldLines{PID: w.pid, At: w.ctx.now(), Lines: splitLines(out)}
 	})
 	return out
 }

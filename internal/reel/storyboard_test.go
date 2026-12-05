@@ -55,7 +55,7 @@ func storyboardFor(shape string) map[string]any {
 // saveStoryboard writes m as dir/sb.json with the media it names.
 func saveStoryboard(t *testing.T, dir string, m map[string]any) string {
 	t.Helper()
-	for _, f := range []string{"n.mp3", "media/app.mp4", "media/bed.mp3", "media/ai.mp4", "media/stock.mp4"} {
+	for _, f := range []string{"n.mp3", "media/app.mp4", "media/bed.mp3", "media/ai.mp4", "media/ai2.mp4", "media/stock.mp4"} {
 		writeFile(t, dir, f, "x")
 	}
 	writeFile(t, dir, "w.json", `[{"word":"One","start":0.1,"end":0.4},{"word":"two","start":0.45,"end":0.8},{"word":"three.","start":0.85,"end":1.3}]`)

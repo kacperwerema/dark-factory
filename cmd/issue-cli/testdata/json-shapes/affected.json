@@ -1,0 +1,33 @@
+{
+  "command": "affected --files kernel/util/util.go,docs/feature/a.md,README.md",
+  "keys": {
+    ".": "object",
+    "binaries": "array",
+    "binaries[]": "string",
+    "by_paths": "array",
+    "by_paths[]": "object",
+    "by_paths[].contexts": "array",
+    "by_paths[].contexts[]": "string",
+    "by_paths[].file": "string",
+    "changed": "array",
+    "changed[]": "string",
+    "files": "array",
+    "files[]": "string",
+    "names": "object",
+    "names.*": "string",
+    "not_in_checkout": "array",
+    "not_in_checkout[]": "string",
+    "other": "array",
+    "other[]": "string",
+    "reached": "array",
+    "reached[]": "string",
+    "reaches": "array",
+    "reaches[]": "string",
+    "tests": "array",
+    "tests[]": "string",
+    "watch": "array",
+    "watch[]": "string",
+    "works_in": "array",
+    "works_in[]": "string"
+  }
+}

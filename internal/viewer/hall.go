@@ -47,15 +47,21 @@ type HallData struct {
 	Dept        string
 	Switch      *WbHallSwitch
 	Types       []WbHallType
+	// WorkflowError is why the department's workflow file did not load: a
+	// banner instead of the line.
+	WorkflowError string
 }
 
 func (s *Server) handleHall(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
 	sc, err := hallScopeOf(proj, prefix, r)
-	if err != nil {
+	if err != nil && sc == nil {
 		hallScopeError(w, err)
 		return
 	}
 	data := s.buildHall(proj, sc, r.URL.Query().Get("agent"), time.Now())
+	if err != nil {
+		data.WorkflowError = err.Error()
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "hall.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -66,14 +72,14 @@ func (s *Server) buildHall(p *tracker.Project, sc *hallScope, selected string, n
 	prefix := sc.prefix
 	company := s.buildCompany(p, prefix, now)
 	lot := company.Lot
-	issues, _ := p.LoadIssues()
-	sort.Slice(issues, func(i, j int) bool { return issues[i].Slug < issues[j].Slug })
+	all, _ := p.LoadIssues()
+	sort.Slice(all, func(i, j int) bool { return all[i].Slug < all[j].Slug })
 	wf := sc.WF
 	agents, _ := s.buildAgentsModel(p, prefix)
-	// A hall holds its own workflow's issues: Product's hall leaves the
-	// other departments' in their rooms, a department's hall takes only
-	// its own.
-	issues = sc.issues(p, issues)
+	// A hall holds its own workflow's issues: Product's hall takes those of
+	// a department without a workflow file too, a department's hall only its
+	// own.
+	issues := sc.issues(all)
 	open := openOnly(p, issues)
 	waiting := waitingOnOwner(p, open)
 
@@ -92,6 +98,7 @@ func (s *Server) buildHall(p *tracker.Project, sc *hallScope, selected string, n
 
 	hc := newHallContext(p, prefix, open, agents, waiting, now)
 	hc.query = sc.Query
+	hc.details = newCrateDetails(p, prefix, wf, all, now)
 	ci, blamed, workerOf, byStatus := hc.ci, hc.blamed, hc.workerOf, hc.byStatus
 	atGate := map[string]int{}
 	for _, it := range waiting {
@@ -128,6 +135,7 @@ func (s *Server) buildHall(p *tracker.Project, sc *hallScope, selected string, n
 			stops = append(stops, WbHallStop{Gate: &WbGateCard{Name: "Gate", Status: stop.Name, Waiting: atGate[stop.Key], Raised: raised, URL: sc.url("gate", stop.Name)}})
 		}
 		st := &WbHallStation{Name: stationName(stop), Status: stop.Name, Who: stop.Description, Owner: stop.Owner, URL: sc.url("station", stop.Name)}
+		st.Optional, st.Global = statusBadges(wf, stop.Name)
 		here := hc.sorted(byStatus[stop.Key])
 		st.Count = len(here)
 		for i, issue := range here {
@@ -170,6 +178,7 @@ func (s *Server) buildHall(p *tracker.Project, sc *hallScope, selected string, n
 
 	if wfHasStatus(wf, "parked") {
 		d.Parking.URL = sc.url("station", "parked")
+		d.Parking.Optional, d.Parking.Global = statusBadges(wf, "parked")
 	}
 	for _, issue := range issues {
 		if !tracker.IsParkedStatus(issue.Status) {
@@ -218,6 +227,14 @@ func wfHasStatus(wf *tracker.WorkflowConfig, status string) bool {
 	return false
 }
 
+// statusBadges is whether the workflow marks the status optional and global.
+func statusBadges(wf *tracker.WorkflowConfig, status string) (optional, global bool) {
+	if st := wf.GetStatus(status); st != nil {
+		return st.Optional, st.Global
+	}
+	return false, false
+}
+
 // stationName is the station's sign: the status in words.
 func stationName(stop lineStop) string {
 	if stop.Owner {
@@ -242,10 +259,14 @@ type hallContext struct {
 	// query is the hall's ?department= ("" for Product), kept on the
 	// crates' links back to the hall.
 	query string
+	// details reads what each crate says under its slug; noAgents: the
+	// agents could not be read, so none is called stopped.
+	details  *crateDetails
+	noAgents bool
 }
 
 func newHallContext(p *tracker.Project, prefix string, open []*tracker.Issue, agents *AgentsModel, waiting []WaitingItem, now time.Time) *hallContext {
-	hc := &hallContext{prefix: prefix, now: now, workerOf: map[string]AgentNode{}, question: map[string]bool{}, blamed: map[string]bool{}, byStatus: map[string][]*tracker.Issue{}}
+	hc := &hallContext{prefix: prefix, now: now, workerOf: map[string]AgentNode{}, question: map[string]bool{}, blamed: map[string]bool{}, byStatus: map[string][]*tracker.Issue{}, noAgents: agents == nil}
 	if agents != nil {
 		for _, w := range agents.Workers {
 			if w.Issue != nil {
@@ -295,6 +316,9 @@ func (hc *hallContext) crate(issue *tracker.Issue, selected string) WbCrate {
 				c.Note = "last issue-cli " + shortDuration(hc.now.Sub(at)) + " ago — a long build?"
 			}
 		}
+	}
+	if hc.details != nil {
+		c.Details = hc.details.of(issue, c.Robot != nil || hc.noAgents, map[string]bool{"question": c.Question, "ci-red": c.CI})
 	}
 	return c
 }

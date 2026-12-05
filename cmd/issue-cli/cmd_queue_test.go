@@ -61,7 +61,7 @@ func TestQueue_CommandsOnASandbox(t *testing.T) {
 
 	out = mustQ(t, proj, "list")
 	for _, want := range []string{
-		"Queue (3 active, 0 done today)",
+		"Queue: 3 open · 0 started · 0 parked · 0 done today",
 		"3. [ ] idea: a bulk review page · an idea: file it, then issue-cli --project proj queue link 3 <slug>",
 		"1. [ ] high · ready",
 		"2. [ ] low · no owner's words",

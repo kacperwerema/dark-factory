@@ -127,13 +127,13 @@ func TestDeptHealthOnThePages(t *testing.T) {
 	_, page = getBody(t, ts.URL+"/p/test-project/health")
 	assertContains(t, page, `id="departments"`, `data-testid="health.departments.row.marketing"`, `data-testid="health.departments.row.sales"`,
 		"62%", "75% reviewed within 7 days · 3 waiting", "not measured yet", `data-testid="health.departments.not_measured_note"`, `class="wb-dept-health--old"`)
-	_, company := getBody(t, ts.URL+"/p/test-project/company?classic=1")
-	assertContains(t, company, "♥ 62% on track", `href="/p/test-project/health#departments"`, `class="wb-foot--amber"`)
+	_, company := getBody(t, ts.URL+"/p/test-project/company")
+	assertContains(t, company, "♥ 62% on track", `href="/p/test-project/health#departments"`, `class="wb-fl-badge--amber"`)
 	_, report := getBody(t, ts.URL+"/p/test-project/status")
 	assertContains(t, report, `data-testid="report.health.departments"`, "Departments: 62% on track · 3 outputs waiting")
 	_, md := getBody(t, ts.URL+"/p/test-project/status.md")
 	assertContains(t, md, "- Departments: 62% on track")
-	_, stats := getBody(t, ts.URL+"/p/test-project/stats?classic=1")
+	_, stats := getBody(t, ts.URL+"/p/test-project/stats")
 	assertContains(t, stats, "Departments on track")
 }
 

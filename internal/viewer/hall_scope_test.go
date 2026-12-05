@@ -106,6 +106,63 @@ func TestHallDepartmentShowsTypePaths(t *testing.T) {
 	}
 }
 
+// Product's hall, its stations and gates hold every issue that walks
+// Product's workflow: those of a department without a workflow file too, not
+// those of a department with one. The 404 of such a department's hall says so.
+func TestProductHallHoldsDepartmentsWithoutAFile(t *testing.T) {
+	p := hallDeptProject(t)
+	p.Departments = append(p.Departments, tracker.Department{Name: "Support"})
+	// Both departments in statuses Product's line has: only the department
+	// tells Marketing's issues apart.
+	for _, dept := range []string{"Support", "Marketing"} {
+		for name, status := range map[string]string{"open": "testing", "done": "done", "parked": "parked"} {
+			slug := strings.ToLower(dept) + "-" + name
+			issue := "---\ntitle: \"" + slug + "\"\nstatus: \"" + status + "\"\ndepartment: " + dept + "\n---\n\nBody.\n"
+			if err := os.WriteFile(filepath.Join(p.IssueDir, slug+".md"), []byte(issue), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	base := hallEditServer(t, p)
+	has := func(url, slug string) bool {
+		t.Helper()
+		code, page := getBody(t, base+url)
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d", url, code)
+		}
+		return strings.Contains(page, slug)
+	}
+	for url, name := range map[string]string{
+		"/p/agents/hall/station/testing": "open",
+		"/p/agents/hall/station/done":    "done",
+		"/p/agents/hall/station/parked":  "parked",
+	} {
+		if !has(url, "support-"+name) {
+			t.Errorf("%s lacks support-%s", url, name)
+		}
+		if has(url, "marketing-"+name) {
+			t.Errorf("%s shows marketing-%s", url, name)
+		}
+	}
+	for _, slug := range []string{"support-open", "support-parked"} {
+		if !has("/p/agents/hall", slug) {
+			t.Errorf("Product's hall lacks %s", slug)
+		}
+		if has("/p/agents/hall?department=marketing", slug) {
+			t.Errorf("Marketing's hall shows %s", slug)
+		}
+	}
+	for _, slug := range []string{"marketing-open", "marketing-parked"} {
+		if has("/p/agents/hall", slug) {
+			t.Errorf("Product's hall shows %s", slug)
+		}
+	}
+	code, msg := getBody(t, base+"/p/agents/hall?department=support")
+	if code != http.StatusNotFound || !strings.Contains(msg, "its stations are in the Product hall (/p/agents/hall)") {
+		t.Errorf("Support's hall: %d %q", code, msg)
+	}
+}
+
 func TestHallWithoutDepartmentFilesHasNoSwitch(t *testing.T) {
 	p := hallPartProject(t)
 	base := hallEditServer(t, p)

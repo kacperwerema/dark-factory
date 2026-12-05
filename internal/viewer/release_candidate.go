@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/kacperwerema/dark-factory/internal/gitdir"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
@@ -122,8 +121,8 @@ var gitRCTags = func(root, cut string) []rcTag {
 		if gitdir.Outside(root) {
 			return nil
 		}
-		out, err := exec.Command("git", "-C", root, "for-each-ref",
-			"--format=%(refname:short)%00%(creatordate:unix)", "refs/tags/"+cut+"-rc.*").Output()
+		out, err := gitRead("-C", root, "for-each-ref",
+			"--format=%(refname:short)%00%(creatordate:unix)", "refs/tags/"+cut+"-rc.*")
 		if err != nil {
 			return nil
 		}
@@ -154,7 +153,7 @@ var gitCommitsSince = func(root, tag, head, changelog string) (int, bool) {
 		if changelog != "" {
 			args = append(args, ":(exclude)"+changelog)
 		}
-		out, err := exec.Command("git", args...).Output()
+		out, err := gitRead(args...)
 		if err != nil {
 			return refsCount{}
 		}
@@ -174,7 +173,7 @@ type refsCount struct {
 // don't run git.
 var gitHasBranch = func(root, branch string) bool {
 	return refsKept(root, []string{"has-branch", branch}, func() bool {
-		return exec.Command("git", "-C", root, "rev-parse", "-q", "--verify", "refs/heads/"+branch).Run() == nil
+		return gitSucceeds("-C", root, "rev-parse", "-q", "--verify", "refs/heads/"+branch)
 	})
 }
 
@@ -218,6 +217,22 @@ var gitNoRefs = func(root, branch, changelog string) []privacy.NoRefsCommit {
 			return nil
 		}
 		return shas
+	})
+}
+
+// gitStrayChecks is the guided check scripts the release branch has that
+// main's tip lacks (privacy.StrayChecks). A var so tests don't run git.
+var gitStrayChecks = func(root, branch string) []string {
+	return refsKept(root, []string{"stray-checks", branch}, func() []string {
+		mainBranch, err := tracker.MainBranch(root)
+		if err != nil || mainBranch == "" {
+			return nil
+		}
+		files, err := privacy.StrayChecks(root, branch, mainBranch)
+		if err != nil {
+			return nil
+		}
+		return files
 	})
 }
 
@@ -615,7 +630,10 @@ type releaseJSONMilestone struct {
 	// NoRefs are main's commits the branch lacks that no release pick
 	// <slug> finds (MilestoneRow.NoRefs).
 	NoRefs []privacy.NoRefsCommit `json:"no_refs,omitempty"`
-	Checks []ReleaseCheck         `json:"checks"`
+	// StrayChecks are guided check scripts on the branch that main's tip
+	// lacks (MilestoneRow.StrayChecks).
+	StrayChecks []string       `json:"stray_checks,omitempty"`
+	Checks      []ReleaseCheck `json:"checks"`
 }
 
 func buildReleaseJSON(m *StatusModel) releaseJSON {
@@ -633,7 +651,7 @@ func releaseJSONRow(ms *MilestoneRow) *releaseJSONMilestone {
 		return nil
 	}
 	row := &releaseJSONMilestone{Version: ms.Version, Cut: ms.Cut, RC: ms.RC, Ready: ms.Ready, CutNext: ms.CutNext,
-		Soaking: ms.Soaking, Branch: ms.Branch, Unpicked: ms.Unpicked, NoRefs: ms.NoRefs, Checks: ms.Checks}
+		Soaking: ms.Soaking, Branch: ms.Branch, Unpicked: ms.Unpicked, NoRefs: ms.NoRefs, StrayChecks: ms.StrayChecks, Checks: ms.Checks}
 	if ms.Candidate != nil {
 		row.Candidate = ms.Candidate.Tag
 	}

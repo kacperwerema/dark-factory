@@ -203,7 +203,7 @@ func TestPlaytestButtonOnThePages(t *testing.T) {
 	in.Prefix = "/p/pt"
 	in.Att.PlaytestDue, in.Att.Playtests = true, []string{"lead-tab"}
 	n := buildIssueTab(in).Needs
-	if n.State != "playtest" || n.RunURL != "/p/pt/issue/cli/lead-tab/playtest" || n.Command != "make playtest ISSUE=cli/lead-tab" {
+	if n.State != "playtest" || n.Command != "make playtest ISSUE=cli/lead-tab" {
 		t.Fatalf("needs = %+v", n)
 	}
 	in.WF = &tracker.WorkflowConfig{PlaytestCommand: "./play.sh {slug}"}
@@ -211,7 +211,7 @@ func TestPlaytestButtonOnThePages(t *testing.T) {
 		t.Fatalf("custom command = %q", n.Command)
 	}
 
-	m := stationMove("pt", nil, &tracker.Issue{Slug: "cli/lead-tab", Status: "human-testing"}, "/p/pt/issue/cli/lead-tab", needsYou{Amber: true, Wait: "1h"}, in.Att, nil, nil, time.Now())
+	m := stationMove("pt", nil, &tracker.Issue{Slug: "cli/lead-tab", Status: "human-testing"}, "/p/pt/issue/cli/lead-tab", needsYou{Amber: true, Wait: "1h"}, in.Att, nil, nil, nil, time.Now())
 	if len(m.Tasks) != 1 || m.Tasks[0].Kind != "playtest" || m.Tasks[0].RunURL != "/p/pt/issue/cli/lead-tab/playtest" {
 		t.Fatalf("station tasks = %+v", m.Tasks)
 	}

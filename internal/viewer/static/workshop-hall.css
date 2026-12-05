@@ -12,7 +12,7 @@
 .wb-belt-down { width: 20px; align-self: stretch; min-height: 60px; margin-right: 50px; border: 2px solid var(--ink); background-color: #C7D0DC; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='14'%3E%3Cpath d='M5 4l5 5 5-5' fill='none' stroke='%237D889A' stroke-width='2'/%3E%3C/svg%3E"); background-size: 20px 14px; animation: wb-belt-d 1.2s linear infinite; }
 @keyframes wb-belt-d { to { background-position: 0 14px; } }
 .wb-hall-turn .wb-scanner { margin: 16px 0; }
-@media (prefers-reduced-motion: reduce) { .wb-belt-row, .wb-belt-down, .wb-belt { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .wb-belt-row, .wb-belt-down { animation: none !important; } }
 /* stations */
 .wb-hst { flex: 1 1 150px; min-width: 140px; min-height: 200px; background: #fff; border: 2px solid var(--ink); border-radius: 14px; box-shadow: 4px 4px 0 var(--ink); display: flex; flex-direction: column; overflow: hidden; }
 .wb-hst-head { padding: 7px 10px; border-bottom: 2px solid var(--ink); display: flex; align-items: center; gap: 7px; background: #fff; }
@@ -93,3 +93,22 @@
 .wb-numrow b.wb-tone-you { color: var(--you-fg); }
 .wb-stat-box--chip { padding: 4px 6px; }
 
+
+/* Under a crate: what the classic card says (hall_crate.go). */
+.wb-crate-more { display: flex; flex-direction: column; gap: 3px; padding: 0 4px 4px; font-size: 11px; min-width: 0; }
+.wb-crate-title { font-weight: 700; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.wb-crate-facts { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+.wb-crate-field { padding: 0 5px; border: 1px solid #C3CAD5; border-radius: 99px; background: #fff; font-size: 10.5px; font-weight: 600; overflow-wrap: anywhere; }
+.wb-crate-field--list { border-style: dashed; }
+.wb-crate-field--score { border-color: var(--ink); font-weight: 800; }
+.wb-crate-age { margin-left: auto; font-size: 10.5px; font-weight: 700; color: var(--muted-2); white-space: nowrap; }
+.wb-crate-age--old { color: #8A4B00; background: #FFE3CC; border-radius: 99px; padding: 0 5px; }
+.wb .wb-crate-mark { padding: 0 5px; border: 1.5px solid var(--ink); border-radius: 4px; background: #fff; color: var(--ink); font-size: 10.5px; font-weight: 700; overflow-wrap: anywhere; text-decoration: none; }
+.wb .wb-crate-mark--amber { background: #FFD9B0; }
+.wb .wb-crate-mark--red { background: #FDE8EA; border-color: #A3172A; color: #A3172A; }
+.wb .wb-crate-mark--grey { background: #EEF1F5; }
+.wb .wb-crate-mark--struck { text-decoration: line-through; }
+.wb-crate-epic { color: var(--muted-2); overflow-wrap: anywhere; }
+.wb .wb-crate-stopped { color: var(--muted-2); font-weight: 600; text-decoration: none; }
+.wb-hst-badge { flex: none; padding: 0 5px; border: 1.5px dashed var(--ink); border-radius: 99px; font-size: 9.5px; font-weight: 800; }
+.wb-hall-error { margin: 12px 24px; padding: 10px 14px; border: 2px solid #A3172A; border-radius: 10px; background: #FDE8EA; color: #A3172A; font-weight: 700; overflow-wrap: anywhere; }

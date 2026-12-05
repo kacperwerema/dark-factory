@@ -20,6 +20,7 @@ const (
 	yoloSpends             = "spends money or publishes outside the machine"
 	YOLOOwnerAdopts        = "the owner adopts experiments"
 	yoloExperiments        = "experiments"
+	yoloTrialAdoption      = "a trial's adoption gate"
 	yoloReleasePublish     = "release publish"
 	yoloOptionalGate       = "a gate into an optional status"
 	yoloDesignFirst        = "the design gate of an issue labelled " + DesignFirstLabel
@@ -27,6 +28,8 @@ const (
 	YOLOSpendsOwnerOnly    = "the step " + yoloSpends + " (owner_only in the workflow)"
 	YOLONeverOwnerOnly     = "owner_only: " + yoloSpends
 	YOLONeverExperiment    = "every gate of an issue labelled experiment: " + YOLOOwnerAdopts
+	YOLOOwnerAdoptsTrials  = "the owner adopts or drops a trial"
+	YOLONeverTrialAdoption = "the adoption gate of an issue labelled " + TrialLabel + " (a Try: title): " + YOLOOwnerAdoptsTrials + "; its earlier gates pass"
 	YOLONeverRelease       = yoloReleasePublish + ": external releases wait for the owner"
 	YOLONeverOptional      = yoloOptionalGate + ": a side step the owner chooses"
 	YOLONeverDesignFirst   = yoloDesignFirst + ": the owner looks at the design before the build"
@@ -37,6 +40,23 @@ const (
 // build: under YOLO its gate out of the design status still waits for the
 // owner (yolo.OwnerReason).
 const DesignFirstLabel = "design-first"
+
+// TrialLabel marks a trial: a change to try and keep or drop on what it
+// measures, filed with a "Try:" title. Under YOLO only its adoption gate
+// waits for the owner (yolo.AdoptionGate); experiment, which holds every
+// gate, wins when an issue has both (D-1 of
+// workflow/a-trial-titled-try-waits-for-the-owner-at-its-adoption-gate-only-and-yolo-passes-the-gates-before-it).
+const TrialLabel = "trial"
+
+// IsTrial reports whether labels mark the issue a trial.
+func IsTrial(labels []string) bool {
+	for _, l := range labels {
+		if strings.EqualFold(strings.TrimSpace(l), TrialLabel) {
+			return true
+		}
+	}
+	return false
+}
 
 // IsDesignFirst reports whether labels mark the issue design-first.
 func IsDesignFirst(labels []string) bool {
@@ -54,7 +74,7 @@ func IsDesignFirst(labels []string) bool {
 // audit, enforce or drop, is open). wf is the workflow the reader walks;
 // the list reads the same on every one today.
 func YOLOOwnerOnly(wf *WorkflowConfig) string {
-	return yoloExperiments + ", " + yoloReleasePublish + ", " + yoloOptionalGate +
+	return yoloExperiments + ", " + yoloTrialAdoption + ", " + yoloReleasePublish + ", " + yoloOptionalGate +
 		", " + yoloDesignFirst + ", " + yoloOwnerBoxFirst + ", product-policy rules, and anything that " + yoloSpends + " (owner_only gates)"
 }
 

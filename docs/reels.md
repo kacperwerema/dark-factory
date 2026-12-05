@@ -16,8 +16,9 @@ The kit **reads files only**. The narration audio and its word timings come from
 | Storyboard format, plan, render, QA | `internal/reel` (`issue-cli reel`) | Dark Factory: every project gets the same kit |
 | Starter template | `cmd/issue-cli/templates/reel/`, copied by `issue-cli reel init` | Dark Factory's code; the project's copy is the project's to change |
 | Remotion, React, Chrome | npm dependencies of the project's copy (`npm install` there) | Remotion's licence, see below |
+| A worked example reel | `examples/story/` in the starter template: one reel's storyboards in 9:16, 4:5 and a Spanish voice under English captions, its clip prompts and a cost sheet, for a made-up product (`TestExampleStoryboardRenders` renders each) | Dark Factory's; copy it, replace the copy, brand and media |
 | Storyboards, media, rendered reels | the project's repo (e.g. `reels/<name>/`) | the project |
-| Each voice's spelling of the brand name | `reels/pronunciation.md` in the project | the project |
+| Each voice's spelling of the brand name | `voice.pronunciation` in the project's [brand profile](brand-profile.md) (`departments/brand.yaml`; earlier `reels/pronunciation.md`) | the project |
 
 **Source media.** The reel's brief names where its media come from (app recordings, the project's own clips, photos), and the worker copies each onto the work branch, beside the storyboard, before the storyboard names it. A gitignored `media/` folder, another worktree or an unmerged branch is not a source: the render, the QA and the next agent read only what the branch has, so a reel built from them can't be made again.
 
@@ -33,8 +34,8 @@ A project that wants the kit itself changed (a new check, a new shape role, anot
 | `issue-cli reel schema` | prints the storyboard's JSON Schema (draft 2020-12), for editors |
 | `issue-cli reel validate <storyboard.json> [--render]` | every problem at its JSON path, exit 1 on any; `--render` also wants each narration's audio and word timings |
 | `issue-cli reel render <storyboard.json> [--template <dir>] [--out <file.mp4>]` | the plan, the template's render, the FFmpeg encode; `mem-guard check` first (Remotion starts Chrome), refused when blocked |
-| `issue-cli reel qa <file.mp4> --storyboard <storyboard.json> [--template <dir>] [--plan <file>] [--narration <file>]` | the six checks below, one line each, `<file.mp4>.qa.json`; exit 1 on a fail |
-| `issue-cli reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>]` | QA again; a red reel is refused; a green one becomes one `video` output in review, the QA summary its note, the report beside it |
+| `issue-cli reel qa <file.mp4> --storyboard <storyboard.json> [--template <dir>] [--bounds <file>] [--plan <file>] [--narration <file>]` | the checks below, one line each, and the sampling; `<file.mp4>.qa.json`; exit 1 on a fail. `--bounds` names the project's bounds (default `reels/qa.json`, [QA](#qa)) |
+| `issue-cli reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>] [--bounds <file>]` | QA again; a red reel is refused; a green one becomes one `video` output in review, the QA summary its note, the report beside it |
 
 Each command prints the next one. A typical run, from the project's root:
 
@@ -63,13 +64,15 @@ issue-cli connector exec video/elevenlabs -- music --prompt "warm acoustic guita
 
 `music` writes the MP3 and `music.licence.json` beside it, and prints the storyboard's `music` block (`"path": "music.mp3", "licence": {"source": "ElevenLabs Music", "ref": "song <id>, <tier> plan (paid), commercial use, <date>"}`) and the two legal lines the reel's legal check reads (`music: music.mp3`, `music_licence: ElevenLabs Music, …`): paste them. It is refused on a free plan (the Music API is for paid plans, and free-plan music isn't cleared for commercial use). Music is billed in credits, about 900 a minute, from the same monthly cap as the narration.
 
-**Brand pronunciation.** A TTS voice can misread a made-up brand or product name (ElevenLabs v3 did, on a project's first reel), and each voice misreads it its own way. Listen to the names in the first take of each voice before making the rest. Keep the spelling each voice says right in the project's reel config, `reels/pronunciation.md`, one line per voice placement:
+**Brand pronunciation.** A TTS voice can misread a made-up brand or product name (ElevenLabs v3 did, on a project's first reel), and each voice misreads it its own way. Listen to the names in the first take of each voice before making the rest. Keep the spelling each voice says right in the project's [brand profile](brand-profile.md), one `voice.pronunciation` entry per word and voice placement, which every Video briefing carries:
 
-```
-narrator: <Brand> → <the spelling it says right>, checked on reels/week-plan/s1.mp3
+```yaml
+voice:
+  pronunciation:
+    - {word: <Brand>, say: <the spelling it says right>, voice: narrator, checked: reels/week-plan/s1.mp3}
 ```
 
-Read it before every take. The spelling goes only into the TTS text (`--text-file`); the script, the captions and the legal check keep the real name. A new voice or a new model gets its own line, checked again.
+Read it before every take. A project that still keeps the lines in `reels/pronunciation.md`, the earlier place, moves them into the profile. The spelling goes only into the TTS text (`--text-file`); the script, the captions and the legal check keep the real name. A new voice or a new model gets its own line, checked again.
 
 ## The storyboard
 
@@ -116,7 +119,7 @@ By default the captions are the voice's own words, grouped into cues of up to `c
 - a plain string takes a share of the words the spans around it leave, by its word count (at least one word each);
 - `{"text", "start", "end"}` is seconds into the scene, for a scene with no narration; there plain strings share the scene's planned `duration`.
 
-Lines in the voice's own language work too (a brand's spelling on screen, the TTS's in the voice). A line naming a word the take doesn't have fails the render with the scene and line; QA's `caption-scene` fails a line timed past its scene. The plan's `captions.language` goes to the template, which sets it on the caption box.
+Lines in the voice's own language work too (a brand's spelling on screen, the TTS's in the voice). A line naming a word the take doesn't have fails the render with the scene and line; QA's `caption-scene` fails a line timed past its scene. The plan gives the template both languages: `language` (the voice's) and `captions.language` (the captions', the voice's when the storyboard names none), which the template sets on the caption box and which its own on-screen text (an AI badge, a tag) is picked by.
 
 ### Formats
 
@@ -158,7 +161,7 @@ The label and the stamps sit at the format's default safe zone, or the storyboar
 `reel render` works out the **plan**: each scene runs its planned `duration`, or its narration plus 0.4 s when that is longer; every word is placed on the reel's clock; the words are grouped into caption **cues** (or a scene's `captions` lines become them), each with its box on the format's frame (1080x1920 for 9:16). It writes the plan beside the reel as `<name>.plan.json`, copies the clips and logo into the template's `public/reel-<name>/`, and runs the template's `render` command from its `reel.json` with the composition for the shape. Then FFmpeg:
 
 1. the narration stem, each scene's audio at its scene's start (`<name>.narration.wav`, kept: QA's sync check reads it);
-2. the music under it, looped to length, ducked under the narration when `duck`;
+2. the music under it, looped to length, ducked under the narration when `duck`, faded out over the last second (the last scene, when it is shorter): QA's `ending` check listens for the fade;
 3. loudness: `loudnorm` to -14 LUFS, -1 dBTP, measured first and applied with the measured values (two passes);
 4. the encode: H.264 High, yuv420p, the format's frame (1080x1920 for 9:16), 30 fps, AAC 48 kHz 192 kb/s, `+faststart`.
 
@@ -174,15 +177,73 @@ The template only draws frames (`--muted`); every sound is the kit's.
 | `aspect` | the display aspect is not the storyboard's format (width × sample aspect / height) | 9:16 0.5625, 4:5 0.8, 1:1 1 |
 | `loudness` | integrated loudness (`ebur128`) off the target; silence fails | -14 LUFS ±2 |
 | `black-frames` | a black stretch (`blackdetect`, pixel threshold 0.10) | none of 0.2 s or more |
+| `frozen-frames` | the picture stands still (`freezedetect`, noise `still_noise`, the captions masked) where the storyboard doesn't ask for it ([Stills](#stills)) | none of 2 s or more, noise 0.001 |
 | `safe-zone` | a caption box, the label's or a stamp's enters what the platforms' UI covers; a narrated reel with no cues | 9:16: top 220, bottom 420, left 60, right 140 px of 1080x1920; 4:5 and 1:1: [Formats](#formats) |
 | `caption-scene` | a caption starting before its scene or ending after it (a line's `end` past the scene) | none |
 | `caption-sync` | a cue more than 0.15 s from its words (a line timed by seconds is `caption-scene`'s); speech (`silencedetect` on the narration stem, else the reel's own audio) starting more than 0.25 s from a scene's first word; audio and video streams starting more than 0.15 s apart | as listed |
+| `voice-pace` | a narrated scene's words per second (its words over its first word's start to its last word's end, from the word timings; a scene under 3 words is listed, not judged) outside the band, or two neighbouring narrated scenes further apart than the step | 1-6 words/s, no step |
+| `repeated-shot` | one clip's file in two scenes, or two clips in different scenes whose frames look the same: one frame from the middle of what the reel shows of each clip, read from the clip's own file, 16x16 grey, mean pixel difference at or under `repeat_difference` (cuts of one file inside a scene are one shot) | 0.03 |
+| `ending` | the last word ends less than `end_tail_seconds` before the storyboard's end; with `end_text`, the last scene has no text of its own (its title, a stamp or the cta card; captions don't count) or a stamp sits on its captions; with music, the reel's momentary loudness at its end is less than `fade_drop_lu` under its peak in the last 1.5 s (cut, not faded out) | 0.3 s, end_text off, 10 LU |
+| `ai-label` | a reel with an AI clip (every reel, with `ai_label`) has no label over the whole reel, or the label runs off the format's frame. A **warning**, not a fail: the format's cover crop of an AI clip cuts into its watermark (`ai_watermark`), e.g. a 9:16 Kling clip in a 4:5 post | Kling's bottom right: x 0.7, y 0.88, w 0.3, h 0.12 |
 
 The 9:16 safe zone is the union of Instagram Reels' and TikTok's overlays (the top bar; caption, music and buttons at the bottom; the like/comment/share column on the right). The caption checks read the cues in the plan the template drew from (`<name>.plan.json`), against the words worked out from the storyboard now: a narration re-recorded after the render shows as a sync fail until the reel is rendered again. A check with no data fails and says so; none passes silently.
 
-**Bounds** are laid in order: the kit's defaults, then the template's `reel.json` `qa:` (every reel the project makes), then the storyboard's `qa:` (this reel). The fields: `min_seconds`, `max_seconds`, `plan_slack_seconds`, `lufs`, `lufs_slack`, `black_seconds`, `cue_slack_seconds`, `speech_slack_seconds`, `safe_zone {top, bottom, left, right}`. The report names each bound that didn't come from the defaults, and where it came from.
+**Bounds** are laid in order: the kit's defaults, then the project's `reels/qa.json` (every reel the project makes, whatever its template; `--bounds <file>` names another), then the template's `reel.json` `qa:` (every reel made with it), then the storyboard's `qa:` (this reel). The report names each bound that didn't come from the defaults, and where it came from. An unknown field in `reels/qa.json` is refused, as a bad value is.
 
-The report is `<file.mp4>.qa.json` (every check, measured value, bound and detail). The owner judges how the reel looks; QA only catches what a machine can.
+| Field | Default | What it bounds |
+|---|---|---|
+| `min_seconds`, `max_seconds`, `plan_slack_seconds` | 5, 90, 0.5 | `duration` |
+| `lufs`, `lufs_slack` | -14, 2 | `loudness` |
+| `black_seconds` | 0.2 | `black-frames` |
+| `still_seconds`, `still_noise` | 2, 0.001 | `frozen-frames`: the shortest still that counts, and freezedetect's `n` |
+| `still_end` | true | `frozen-frames`: the last scene may stand still as a card; false holds all of it, so the picture moves to the end |
+| `cue_slack_seconds`, `speech_slack_seconds` | 0.15, 0.25 | `caption-sync` |
+| `safe_zone {top, bottom, left, right}` | the format's ([Formats](#formats)) | `safe-zone` |
+| `pace_min_wps`, `pace_max_wps`, `pace_step_wps` | 1, 6, 0 (no step) | `voice-pace` |
+| `repeat_difference` | 0.03 (below 0: files only) | `repeated-shot` |
+| `end_tail_seconds`, `end_text`, `fade_drop_lu` | 0.3, false, 10 (0: no fade check) | `ending` |
+| `ai_label`, `ai_watermark {x, y, w, h}` | false; 0.7, 0.88, 0.3, 0.12 | `ai-label` |
+
+The kit's defaults catch what is broken; the reel rules (the Video department's role.md, "Reel rules") are stricter, and the starter template that `reel init` writes ships them as its `reel.json` `qa:`, so every reel made with it is held to them:
+
+```json
+"qa": {
+  "pace_min_wps": 1.8, "pace_max_wps": 2.5, "pace_step_wps": 0.3,
+  "still_seconds": 0.4, "still_noise": 0.003,
+  "end_tail_seconds": 1.5, "end_text": true,
+  "ai_label": true
+}
+```
+
+That is an even voice (about 2.0-2.2 words/s aimed for, no jump of more than 0.3 between neighbouring scenes), no freeze of 0.4 s or more anywhere a clip plays, the last second included, a hold of 1.5 s after the last word with the punchline as the last scene's own text, and the AI label on every reel. The end card (`cta`) and title cards may still stand still: they are stills the template draws on purpose (`still_end` stays true). A reel with no AI in it sets `"ai_label": false` in its storyboard's `qa:`; a language that speaks more words a second moves the band in the project's `reels/qa.json` or the template's `qa:`. A template written by an earlier `reel init` keeps its own `reel.json` (init never overwrites): copy the block in. A project that wants the picture to move until the very end adds `"still_end": false` (its end card must then move too).
+
+The report is `<file.mp4>.qa.json` (every check, measured value, bound, detail and warning). Its first lines state the **sampling**: every frame at the reel's fps for `black-frames` and `frozen-frames`, one frame per clip for `repeated-shot`, loudness every 0.1 s for `loudness` and `ending`; a review that says what it looked at says that, not "frame by frame". The owner judges how the reel looks; QA only catches what a machine can.
+
+### Review steps
+
+The reel rules a machine can't check, walked by the worker before `reel shelve` and named in the review with how each was checked:
+
+1. **The picture shows what the voice says.** What the voice counts, the picture shows: "five dinners" is five different dishes, none twice. Watch each scene against its line.
+2. **No shot longer than its line**, and props are what the line says, at their real size.
+3. **Physically right motion.** A lifted cup goes up, then down; hands look like hands; counted objects add up. Before assembling a risky shot (hands, people, counted objects), the owner sees its raw clips; one simple framing beats a complex one.
+4. **Every clip reviewed, the sampling stated.** Look at frames of every clip, its own file and the render, and write the real rate ("2 frames/s, every clip"); "frame by frame" only when every frame was looked at. QA's own sampling is its report's first line.
+5. **The voice heard back.** Every scene sounds human, not flat, and names and brand words sound right (a local transcription of each scene helps); the voice is never time-stretched by more than 10%.
+6. **The credit budget per reel.** Paid clips stay within the owner's budget per reel (in the department's role.md), start images and retries counted: `issue-cli connector spend video/kling` lists the month's entries, each with the issue that spent it. The connector caps the month, not the reel, so ask the owner before a reel passes its budget.
+7. **The platform's AI flag at publishing**, not an AI sentence in the caption.
+
+The checked ones are `reel qa`'s: `repeated-shot` (no shot twice), `frozen-frames` (nothing freezes), `voice-pace` (an even voice), `ending` (the hold, the punchline's text, the music's fade) and `ai-label` (the label over the whole reel).
+
+### Stills
+
+`frozen-frames` finds a shot that stands still: a clip shorter than its share of the scene (slowed to 0.75x, then held on its last frame) or footage in which nothing moves. The finding names the stretch, its scene and its clip. A still the storyboard asks for doesn't count:
+
+- the `cta` scene (the end card),
+- a scene with no clips (a title card on the brand background),
+- an image clip (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`), for its share of its scene.
+
+A stretch that runs from a clip into one of these counts only its part outside. So a still on purpose is an image clip; a reel that wants longer holds raises `still_seconds` in its `qa:`. With `still_end: false` none of these counts in the last scene: its picture has to move until the reel ends (a freeze that runs to the end of the file counts to the end).
+
+The captions' area is masked before `freezedetect` looks (words changing over a still shot hide it otherwise), unless it is over half the frame. The check doesn't see a still under moving grain, or a shot that barely moves.
 
 ## The shelf
 
@@ -205,7 +266,7 @@ A [direct publisher](#direct-publishing) handles both: its Facebook upload alway
 
 A reel the owner stamped for publishing goes out one of two ways, chosen per channel in the department's `publish:` map in `projects.yaml`:
 
-- **Direct**: a connector with `publish:` (`instagram-reels`, `facebook-reels`, `tiktok`, `pinterest`). issue-cli makes the platform's own API calls itself, the keys read from Keychain into its process only, never into a child, a file or a line it prints (every line and error is redacted). Pick it for reels: the video upload, the processing wait and the platforms' errors are handled and named, and nothing has to run in Docker.
+- **Direct**: a connector with `publish:` (`instagram`, `facebook`, `tiktok`, `pinterest`; `instagram-reels` and `facebook-reels` are older names for the first two). The same connector publishes an approved image post or carousel from a week plan ([Social posts and carousels](social-posts.md), which also says when to pick direct and when Postiz). issue-cli makes the platform's own API calls itself, the keys read from Keychain into its process only, never into a child, a file or a line it prints (every line and error is redacted). Pick it for reels: the video upload, the processing wait and the platforms' errors are handled and named, and nothing has to run in Docker.
 - **Postiz**: a connector with `per_run: tool: postiz` ([Connecting socials](departments.md#connecting-socials-from-the-factory)). Pick it for text and image posts across many networks, and for a network with no direct publisher.
 
 ```yaml
@@ -218,7 +279,7 @@ departments:
     connectors:
       - name: instagram
         kind: tool
-        publish: instagram-reels
+        publish: instagram
         secrets:
           META_PAGE_TOKEN: keychain:meta-page-token
           META_APP_ID: keychain:meta-app/id          # token check and refresh only
@@ -237,6 +298,8 @@ departments:
         sends: true
         needs_approved_output: true
 ```
+
+`department add video` writes `departments/video/social.env.example`: each key name above, empty, beside the Keychain item its connector reads. Dark Factory never reads it; it is the owner's checklist while setting the keys up.
 
 `issue-cli reel routes [<slug>]` prints each channel's route and the command that uses it; the reel type's publish step and its `## Published` box start there. `health lint --check departments` names a route that names no usable connector, a publisher without the secrets or `account:` ids its platform needs (Facebook: `META_PAGE_TOKEN`, `page_id`; Instagram: `META_PAGE_TOKEN`, `ig_user_id`; TikTok: `TIKTOK_ACCESS_TOKEN`, or the refresh token with the app's key and secret; Pinterest: `PINTEREST_ACCESS_TOKEN`, a board by `--board` or `account: board:`), and one without `sends: true` and `needs_approved_output: true`.
 
@@ -270,4 +333,6 @@ A new look for a shape is a change to its file in `src/shapes/`; the parts ([Par
 
 ## Tests
 
-The kit's tests never call a TTS, a video API or Remotion. `internal/reel` tests the storyboard rules, the word timings, the plan, the parsers and every QA verdict on fixed input (these run everywhere), and, with ffmpeg on PATH, renders a fixture reel through a stand-in renderer (`ffmpeg -f lavfi color`, written with `standin.Write`) and runs QA on it and on reels made wrong one way each (`TestRenderWritesAQAPassingReel`, `TestQAFailsBadReels`), and a reel using every part in 9:16 and 4:5 (`TestRenderPartsPassQAInEachFormat`); `TestPlanNineSixteenUnchanged` holds a 9:16 plan without the parts to the one the kit wrote before them; they skip without ffmpeg, as on the public CI. `cmd/issue-cli`'s `TestReel*` walk `reel init`, `validate`, the mem-guard refusal and `shelve` end to end. A real Remotion render of the starter template is a manual check: `mem-guard check` first.
+**A new QA check touches:** `internal/reel/qa.go` or `qa_rules.go` (the check) and `tools.go` (its ffmpeg filter), `bounds.go` and `schema.json` (a bound for it), the QA table above, `issue-cli help reel` (`cmd_reel.go`), the two check counts in `cmd/issue-cli/cmd_reel_test.go` (`QA: FAIL (1 of N checks)` and `QA pass (N checks)`), and the check lists in [doc-map.md](doc-map.md) and [CLI/overview.md](CLI/overview.md). `TestReelDocNamesEveryCommand` reads this page, the doc map and the CLI overview and fails until each names every check.
+
+The kit's tests never call a TTS, a video API or Remotion. `internal/reel` tests the storyboard rules, the word timings, the plan, the parsers and every QA verdict on fixed input (these run everywhere), and, with ffmpeg on PATH, renders a fixture reel through a stand-in renderer (`ffmpeg -f lavfi testsrc2`, written with `standin.Write`) and runs QA on it and on reels made wrong one way each (`TestRenderWritesAQAPassingReel`, `TestQAFailsBadReels`, and `TestQAFindsFrozenFrames` for stills, captions over them and the stills a storyboard asks for, `TestQARulesOnRealFiles` for a repeated shot, a cut ending and a 0.5 s freeze), and a reel using every part in 9:16 and 4:5 (`TestRenderPartsPassQAInEachFormat`); `TestReelQAChecksTheDefaultRules` lays the starter template's `qa:` over the kit's defaults and fails a reel frozen in its last second, off the pace band or with no label, each of which the kit's defaults let through; `TestPlanNineSixteenUnchanged` holds a 9:16 plan without the parts to the one the kit wrote before them; they skip without ffmpeg, as on the public CI. `cmd/issue-cli`'s `TestReel*` walk `reel init`, `validate`, the mem-guard refusal and `shelve` end to end. `TestExampleStoryboardRenders` renders each storyboard of the starter template's `examples/story/` through `reel render` and `reel qa` under the template's own `qa:` (a stand-in renderer, ffmpeg-made media), and refuses one with another brand or Polish copy. A real Remotion render of the starter template is a manual check: `mem-guard check` first.

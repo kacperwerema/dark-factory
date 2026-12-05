@@ -152,6 +152,9 @@ type Message struct {
 // Tokens is every token the message used.
 func (m Message) Tokens() int64 { return m.Input + m.Output + m.CacheRead + m.CacheWrite }
 
+// assistantType is in every assistant record, whatever its spacing.
+var assistantType = []byte(`"assistant"`)
+
 // EachMessage calls fn for each assistant message in the transcript at
 // path. seen is the message ids already counted (shared across a session's
 // files); nil counts each message of this file once. A file it can't open
@@ -168,6 +171,11 @@ func EachMessage(path string, seen map[string]bool, fn func(Message)) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
+		// Most of a transcript's bytes are tool results in user records:
+		// decoding those is the larger part of reading one.
+		if !bytes.Contains(sc.Bytes(), assistantType) {
+			continue
+		}
 		var line struct {
 			Type      string `json:"type"`
 			SessionID string `json:"sessionId"`

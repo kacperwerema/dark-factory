@@ -32,6 +32,11 @@ type BranchOverlap struct {
 type BranchOverlaps struct {
 	Main   string
 	Behind int // commits on main the issue's branch doesn't have
+	// Ahead counts the branch's own commits main doesn't have, and Last is
+	// the day (YYYY-MM-DD) of its newest: a branch with both Ahead and
+	// Behind was held while main moved, and is compared with main first.
+	Ahead  int
+	Last   string
 	Others []BranchOverlap
 }
 
@@ -49,7 +54,15 @@ func IssueBranchOverlaps(proj *Project, root string, issue *Issue, issues []*Iss
 		return nil
 	}
 	name := "work/" + issue.Slug
-	out := &BranchOverlaps{Main: mainBranch, Behind: countCommits(root, BranchHead(root, name), BranchHead(root, mainBranch))}
+	head, mainHead := BranchHead(root, name), BranchHead(root, mainBranch)
+	out := &BranchOverlaps{Main: mainBranch, Behind: countCommits(root, head, mainHead)}
+	if out.Behind > 0 {
+		if out.Ahead = countCommits(root, mainHead, head); out.Ahead > 0 {
+			if day, err := gitCached(root, "log", "-1", "--format=%cs", head); err == nil {
+				out.Last = strings.TrimSpace(day)
+			}
+		}
+	}
 
 	_, system, _ := proj.LoadWorkflow().Workbench.SystemConfig(issue.System)
 	branches := OpenBranches(root, mainBranch, issues)
@@ -124,8 +137,20 @@ func (o *BranchOverlaps) Lines(slug string) []string {
 		return nil
 	}
 	var lines []string
-	if o.Behind > 0 {
-		lines = append(lines, fmt.Sprintf("Your branch is %d commit%s behind %s. Merge it before editing anything: git merge %s -m \"chore(merge): %s into %s\"", o.Behind, plural(o.Behind), o.Main, o.Main, o.Main, slug))
+	merge := fmt.Sprintf("git merge %s -m \"chore(merge): %s into %s\"", o.Main, o.Main, slug)
+	switch {
+	case o.Behind > 0 && o.Ahead > 0:
+		last := ""
+		if o.Last != "" {
+			last = ", the last on " + o.Last
+		}
+		branch := "work/" + slug
+		lines = append(lines,
+			fmt.Sprintf("Your branch is %d commit%s behind %s and has %d commit%s %s lacks%s. Compare it with %s before more work, as %s may already hold some of it or have moved what it builds on: issue-cli affected %s, git diff --stat %s...%s, git log --oneline %s..%s",
+				o.Behind, plural(o.Behind), o.Main, o.Ahead, plural(o.Ahead), o.Main, last, o.Main, o.Main, slug, o.Main, branch, branch, o.Main),
+			fmt.Sprintf("Then merge %s before editing anything: %s", o.Main, merge))
+	case o.Behind > 0:
+		lines = append(lines, fmt.Sprintf("Your branch is %d commit%s behind %s. Merge it before editing anything: %s", o.Behind, plural(o.Behind), o.Main, merge))
 	}
 	if len(o.Others) == 0 {
 		return lines

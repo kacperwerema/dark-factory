@@ -205,45 +205,36 @@ func TestDetailTabs(t *testing.T) {
 	defer ts.Close()
 	base := ts.URL + "/p/test-project/issue/bug-in-login"
 
-	_, issue := getBody(t, base+"?classic=1")
-	for _, want := range []string{`data-testid="detail.pagetab.issue" aria-current="true"`, `data-testid="detail.body"`, `data-testid="detail.sidebar"`} {
-		if !strings.Contains(issue, want) {
-			t.Errorf("issue tab: missing %s", want)
-		}
-	}
-	// The classic Issue tab stays on the classic page, not the station.
-	if !strings.Contains(issue, `href="/p/test-project/issue/bug-in-login?classic=1" class="status-tab active" data-testid="detail.pagetab.issue"`) {
-		t.Error("the classic Issue tab must link to ?classic=1")
-	}
-	if strings.Contains(issue, "Agent Timeline") || strings.Contains(issue, `data-testid="timeline.tab"`) {
-		t.Error("issue tab still shows a timeline")
+	_, issue := getBody(t, base)
+	if !strings.Contains(issue, `aria-current="page" data-testid="station.tab.station"`) || strings.Contains(issue, `data-testid="timeline.tab"`) {
+		t.Error("the Station tab: not current, or it shows the timeline tab")
 	}
 
 	code, tab := getBody(t, base+"?tab=timeline")
 	if code != 200 {
 		t.Fatalf("timeline tab: %d", code)
 	}
-	for _, want := range []string{`data-testid="detail.pagetab.timeline" aria-current="true"`, `data-testid="timeline.tab"`, `data-testid="timeline.missing"`, "CLI log", `data-testid="timeline.filter.cli"`} {
+	for _, want := range []string{`aria-current="page" data-testid="station.tab.timeline"`, `data-testid="timeline.tab"`, `data-testid="timeline.missing"`, "CLI log", `data-testid="timeline.filter.cli"`} {
 		if !strings.Contains(tab, want) {
 			t.Errorf("timeline tab: missing %s", want)
 		}
 	}
-	if strings.Contains(tab, `data-testid="detail.sidebar"`) {
-		t.Error("timeline tab shows the issue sidebar (D-3)")
+	if strings.Contains(tab, `data-testid="station.fields"`) {
+		t.Error("timeline tab shows the issue's fields (D-3)")
 	}
 
 	code, ev := getBody(t, base+"?tab=evidence")
 	if code != 200 {
 		t.Fatalf("evidence tab: %d", code)
 	}
-	for _, want := range []string{`data-testid="detail.pagetab.evidence" aria-current="true"`, `data-testid="evidence.tab"`, `data-testid="evidence.verdict"`, `data-testid="evidence.shots.empty"`} {
+	for _, want := range []string{`aria-current="page" data-testid="station.tab.evidence"`, `data-testid="evidence.tab"`, `data-testid="evidence.verdict"`, `data-testid="evidence.shots.empty"`} {
 		if !strings.Contains(ev, want) {
 			t.Errorf("evidence tab: missing %s", want)
 		}
 	}
 	_, odd := getBody(t, base+"?tab=nope")
-	if !strings.Contains(odd, `data-testid="detail.pagetab.issue" aria-current="true"`) {
-		t.Error("an unknown tab should open the Issue tab")
+	if !strings.Contains(odd, `aria-current="page" data-testid="station.tab.station"`) || !strings.Contains(odd, `data-testid="station.move"`) {
+		t.Error("an unknown tab should open the Station")
 	}
 }
 

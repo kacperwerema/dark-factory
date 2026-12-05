@@ -1,0 +1,24 @@
+session: classic-status-removed
+issue: ui/remove-the-classic-status-page-classic1
+title: Old ?classic=1 links of Status open the Report
+scenario: status
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP2
+    title: The two old links open the Report
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/status?classic=1
+    act:
+      - check: { visible: [report.page, report.epics, report.raw_md] }
+      - check: { absent: nav.sidebar }
+      - open: /p/{project}/status?view=builtin&classic=1
+    checks:
+      - visible: report.page
+      - absent: nav.sidebar
+      - http: { path: "/p/{project}/status.md", contains: "## Waiting on you (3)" }

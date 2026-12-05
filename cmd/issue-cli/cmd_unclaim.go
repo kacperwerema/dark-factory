@@ -18,7 +18,7 @@ func init() {
 }
 
 func runUnclaim(ctx *Context, args []string) error {
-	slug, rest, err := requireSlug(args, "unclaim")
+	slug, rest, err := issueSlug(ctx, args, "unclaim")
 	if err != nil {
 		return err
 	}

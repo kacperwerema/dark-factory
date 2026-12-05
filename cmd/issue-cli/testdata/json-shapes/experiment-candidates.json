@@ -1,0 +1,15 @@
+{
+  "command": "experiment candidates",
+  "keys": {
+    ".": "object",
+    "patterns": "array",
+    "patterns[]": "object",
+    "patterns[].issues": "array",
+    "patterns[].issues[]": "string",
+    "patterns[].retros": "array",
+    "patterns[].retros[]": "string",
+    "patterns[].sample": "string",
+    "patterns[].term": "string",
+    "singles": "array"
+  }
+}

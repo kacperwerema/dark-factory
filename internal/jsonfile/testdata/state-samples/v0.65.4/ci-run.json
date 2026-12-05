@@ -1,0 +1,76 @@
+{
+  "sha": "s1",
+  "subject": "s2",
+  "branch": "s3",
+  "tier": "s4",
+  "started": "2026-11-01T12:00:05Z",
+  "finished": "2026-11-01T12:00:06Z",
+  "state": "s7",
+  "error": "s8",
+  "commands": [
+    {
+      "cmd": "s9",
+      "tier": "s10",
+      "exit": 11,
+      "duration_ms": 12,
+      "timed_out": true,
+      "failures": [
+        "s13"
+      ],
+      "skipped": "s14",
+      "steps": [
+        {
+          "name": "s15",
+          "duration_ms": 16
+        }
+      ]
+    }
+  ],
+  "failed": "s17",
+  "failures": [
+    "s18"
+  ],
+  "red": "s19",
+  "leftover": "s20",
+  "log": "s21",
+  "kept_log": "s22",
+  "log_tail": [
+    "s23"
+  ],
+  "range_from": "s24",
+  "results": {
+    "*": {
+      "format": "s25",
+      "file": "s26",
+      "tests": 27,
+      "subtests": 28,
+      "passed": 29,
+      "failed": 30,
+      "skipped": 31,
+      "wall_s": 32.5,
+      "sum_s": 33.5,
+      "mean_ms": 34.5,
+      "p50_ms": 35.5,
+      "p90_ms": 36.5,
+      "max_s": 37.5,
+      "parts": [
+        {
+          "name": "s38",
+          "s": 39.5
+        }
+      ],
+      "list": "s40",
+      "error": "s41",
+      "load": 42.5,
+      "cores": 43
+    }
+  },
+  "merged": [
+    {
+      "branch": "s44",
+      "slug": "s45",
+      "sha": "s46",
+      "subject": "s47"
+    }
+  ]
+}

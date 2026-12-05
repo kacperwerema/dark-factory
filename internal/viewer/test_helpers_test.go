@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -115,7 +116,22 @@ func newTestServer(t *testing.T, projects []tracker.Project) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Registered after the test's stubs, so it runs before they are put
+	// back: background work (the stats page's CLI usage read) still using a
+	// stub would race its restore.
+	t.Cleanup(func() { waitBackground(t, srv) })
 	return httptest.NewServer(asOwner(t, srv))
+}
+
+// waitBackground waits for the work srv started on its background runner
+// to end, and fails the test naming what is still running after 30s.
+func waitBackground(t *testing.T, srv *Server) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if left := srv.bg.Wait(ctx); len(left) > 0 {
+		t.Fatalf("background work still running at the end of the test: %v", left)
+	}
 }
 
 // strangerHeader marks a test request that must not carry the owner's

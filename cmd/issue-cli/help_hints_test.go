@@ -27,7 +27,7 @@ var helpUsageRe = regexp.MustCompile("(?m)^[ \t]*([a-z][a-z-]*)((?: [^`();\n]*)?
 // the hinted command (and subcommand) accepts. A hint is `issue-cli <cmd>
 // [<sub> [<sub>]] …` anywhere in ShortHelp or LongHelp, or a usage line
 // starting with the command's own name (`  bench task add … [--merged <sha>]`).
-// TestExperimentHintsNameRealFlags did this for cmd_experiment.go alone; a
+// TestExperimentHintsNameRealFlags did this for cmd_experiment*.go alone; a
 // help text that drifted from its FlagSet sends agents to a call that fails
 // with "flag provided but not defined". Flags named in prose about another
 // tool (`git rm --cached`, `dispatch --autostart` without issue-cli) are not

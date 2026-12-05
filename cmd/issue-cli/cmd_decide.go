@@ -2,11 +2,8 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/partner"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
@@ -101,74 +98,6 @@ Examples:
 	Run: runDecide,
 }
 
-var decisionsCommand = &Command{
-	Name:      "decisions",
-	ShortHelp: "List the project's decisions index (D-n lines, citations, replaced/stale)",
-	LongHelp: `List every D-n decision in the project, newest first, with its state:
-active, deferred, replaced, or stale (replaced but still cited by open issues).
-
-  --system S       only decisions recorded in issues of system S
-  --state X        active | expired | deferred | replaced | stale | provisional
-                   (expired: past its expires: day, not replaced; an
-                   expired hard one waits on the owner until renewed or
-                   let go, and the listing prints both commands;
-                   provisional: active, marked YOLO or provisional, not
-                   confirmed by the owner)
-  --issue <slug>   only decisions recorded in this issue (also
-                   decisions <slug>)
-  --in-force <slug>
-                   the decisions in force for that issue: not replaced,
-                   deferred or expired, at: naming its status, and a scope
-                   that reaches it (own, parent, cites, system, department,
-                   type, project); hard first. Reads only.
-  --status S       with --in-force: at status S (default the issue's own)
-  --touched <slug> the decisions_respected audit: the hard decisions whose
-                   paths: the issue's branch changes. Reads only.
-                   --in-force and --touched with no slug (or "") take the
-                   session's issue (ISSUE_VIEWER_ISSUE_SLUG).
-  --lead ceo|<department>
-                   the decisions in force for a lead: project scope for the
-                   CEO, project and department:<key> for a department's
-                   lead (at: not filtered). Reads only.
-
-issue-cli decisions log [--ref <slug>#D-n] [--issue <slug>] [--since YYYY-MM-DD] [--json]
-                   the audit log (<issues>/.decisions/log.jsonl) in time
-                   order: recorded, amended, confirmed, replaced, the
-                   briefings that carried a decision (injected), the gates
-                   a decision held (held: refused, or passed under YOLO).
-                   Writes that did not land are left out. Reads only.
-
-issue-cli decisions drift [--record] [--since <commit>] [--json]
-                   the drift sweep, as markdown: open issues citing
-                   replaced or expired refs; hard decisions whose paths:
-                   changed on main since the last sweep in commits whose
-                   issue (a Refs: line, else the work branch that made it)
-                   doesn't cite them; "Settled rules" lines in the docs
-                   naming replaced or expired refs (file:line); provisional
-                   decisions older than 14 days that reach beyond their
-                   issue. Reads only; --record also moves the last-sweep
-                   mark (<issues>/.decisions/drift.json) to main's head, as
-                   the decision-drift job (brief: builtin:decision-drift)
-                   does. No mark: main's last 14 days.
-
-start, show and the worker and lead briefings carry the capped view of
---in-force (--lead for leads) as "Decisions in force": hard ones always,
-soft ones up to decisions: brief_cap: (12), the rest as a count line. The
-lead briefs list each hard one as its ref and title and the soft ones as one
-count line naming --lead.
-
-The same index is the viewer's Decisions tab (/p/<project>/decisions).
-
-Examples:
-  issue-cli decisions --state stale
-  issue-cli decisions --issue sim/gdd-match-phases --json
-  issue-cli decisions sim/gdd-match-phases
-  issue-cli decisions --in-force sim/creep-camps --status "in progress"
-  issue-cli decisions --lead ceo
-  issue-cli decisions log --ref sim/gdd-match-phases#D-2 --since 2026-10-01`,
-	Run: runDecisions,
-}
-
 func init() {
 	registerCommand(decideCommand)
 	registerCommand(decisionsCommand)
@@ -186,148 +115,256 @@ type decideOutput struct {
 	Decisions   string           `json:"decisions_url"`
 }
 
+// decideFlags is decide's parsed command line.
+type decideFlags struct {
+	text, how, quote             *string
+	deferred, provisional        *bool
+	confirm, amend, renew, letGo *string
+	af                           *attrFlags
+	replaces, refs               []string
+}
+
+// newDecision reports whether any flag that records a new decision is set.
+func (f *decideFlags) newDecision() bool {
+	return *f.text != "" || *f.how != "" || *f.deferred || *f.provisional || len(f.replaces) > 0 || len(f.refs) > 0
+}
+
+func parseDecideFlags(ctx *Context, rest []string) (*decideFlags, error) {
+	fs := newFlagSet("decide", ctx)
+	f := &decideFlags{
+		text:        fs.String("text", "", "the decision, one line"),
+		how:         fs.String("how", "", `how it was made: "chat", "project rule", "playtest" (default "recorded by agent")`),
+		quote:       fs.String("quote", "", "the human's own words"),
+		deferred:    fs.Bool("deferred", false, "the decision is deferred (decide later)"),
+		provisional: fs.Bool("provisional", false, "the decision waits for the owner's words (marks its how provisional)"),
+		confirm:     fs.String("confirm", "", "D-n: record --quote on this existing decision (clears its provisional mark)"),
+		amend:       fs.String("amend", "", "D-n: change only this decision's attribute group (--scope, --hard, --soft, --at, --paths, --expires)"),
+		renew:       fs.String("renew", "", "D-n: give this decision a new last day (--expires YYYY-MM-DD)"),
+		letGo:       fs.String("let-go", "", "D-n: close out this expired decision (ended: today)"),
+	}
+	f.af = addAttrFlags(fs)
+	fs.Func("replaces", "repeatable: <slug>#D-n (or D-n in this issue) this decision replaces", func(v string) error {
+		f.replaces = append(f.replaces, v)
+		return nil
+	})
+	fs.Func("ref", "repeatable: what this decision answers outside the D-n scheme, e.g. a lead's N-26", func(v string) error {
+		f.refs = append(f.refs, v)
+		return nil
+	})
+	if err := parseFlags(ctx, fs, rest); err != nil {
+		return nil, err
+	}
+	f.af.visit(fs)
+	return f, nil
+}
+
 func runDecide(ctx *Context, args []string) error {
 	slug, rest, err := issueSlug(ctx, args, "decide")
 	if err != nil {
 		return err
 	}
-	fs := newFlagSet("decide", ctx)
-	textFlag := fs.String("text", "", "the decision, one line")
-	howFlag := fs.String("how", "", `how it was made: "chat", "project rule", "playtest" (default "recorded by agent")`)
-	quoteFlag := fs.String("quote", "", "the human's own words")
-	deferredFlag := fs.Bool("deferred", false, "the decision is deferred (decide later)")
-	provisionalFlag := fs.Bool("provisional", false, "the decision waits for the owner's words (marks its how provisional)")
-	confirmFlag := fs.String("confirm", "", "D-n: record --quote on this existing decision (clears its provisional mark)")
-	amendFlag := fs.String("amend", "", "D-n: change only this decision's attribute group (--scope, --hard, --soft, --at, --paths, --expires)")
-	renewFlag := fs.String("renew", "", "D-n: give this decision a new last day (--expires YYYY-MM-DD)")
-	letGoFlag := fs.String("let-go", "", "D-n: close out this expired decision (ended: today)")
-	af := addAttrFlags(fs)
-	var replaces []string
-	fs.Func("replaces", "repeatable: <slug>#D-n (or D-n in this issue) this decision replaces", func(v string) error {
-		replaces = append(replaces, v)
-		return nil
-	})
-	var refs []string
-	fs.Func("ref", "repeatable: what this decision answers outside the D-n scheme, e.g. a lead's N-26", func(v string) error {
-		refs = append(refs, v)
-		return nil
-	})
-	if err := parseFlags(ctx, fs, rest); err != nil {
+	f, err := parseDecideFlags(ctx, rest)
+	if err != nil {
 		return err
 	}
-	af.visit(fs)
-
 	issue, issues, err := findIssueOrErr(ctx, slug)
 	if err != nil {
 		return err
 	}
-	renew, letGo := strings.TrimSpace(*renewFlag), strings.TrimSpace(*letGoFlag)
+	if handled, err := runDecideOnExisting(ctx, f, issue, issues); handled {
+		return err
+	}
+	nd, how, err := newDecisionFromFlags(ctx, f, issue)
+	if err != nil {
+		return err
+	}
+
+	index := tracker.BuildDecisionIndex(issues, tracker.ClosedIssueFunc(ctx.Project))
+	hardReplaced, err := resolveReplaces(f, issue, index, &nd)
+	if err != nil {
+		return err
+	}
+	challenged, err := challengesOnReplaced(ctx, nd.Replaces)
+	if err != nil {
+		return err
+	}
+	me, relay, owner, err := decideAuthor(ctx, f, issue, issues, nd, how, hardReplaced, challenged)
+	if err != nil {
+		return err
+	}
+	if err := workerScopeRefusal(ctx, me, issue, issues, nd.Attrs.Scope); err != nil {
+		return err
+	}
+	if err := checkAttrs(ctx, issues, nd.Attrs, f.af.set["expires"]); err != nil {
+		return err
+	}
+
+	d, err := tracker.AddDecisionAs(issue.FilePath, issue.Slug, nd, ctx.now(), decisionWrite(ctx, me, relay))
+	if err != nil {
+		return fmt.Errorf("failed to record decision: %w", err)
+	}
+	if len(challenged) > 0 {
+		if err := resolveChallenges(ctx, issues, owner, challenged, tracker.ChallengeReplaced, d.Ref, *f.quote); err != nil {
+			return fmt.Errorf("recorded %s, but: %w", d.Ref, err)
+		}
+	}
+
+	stale := staleCitersOf(index, issue, nd.Replaces)
+	out := decideOutput{Decision: d, StaleCiters: stale, Decisions: decisionsURL(ctx.Project)}
+	if out.StaleCiters == nil {
+		out.StaleCiters = []staleCiter{}
+	}
+	if ctx.JSONOutput {
+		return writeJSON(ctx.Stdout, out)
+	}
+	printDecided(ctx, issue, index, nd, out, relay, challenged)
+	return nil
+}
+
+// runDecideOnExisting runs the modes that change a recorded decision
+// (--renew, --let-go, --confirm, --amend); handled is false when none is set.
+func runDecideOnExisting(ctx *Context, f *decideFlags, issue *tracker.Issue, issues []*tracker.Issue) (handled bool, err error) {
+	af := f.af
+	renew, letGo := strings.TrimSpace(*f.renew), strings.TrimSpace(*f.letGo)
 	if renew != "" || letGo != "" {
-		others := *textFlag != "" || *howFlag != "" || *deferredFlag || *provisionalFlag || len(replaces) > 0 || len(refs) > 0 || *confirmFlag != "" || *amendFlag != ""
+		others := f.newDecision() || *f.confirm != "" || *f.amend != ""
 		for _, k := range []string{"scope", "at", "paths", "hard", "soft"} {
 			others = others || af.set[k]
 		}
 		switch {
 		case renew != "" && letGo != "":
-			return fmt.Errorf("--renew and --let-go together: renew keeps the decision in force, let go closes it out; pick one")
+			return true, fmt.Errorf("--renew and --let-go together: renew keeps the decision in force, let go closes it out; pick one")
 		case others || (letGo != "" && af.set["expires"]):
-			return fmt.Errorf("--renew takes only --expires and --quote, --let-go only --quote: they change only the decision's expires: or ended:")
+			return true, fmt.Errorf("--renew takes only --expires and --quote, --let-go only --quote: they change only the decision's expires: or ended:")
 		case renew != "" && strings.TrimSpace(*af.expires) == "":
-			return fmt.Errorf("--renew %s needs --expires YYYY-MM-DD: the new last day it is in force\n\nExample:\n  issue-cli decide %s --renew %s --expires %s", renew, issue.Slug, renew, ctx.now().AddDate(0, 0, 90).Format("2006-01-02"))
+			return true, fmt.Errorf("--renew %s needs --expires YYYY-MM-DD: the new last day it is in force\n\nExample:\n  issue-cli decide %s --renew %s --expires %s", renew, issue.Slug, renew, ctx.now().AddDate(0, 0, 90).Format("2006-01-02"))
 		case renew != "":
-			return runDecideExpiry(ctx, issue, issues, renew, *quoteFlag, expiryAct{flag: "--renew", expires: strings.TrimSpace(*af.expires)})
+			return true, runDecideExpiry(ctx, issue, issues, renew, *f.quote, expiryAct{flag: "--renew", expires: strings.TrimSpace(*af.expires)})
 		default:
-			return runDecideExpiry(ctx, issue, issues, letGo, *quoteFlag, expiryAct{flag: "--let-go"})
+			return true, runDecideExpiry(ctx, issue, issues, letGo, *f.quote, expiryAct{flag: "--let-go"})
 		}
 	}
-	if strings.TrimSpace(*confirmFlag) != "" {
-		if *textFlag != "" || *howFlag != "" || *deferredFlag || *provisionalFlag || len(replaces) > 0 || len(refs) > 0 || af.any() || *amendFlag != "" {
-			return fmt.Errorf("--confirm takes only --quote: it records the human's words on %s as it stands (to make it hard after: decide %s --amend %s --hard)", *confirmFlag, issue.Slug, *confirmFlag)
+	if strings.TrimSpace(*f.confirm) != "" {
+		if f.newDecision() || af.any() || *f.amend != "" {
+			return true, fmt.Errorf("--confirm takes only --quote: it records the human's words on %s as it stands (to make it hard after: decide %s --amend %s --hard)", *f.confirm, issue.Slug, *f.confirm)
 		}
-		return runDecideConfirm(ctx, issue, issues, *confirmFlag, *quoteFlag)
+		return true, runDecideConfirm(ctx, issue, issues, *f.confirm, *f.quote)
 	}
-	if amend := strings.TrimSpace(*amendFlag); amend != "" {
-		if *textFlag != "" || *howFlag != "" {
-			return fmt.Errorf("--amend changes only %s's attribute group; its text, how and quote stay as recorded. To change what was decided, record a new decision that replaces it:\n  %s",
+	if amend := strings.TrimSpace(*f.amend); amend != "" {
+		if *f.text != "" || *f.how != "" {
+			return true, fmt.Errorf("--amend changes only %s's attribute group; its text, how and quote stay as recorded. To change what was decided, record a new decision that replaces it:\n  %s",
 				amend, tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli decide %s --replaces %s --text \"…\"", issue.Slug, amend)))
 		}
-		if *deferredFlag || *provisionalFlag || len(replaces) > 0 || len(refs) > 0 {
-			return fmt.Errorf("--amend changes only the attribute group (--scope, --hard, --soft, --at, --paths, --expires); --deferred, --provisional, --replaces and --ref make a new decision")
+		if *f.deferred || *f.provisional || len(f.replaces) > 0 || len(f.refs) > 0 {
+			return true, fmt.Errorf("--amend changes only the attribute group (--scope, --hard, --soft, --at, --paths, --expires); --deferred, --provisional, --replaces and --ref make a new decision")
 		}
-		return runDecideAmend(ctx, issue, issues, amend, *quoteFlag, af)
+		return true, runDecideAmend(ctx, issue, issues, amend, *f.quote, af)
 	}
-	how := *howFlag
-	if strings.TrimSpace(*quoteFlag) == "" {
+	return false, nil
+}
+
+// newDecisionFromFlags is the decision the flags describe, with its how
+// (YOLO, provisional) and attributes, validated.
+func newDecisionFromFlags(ctx *Context, f *decideFlags, issue *tracker.Issue) (tracker.NewDecision, string, error) {
+	how := *f.how
+	if strings.TrimSpace(*f.quote) == "" {
 		if _, on, _ := yolo.Active(yoloRoot(ctx.Project), ctx.Project.Slug, ctx.now()); on {
 			how = "YOLO" // made without the owner's words while YOLO is on: the Decisions log asks them later
 		}
 	}
-	if *provisionalFlag {
+	if *f.provisional {
 		how = tracker.MarkProvisional(how)
 	}
-	nd := tracker.NewDecision{Text: *textFlag, How: how, Quote: *quoteFlag, Deferred: *deferredFlag, Refs: refs}
+	nd := tracker.NewDecision{Text: *f.text, How: how, Quote: *f.quote, Deferred: *f.deferred, Refs: f.refs}
 	if err := tracker.ValidateNewDecision(nd); err != nil {
-		return fmt.Errorf("%w\n\nExample:\n  issue-cli decide %s --text \"Gold resets each stage.\" --how chat", err, issue.Slug)
+		return nd, how, fmt.Errorf("%w\n\nExample:\n  issue-cli decide %s --text \"Gold resets each stage.\" --how chat", err, issue.Slug)
 	}
-	if nd.Attrs, err = af.apply(tracker.DecisionAttrs{Scope: tracker.ScopeIssue}); err != nil {
-		return err
+	var err error
+	if nd.Attrs, err = f.af.apply(tracker.DecisionAttrs{Scope: tracker.ScopeIssue}); err != nil {
+		return nd, how, err
 	}
+	return nd, how, nil
+}
 
-	index := tracker.BuildDecisionIndex(issues, tracker.ClosedIssueFunc(ctx.Project))
+// resolveReplaces fills nd.Replaces from --replaces and returns the hard
+// decisions among them, whose hard, scope and paths the new one inherits.
+func resolveReplaces(f *decideFlags, issue *tracker.Issue, index *tracker.DecisionIndex, nd *tracker.NewDecision) ([]*tracker.DecisionEntry, error) {
 	var hardReplaced []*tracker.DecisionEntry
-	for _, raw := range replaces {
+	for _, raw := range f.replaces {
 		ref := tracker.NormalizeDecisionRef(issue.Slug, raw)
 		if ref == "" {
-			return fmt.Errorf("--replaces %q is not a decision ref; use <slug>#D-n (or D-n in this issue)", raw)
+			return nil, fmt.Errorf("--replaces %q is not a decision ref; use <slug>#D-n (or D-n in this issue)", raw)
 		}
 		if index.Lookup(ref) == nil {
 			refSlug, _, _ := strings.Cut(ref, "#")
-			return fmt.Errorf("--replaces %s: no such decision\n\nList the decisions in that issue:\n  issue-cli decisions --issue %s", ref, refSlug)
+			return nil, fmt.Errorf("--replaces %s: no such decision\n\nList the decisions in that issue:\n  issue-cli decisions --issue %s", ref, refSlug)
 		}
 		nd.Replaces = append(nd.Replaces, ref)
 		if e := index.Lookup(ref); e.Hard {
 			hardReplaced = append(hardReplaced, e)
 		}
 	}
-	// A decision replacing a hard one inherits hard, scope and paths: unless
-	// the command sets them (--soft drops hard: still the owner's act).
-	if len(hardReplaced) > 0 {
-		if !af.set["hard"] && !af.set["soft"] {
-			nd.Attrs.Hard = true
-		}
-		if !af.set["scope"] {
-			scope := hardReplaced[0].ScopeOrDefault()
-			for _, e := range hardReplaced[1:] {
-				if e.ScopeOrDefault() != scope {
-					return fmt.Errorf("--replaces: the hard decisions it replaces have different scopes (%s, %s): set the new one's with --scope", scope, e.ScopeOrDefault())
-				}
+	if err := inheritFromHard(f.af, hardReplaced, nd); err != nil {
+		return nil, err
+	}
+	return hardReplaced, nil
+}
+
+// inheritFromHard: a decision replacing a hard one inherits hard, scope and
+// paths: unless the command sets them (--soft drops hard: still the owner's
+// act).
+func inheritFromHard(af *attrFlags, hardReplaced []*tracker.DecisionEntry, nd *tracker.NewDecision) error {
+	if len(hardReplaced) == 0 {
+		return nil
+	}
+	if !af.set["hard"] && !af.set["soft"] {
+		nd.Attrs.Hard = true
+	}
+	if !af.set["scope"] {
+		scope := hardReplaced[0].ScopeOrDefault()
+		for _, e := range hardReplaced[1:] {
+			if e.ScopeOrDefault() != scope {
+				return fmt.Errorf("--replaces: the hard decisions it replaces have different scopes (%s, %s): set the new one's with --scope", scope, e.ScopeOrDefault())
 			}
-			nd.Attrs.Scope = scope
 		}
-		if !af.set["paths"] && nd.Attrs.Hard {
-			seen := map[string]bool{}
-			for _, e := range hardReplaced {
-				for _, p := range e.Paths {
-					if !seen[p] {
-						seen[p] = true
-						nd.Attrs.Paths = append(nd.Attrs.Paths, p)
-					}
+		nd.Attrs.Scope = scope
+	}
+	if !af.set["paths"] && nd.Attrs.Hard {
+		seen := map[string]bool{}
+		for _, e := range hardReplaced {
+			for _, p := range e.Paths {
+				if !seen[p] {
+					seen[p] = true
+					nd.Attrs.Paths = append(nd.Attrs.Paths, p)
 				}
 			}
 		}
 	}
-	// Replacing a decision with an open challenge answers the challenge:
-	// the owner's act even for a soft decision.
+	return nil
+}
+
+// challengesOnReplaced is the open challenges on the decisions replaced:
+// replacing a decision with an open challenge answers the challenge, the
+// owner's act even for a soft decision.
+func challengesOnReplaced(ctx *Context, replaces []string) ([]tracker.Challenge, error) {
 	var challenged []tracker.Challenge
-	if len(nd.Replaces) > 0 {
-		open, err := tracker.LoadOpenChallenges(ctx.Project.IssueDir)
-		if err != nil {
-			return err
-		}
-		for _, ref := range nd.Replaces {
-			challenged = append(challenged, tracker.ChallengesOn(open, ref)...)
-		}
+	if len(replaces) == 0 {
+		return nil, nil
 	}
+	open, err := tracker.LoadOpenChallenges(ctx.Project.IssueDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range replaces {
+		challenged = append(challenged, tracker.ChallengesOn(open, ref)...)
+	}
+	return challenged, nil
+}
+
+// decideAuthor is who records the decision: this session, or the owner
+// relayed when the decision is the owner's act (a partner's gate answer, a
+// hard decision, replacing a hard or challenged one).
+func decideAuthor(ctx *Context, f *decideFlags, issue *tracker.Issue, issues []*tracker.Issue, nd tracker.NewDecision, how string, hardReplaced []*tracker.DecisionEntry, challenged []tracker.Challenge) (Identity, *tracker.DecisionRelay, ownerActRules, error) {
 	me := whoAmI(ctx.Project, issues)
 	var relay *tracker.DecisionRelay
 	var owner ownerActRules
@@ -339,58 +376,45 @@ func runDecide(ctx *Context, args []string) error {
 		partnerAnswer = partnerAnswer || partner.IsAnswerRef(ref)
 	}
 	if partnerAnswer {
-		owner = ownerActFor(ctx, issue, issues, *quoteFlag)
+		owner = ownerActFor(ctx, issue, issues, *f.quote)
 		if owner.err != nil {
-			return fmt.Errorf("--ref %s… records the owner's answer to a partner's gate: the owner answers on Needs you or the Station, a lead relays their words with --quote. %w", partner.ApprovedRefPrefix, owner.err)
+			return me, relay, owner, fmt.Errorf("--ref %s… records the owner's answer to a partner's gate: the owner answers on Needs you or the Station, a lead relays their words with --quote. %w", partner.ApprovedRefPrefix, owner.err)
 		}
 		me, relay = owner.me, owner.relay
 	}
 	if nd.Attrs.Hard || len(hardReplaced) > 0 || len(challenged) > 0 {
-		owner = ownerActFor(ctx, issue, issues, *quoteFlag)
+		owner = ownerActFor(ctx, issue, issues, *f.quote)
 		if owner.err != nil {
 			if len(hardReplaced) == 0 && !nd.Attrs.Hard {
-				return ownerChallengeRefusal(owner.err)
+				return me, relay, owner, ownerChallengeRefusal(owner.err)
 			}
-			return owner.err
+			return me, relay, owner, owner.err
 		}
-		if nd.Attrs.Hard && (*provisionalFlag || tracker.NeedsOwnerWords(tracker.Decision{How: how, Quote: strings.TrimSpace(*quoteFlag), Text: nd.Text})) {
-			return fmt.Errorf("a hard decision needs the owner's words on the line: record it soft (no --hard), get the owner's words (decide %s --confirm D-n --quote \"…\"), then make it hard (decide %s --amend D-n --hard)", issue.Slug, issue.Slug)
+		if nd.Attrs.Hard && (*f.provisional || tracker.NeedsOwnerWords(tracker.Decision{How: how, Quote: strings.TrimSpace(*f.quote), Text: nd.Text})) {
+			return me, relay, owner, fmt.Errorf("a hard decision needs the owner's words on the line: record it soft (no --hard), get the owner's words (decide %s --confirm D-n --quote \"…\"), then make it hard (decide %s --amend D-n --hard)", issue.Slug, issue.Slug)
 		}
 		me, relay = owner.me, owner.relay
 	}
-	if err := workerScopeRefusal(ctx, me, issue, issues, nd.Attrs.Scope); err != nil {
-		return err
-	}
-	if err := checkAttrs(ctx, issues, nd.Attrs, af.set["expires"]); err != nil {
-		return err
-	}
+	return me, relay, owner, nil
+}
 
-	d, err := tracker.AddDecisionAs(issue.FilePath, issue.Slug, nd, ctx.now(), decisionWrite(ctx, me, relay))
-	if err != nil {
-		return fmt.Errorf("failed to record decision: %w", err)
-	}
-	if len(challenged) > 0 {
-		if err := resolveChallenges(ctx, issues, owner, challenged, tracker.ChallengeReplaced, d.Ref, *quoteFlag); err != nil {
-			return fmt.Errorf("recorded %s, but: %w", d.Ref, err)
-		}
-	}
-
+// staleCitersOf is the open issues other than this one still citing a
+// decision it replaces.
+func staleCitersOf(index *tracker.DecisionIndex, issue *tracker.Issue, replaces []string) []staleCiter {
 	var stale []staleCiter
-	for _, ref := range nd.Replaces {
+	for _, ref := range replaces {
 		for _, citer := range index.Lookup(ref).CitedOpen {
 			if citer.Slug != issue.Slug {
 				stale = append(stale, staleCiter{Slug: citer.Slug, Status: citer.Status, Cites: ref})
 			}
 		}
 	}
-	out := decideOutput{Decision: d, StaleCiters: stale, Decisions: decisionsURL(ctx.Project)}
-	if out.StaleCiters == nil {
-		out.StaleCiters = []staleCiter{}
-	}
-	if ctx.JSONOutput {
-		return writeJSON(ctx.Stdout, out)
-	}
+	return stale
+}
 
+// printDecided is decide's text output for a recorded decision.
+func printDecided(ctx *Context, issue *tracker.Issue, index *tracker.DecisionIndex, nd tracker.NewDecision, out decideOutput, relay *tracker.DecisionRelay, challenged []tracker.Challenge) {
+	d, stale := out.Decision, out.StaleCiters
 	fmt.Fprintf(ctx.Stdout, "✓ Recorded %s\n", d.Ref)
 	fmt.Fprintln(ctx.Stdout, d.Raw)
 	fmt.Fprintln(ctx.Stdout, attrsSummary(d.DecisionAttrs))
@@ -428,7 +452,6 @@ func runDecide(ctx *Context, args []string) error {
 		fmt.Fprintf(ctx.Stdout, "It reaches this issue, issues below it and issues citing it. To reach more: %s\n",
 			tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli decide %s --amend %s --scope system:<S>", issue.Slug, d.ID)))
 	}
-	return nil
 }
 
 // runDecideConfirm records the human's words on an existing decision.
@@ -479,399 +502,5 @@ func runDecideConfirm(ctx *Context, issue *tracker.Issue, issues []*tracker.Issu
 	}
 	fmt.Fprintf(ctx.Stdout, "✓ Confirmed %s\n", d.Ref)
 	fmt.Fprintln(ctx.Stdout, d.Raw)
-	return nil
-}
-
-type decisionRow struct {
-	tracker.Decision
-	State       string   `json:"state"`
-	System      string   `json:"system"`
-	Status      string   `json:"issue_status"`
-	ReplacedBy  string   `json:"replaced_by,omitempty"`
-	CitedOpen   []string `json:"cited_by_open"`
-	CitedClosed int      `json:"cited_by_closed"`
-	// WaitsOnOwner: an expired hard decision nobody renewed or let go.
-	WaitsOnOwner bool `json:"waits_on_owner,omitempty"`
-}
-
-// bareSlugFlags writes each of the named slug flags that has no value
-// (last, or followed by another flag or "--") as --name=, so the parse
-// doesn't take the next flag, or the "--" flagsFirst adds, as its slug.
-func bareSlugFlags(args []string, names ...string) []string {
-	out := slices.Clone(args)
-	for i, a := range out {
-		if a == "--" {
-			break
-		}
-		if !isFlagToken(a) || strings.Contains(a, "=") || !slices.Contains(names, strings.TrimLeft(a, "-")) {
-			continue
-		}
-		if i+1 == len(out) || out[i+1] == "--" || isFlagToken(out[i+1]) {
-			out[i] = "--" + strings.TrimLeft(a, "-") + "="
-		}
-	}
-	return out
-}
-
-// sessionSlugFlag fills a slug flag given with no value (or the empty one
-// "$ISSUE_VIEWER_ISSUE_SLUG" expands to outside a session) from the
-// session's issue; with no session it asks for the slug.
-func sessionSlugFlag(ctx *Context, fs *flag.FlagSet, name string, val *string) error {
-	set := false
-	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
-	if !set || strings.TrimSpace(*val) != "" {
-		return nil
-	}
-	own := ownSlugEnv()
-	if own == "" {
-		return &usageError{msg: fmt.Sprintf("--%s: give the issue's slug: issue-cli decisions --%s <slug> (no session issue: %s is unset)", name, name, tracker.OwnSlugEnv)}
-	}
-	noteOwnSlug(ctx, own)
-	*val = own
-	return nil
-}
-
-func runDecisions(ctx *Context, args []string) error {
-	if len(args) > 0 && args[0] == "log" {
-		return runDecisionsLog(ctx, args[1:])
-	}
-	if len(args) > 0 && args[0] == "drift" {
-		return runDecisionsDrift(ctx, args[1:])
-	}
-	fs := newFlagSet("decisions", ctx)
-	systemFlag := fs.String("system", "", "only decisions recorded in issues of this system")
-	stateFlag := fs.String("state", "", "active | expired | deferred | replaced | stale | provisional")
-	issueFlag := fs.String("issue", "", "only decisions recorded in this issue")
-	inForceFlag := fs.String("in-force", "", "<slug>: the decisions in force for this issue")
-	statusFlag := fs.String("status", "", "with --in-force: at this status (default the issue's own)")
-	leadFlag := fs.String("lead", "", "ceo|<department>: the decisions in force for that lead")
-	touchedFlag := fs.String("touched", "", "<slug>: the hard decisions whose paths: the issue's branch changes (the decisions_respected audit)")
-	if err := parseFlagsArgs(ctx, fs, bareSlugFlags(args, "in-force", "touched")); err != nil {
-		return err
-	}
-	for _, f := range []struct {
-		name string
-		val  *string
-	}{{"in-force", inForceFlag}, {"touched", touchedFlag}} {
-		if err := sessionSlugFlag(ctx, fs, f.name, f.val); err != nil {
-			return err
-		}
-	}
-	// decisions <slug> is --issue <slug>, the way decide <slug> names one.
-	switch fs.NArg() {
-	case 0:
-	case 1:
-		pos := fs.Arg(0)
-		if *issueFlag != "" && !strings.EqualFold(strings.TrimSpace(*issueFlag), strings.TrimSpace(pos)) {
-			return fmt.Errorf("decisions %s --issue %s: name one issue", pos, *issueFlag)
-		}
-		*issueFlag = pos
-	default:
-		return unexpectedArgError(fs, fs.Arg(1))
-	}
-	if slug := strings.TrimSpace(*touchedFlag); slug != "" {
-		if *systemFlag != "" || *stateFlag != "" || *issueFlag != "" || *inForceFlag != "" || *statusFlag != "" || *leadFlag != "" {
-			return fmt.Errorf("--touched takes only --json")
-		}
-		return runDecisionsTouched(ctx, slug)
-	}
-	if lead := strings.TrimSpace(*leadFlag); lead != "" {
-		if *systemFlag != "" || *stateFlag != "" || *issueFlag != "" || *inForceFlag != "" || *statusFlag != "" {
-			return fmt.Errorf("--lead takes only --json")
-		}
-		return runDecisionsLead(ctx, lead)
-	}
-	if strings.TrimSpace(*inForceFlag) != "" {
-		if *systemFlag != "" || *stateFlag != "" || *issueFlag != "" {
-			return fmt.Errorf("--in-force takes only --status and --json")
-		}
-		return runDecisionsInForce(ctx, strings.TrimSpace(*inForceFlag), strings.TrimSpace(*statusFlag))
-	}
-	if *statusFlag != "" {
-		return fmt.Errorf("--status goes with --in-force <slug>")
-	}
-	state := strings.ToLower(strings.TrimSpace(*stateFlag))
-	switch state {
-	case "", tracker.DecisionActive, tracker.DecisionExpired, tracker.DecisionDeferred, tracker.DecisionReplaced, tracker.DecisionStale, tracker.DecisionProvisional:
-	default:
-		return fmt.Errorf("--state %q: want active, expired, deferred, replaced, stale or provisional", *stateFlag)
-	}
-	today := ctx.now()
-
-	issues, err := tracker.LoadIssues(ctx.Project.IssueDir)
-	if err != nil {
-		return fmt.Errorf("cannot load issues: %w", err)
-	}
-	onlyIssue := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(*issueFlag), ".md"))
-	if onlyIssue != "" {
-		found := false
-		for _, i := range issues {
-			if i.Slug == onlyIssue {
-				found = true
-				break
-			}
-		}
-		if !found {
-			if _, _, err := findIssueOrErr(ctx, onlyIssue); err != nil {
-				return err
-			}
-		}
-	}
-
-	index := tracker.BuildDecisionIndex(issues, tracker.ClosedIssueFunc(ctx.Project))
-	rows := []decisionRow{}
-	for _, e := range index.Entries {
-		if *systemFlag != "" && !strings.EqualFold(e.Issue.System, *systemFlag) {
-			continue
-		}
-		if onlyIssue != "" && e.Slug != onlyIssue {
-			continue
-		}
-		if !matchesDecisionState(e, state, today) {
-			continue
-		}
-		row := decisionRow{Decision: e.Decision, State: e.StateOn(today), WaitsOnOwner: e.WaitsOnOwner(today), System: e.Issue.System, Status: e.Issue.Status, CitedOpen: []string{}, CitedClosed: len(e.CitedClosed)}
-		if e.ReplacedBy != nil {
-			row.ReplacedBy = e.ReplacedBy.Ref
-		}
-		for _, c := range e.CitedOpen {
-			row.CitedOpen = append(row.CitedOpen, c.Slug)
-		}
-		rows = append(rows, row)
-	}
-	if ctx.JSONOutput {
-		return writeJSON(ctx.Stdout, rows)
-	}
-	if len(rows) == 0 {
-		if len(index.Entries) == 0 {
-			fmt.Fprintln(ctx.Stdout, "No decisions recorded yet. Record one with: issue-cli decide <slug> --text \"...\"")
-		} else {
-			fmt.Fprintln(ctx.Stdout, "No decisions match these filters.")
-		}
-		return nil
-	}
-	fmt.Fprintf(ctx.Stdout, "== Decisions (%d) ==\n", len(rows))
-	stale := 0
-	for _, r := range rows {
-		state := r.State
-		if state == tracker.DecisionStale {
-			state = "replaced · stale"
-		}
-		if r.State == tracker.DecisionExpired {
-			state += " after " + r.Expires
-			if r.Ended != "" {
-				state += " · let go " + r.Ended
-			}
-		}
-		if r.State == tracker.DecisionActive && tracker.NeedsOwnerWords(r.Decision) {
-			state += " · needs owner's words"
-		}
-		if r.Hard {
-			state += " · hard"
-		}
-		if r.WaitsOnOwner {
-			state += " · waits for the owner"
-		}
-		if sc := r.ScopeOrDefault(); sc != tracker.ScopeIssue {
-			state += " · scope " + sc
-		}
-		fmt.Fprintf(ctx.Stdout, "%s · %s · %s · cited %d open/%d closed\n", r.Ref, r.Date.Format("2006-01-02"), state, len(r.CitedOpen), r.CitedClosed)
-		fmt.Fprintf(ctx.Stdout, "    %s\n", truncateRunes(r.Text, 120))
-		if r.WaitsOnOwner {
-			fmt.Fprintf(ctx.Stdout, "    renew: %s\n    let go: %s\n",
-				tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli decide %s --renew %s --expires YYYY-MM-DD --quote \"…\"", r.Slug, r.ID)),
-				tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli decide %s --let-go %s --quote \"…\"", r.Slug, r.ID)))
-		}
-		if len(r.Refs) > 0 {
-			fmt.Fprintf(ctx.Stdout, "    ref %s\n", strings.Join(r.Refs, ", "))
-		}
-		if r.ReplacedBy != "" {
-			fmt.Fprintf(ctx.Stdout, "    replaced by %s\n", r.ReplacedBy)
-		}
-		if r.State == tracker.DecisionStale {
-			fmt.Fprintf(ctx.Stdout, "    still cited by: %s\n", strings.Join(r.CitedOpen, ", "))
-			stale++
-		}
-	}
-	if stale > 0 {
-		fmt.Fprintln(ctx.Stdout, tracker.InjectProject(ctx.Project, driftHint))
-	}
-	return nil
-}
-
-func matchesDecisionState(e *tracker.DecisionEntry, state string, today time.Time) bool {
-	switch state {
-	case "":
-		return true
-	case tracker.DecisionReplaced:
-		return e.ReplacedBy != nil
-	case tracker.DecisionProvisional:
-		return e.ProvisionalOn(today)
-	default:
-		return e.StateOn(today) == state
-	}
-}
-
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
-}
-
-// decisionsURL links the viewer's Decisions tab.
-func decisionsURL(proj *tracker.Project) string {
-	base := viewerBaseURL(proj)
-	if proj != nil {
-		return fmt.Sprintf("%s/p/%s/decisions", base, proj.Slug)
-	}
-	return base + "/decisions"
-}
-
-// printReplacedCitations warns when the issue builds on decisions that have
-// since been replaced, so a re-dispatched agent knows the issue needs revision.
-func printReplacedCitations(ctx *Context, issue *tracker.Issue, issues []*tracker.Issue) {
-	if !strings.Contains(issue.BodyRaw, "#D-") {
-		return
-	}
-	index := tracker.BuildDecisionIndex(issues, nil)
-	var lines []string
-	for _, e := range index.Cited(issue.Slug) {
-		if e.ReplacedBy != nil && e.Slug != issue.Slug {
-			lines = append(lines, fmt.Sprintf("  %s → replaced by %s: %s", e.Ref, e.ReplacedBy.Ref, truncateRunes(e.ReplacedBy.Text, 100)))
-		}
-	}
-	if len(lines) == 0 {
-		return
-	}
-	fmt.Fprintf(ctx.Stdout, "== Cites replaced decisions (%d) ==\n", len(lines))
-	fmt.Fprintln(ctx.Stdout, strings.Join(lines, "\n"))
-	fmt.Fprintln(ctx.Stdout, "Revise this issue to follow the newer decisions and cite them instead.")
-	fmt.Fprintln(ctx.Stdout)
-}
-
-type inForceRow struct {
-	decisionRow
-	Why string `json:"why"`
-}
-
-// runDecisionsInForce lists the decisions in force for one issue at a
-// status: what reaches it by scope and at:, hard first. It only reads.
-func runDecisionsInForce(ctx *Context, slug, status string) error {
-	pinClock(ctx)
-	issue, list, index, err := inForceIndex(ctx, slug, status)
-	if err != nil {
-		return err
-	}
-	if status == "" {
-		status = issue.Status
-	}
-	if len(list) == 0 && !ctx.JSONOutput {
-		fmt.Fprintf(ctx.Stdout, "None in force for %s at %s. A decision reaches an issue by its scope:\n  %s\n", issue.Slug, status,
-			tracker.InjectProject(ctx.Project, "issue-cli decide <slug> --amend D-n --scope system:<S>|project|department:<key>|type:<t>"))
-		printExpiredReaching(ctx, index, issue, status)
-		return nil
-	}
-	if err := printInForce(ctx, list, fmt.Sprintf("%s at %s", issue.Slug, status)); err != nil || ctx.JSONOutput {
-		return err
-	}
-	printExpiredReaching(ctx, index, issue, status)
-	return nil
-}
-
-// printExpiredReaching notes the decisions that would reach the issue but
-// have expired, with the command that lists them.
-func printExpiredReaching(ctx *Context, index *tracker.DecisionIndex, issue *tracker.Issue, status string) {
-	today := ctx.now()
-	n := 0
-	for _, f := range tracker.InForce(index, issue, status, tracker.InForceOptions{Department: ctx.Project.DepartmentOf}) {
-		if f.Entry.ExpiredOn(today) {
-			n++
-		}
-	}
-	if n > 0 {
-		fmt.Fprintf(ctx.Stdout, "%s out of force by its expires: date: %s\n", pluralWord(n, "1 more decision is", fmt.Sprintf("%d more decisions are", n)),
-			tracker.InjectProject(ctx.Project, "issue-cli decisions --state expired"))
-	}
-}
-
-// runDecisionsLead lists the decisions in force for a lead: ceo, or a
-// department's key. It only reads.
-func runDecisionsLead(ctx *Context, lead string) error {
-	dept := ""
-	if !strings.EqualFold(lead, "ceo") {
-		d := ctx.Project.DepartmentByKey(lead)
-		if d == nil {
-			return fmt.Errorf("--lead %q: want ceo or a department key (issue-cli department list)", lead)
-		}
-		dept = d.Name
-	}
-	issues, err := tracker.LoadIssues(ctx.Project.IssueDir)
-	if err != nil {
-		return fmt.Errorf("cannot load issues: %w", err)
-	}
-	index := tracker.BuildDecisionIndex(issues, tracker.ClosedIssueFunc(ctx.Project))
-	list := tracker.InForceLead(index, dept, ctx.now())
-	label := "the CEO (project scope)"
-	if dept != "" {
-		label = fmt.Sprintf("the %s lead (project and department:%s)", dept, tracker.DepartmentKey(dept))
-	}
-	if len(list) == 0 && !ctx.JSONOutput {
-		fmt.Fprintf(ctx.Stdout, "None in force for %s. A decision reaches a lead by its scope:\n  %s\n", label,
-			tracker.InjectProject(ctx.Project, "issue-cli decide <slug> --amend D-n --scope project|department:<key>"))
-		return nil
-	}
-	return printInForce(ctx, list, label)
-}
-
-// inForceList is InForce for slug at status ("" the issue's own), with the
-// project's department lookup and today's date: the one list start, show,
-// the briefing and decisions --in-force all read.
-func inForceList(ctx *Context, slug, status string) (*tracker.Issue, []tracker.InForceEntry, error) {
-	issue, list, _, err := inForceIndex(ctx, slug, status)
-	return issue, list, err
-}
-
-// inForceIndex is inForceList with the index it read.
-func inForceIndex(ctx *Context, slug, status string) (*tracker.Issue, []tracker.InForceEntry, *tracker.DecisionIndex, error) {
-	issue, issues, err := findIssueOrErr(ctx, slug)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if status == "" {
-		status = issue.Status
-	}
-	index := tracker.BuildDecisionIndex(issues, tracker.ClosedIssueFunc(ctx.Project))
-	return issue, tracker.InForce(index, issue, status, tracker.InForceOptions{Department: ctx.Project.DepartmentOf, Today: ctx.now()}), index, nil
-}
-
-// printInForce prints an in-force list in full (or as JSON), hard first.
-func printInForce(ctx *Context, list []tracker.InForceEntry, label string) error {
-	rows := []inForceRow{}
-	hard := 0
-	for _, f := range list {
-		e := f.Entry
-		row := inForceRow{decisionRow: decisionRow{Decision: e.Decision, State: e.State, System: e.Issue.System, Status: e.Issue.Status, CitedOpen: []string{}, CitedClosed: len(e.CitedClosed)}, Why: f.Why}
-		for _, c := range e.CitedOpen {
-			row.CitedOpen = append(row.CitedOpen, c.Slug)
-		}
-		if e.Hard {
-			hard++
-		}
-		rows = append(rows, row)
-	}
-	if ctx.JSONOutput {
-		return writeJSON(ctx.Stdout, rows)
-	}
-	fmt.Fprintf(ctx.Stdout, "== Decisions in force for %s (%d: %d hard) ==\n", label, len(rows), hard)
-	for _, r := range rows {
-		strength := "soft"
-		if r.Hard {
-			strength = "hard"
-		}
-		fmt.Fprintf(ctx.Stdout, "%s · %s · %s · %s\n", r.Ref, strength, r.ScopeOrDefault(), r.Why)
-		fmt.Fprintf(ctx.Stdout, "    %s\n", truncateRunes(r.Text, 120))
-	}
 	return nil
 }

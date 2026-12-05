@@ -1,57 +1,198 @@
 package checks
 
 import (
+	"debug/buildinfo"
 	"fmt"
 	"go/build"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// buildWalks counts buildFiles' walks of a checkout, for the test that holds
+// a current clean build to none.
+var buildWalks atomic.Int64
 
 // buildDirs are the folders a build of issue-cli is made from.
 var buildDirs = []string{"cmd", "internal"}
 
-// StaleBuild says that a build is older than the code in its checkout.
+// StaleBuild says that a build does not hold the code in its checkout.
 type StaleBuild struct {
 	Built   time.Time // the build's mtime
-	Changed time.Time // when the newest change happened
+	Changed time.Time // when the change happened
 	What    string    // what changed: a path relative to the checkout, or "commit <short>"
 }
 
-// BuildStale compares the build's mtime with the newest commit and the newest
-// Go source or embedded file under cmd/ and internal/ in root, and returns what
-// is newer than the build, or nil when nothing is. A checkout without those folders or outside
-// git only has fewer things to compare. A commit made after the build counts
-// even when the build holds its code: the mtime can't tell, and a rebuild is
-// cheap.
-func BuildStale(root, build string) (*StaleBuild, error) {
+// BuildStale returns a change in root's cmd/ and internal/ that the build does
+// not hold, or nil when there is none. A build made from a clean commit says
+// which one (vcs.revision), so its Go sources and embedded files are compared
+// with that commit's: no date is read. Any other build (made from uncommitted
+// code, or with no revision the checkout has) is compared by mtime with the
+// newest of those files, and with a later commit only when it deletes one: a
+// commit of code the build holds leaves the files as they were. A checkout
+// without those folders or outside git has fewer things to compare. except
+// names files that don't count, as slash paths relative to root.
+func BuildStale(root, build string, except ...string) (*StaleBuild, error) {
 	fi, err := os.Stat(build)
 	if err != nil {
 		return nil, err
 	}
-	built := fi.ModTime()
-	stale := newestCommit(root)
-	file, err := newestFile(root)
+	stale, known, err := changedSinceRevision(root, build, except)
 	if err != nil {
 		return nil, err
 	}
-	if stale == nil || (file != nil && file.Changed.After(stale.Changed)) {
-		stale = file
+	if !known {
+		files, err := buildFiles(root, except)
+		if err != nil {
+			return nil, err
+		}
+		stale = newestFile(root, files)
+		if d := newestDeletion(root, except); d != nil && (stale == nil || d.Changed.After(stale.Changed)) {
+			stale = d
+		}
+		if stale == nil || !stale.Changed.After(fi.ModTime()) {
+			return nil, nil
+		}
 	}
-	if stale == nil || !stale.Changed.After(built) {
+	if stale == nil {
 		return nil, nil
 	}
-	stale.Built = built
+	stale.Built = fi.ModTime()
 	return stale, nil
 }
 
-func newestCommit(root string) *StaleBuild {
-	args := append([]string{"-C", root, "log", "-1", "--format=%ct %h", "--"}, buildDirs...)
-	out, err := exec.Command("git", args...).Output()
+// changedSinceRevision compares root's files with the commit a clean build was
+// made from. known is false when the build names no such commit. The tree is
+// walked for the build's files only when git names a changed file that may be
+// one: a current build, the usual case on every call, reads no mtime (the walk
+// takes 80-250 ms; the two git calls ~25 ms).
+func changedSinceRevision(root, build string, except []string) (stale *StaleBuild, known bool, err error) {
+	rev := cleanRevision(build)
+	if rev == "" {
+		return nil, false, nil
+	}
+	changed, err := gitNames(root, append([]string{"diff", "--name-only", "--no-renames", "--relative", "-z", rev, "--"}, buildDirs...)...)
+	if err != nil {
+		return nil, false, nil // a commit this checkout doesn't have
+	}
+	added, err := gitNames(root, append([]string{"ls-files", "--others", "--exclude-standard", "-z", "--"}, buildDirs...)...)
+	if err != nil {
+		return nil, false, nil
+	}
+	var files []string
+	walked := false
+	isBuildFile := func(rel string) (bool, error) {
+		// A test file is in no build: it never needs the walk.
+		if strings.HasSuffix(rel, "_test.go") {
+			return false, nil
+		}
+		if !walked {
+			if files, err = buildFiles(root, except); err != nil {
+				return false, err
+			}
+			walked = true
+		}
+		return slices.Contains(files, rel), nil
+	}
+	for _, rel := range append(changed, added...) {
+		info, lerr := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+		inBuild := false
+		if lerr == nil {
+			if inBuild, err = isBuildFile(rel); err != nil {
+				return nil, true, err
+			}
+		}
+		var when time.Time
+		switch {
+		case lerr == nil && inBuild:
+			when = info.ModTime()
+		case os.IsNotExist(lerr) && countsWhenDeleted(rel, except):
+			when = deletedAt(root, rel)
+		default:
+			continue
+		}
+		if stale == nil || when.After(stale.Changed) {
+			stale = &StaleBuild{Changed: when, What: filepath.FromSlash(rel)}
+		}
+	}
+	return stale, true, nil
+}
+
+// cleanRevision is the commit the build was made from, "" when it was made
+// from uncommitted code or records none.
+func cleanRevision(build string) string {
+	info, err := buildinfo.ReadFile(build)
+	if err != nil {
+		return ""
+	}
+	var rev, modified string
+	for _, kv := range info.Settings {
+		switch kv.Key {
+		case "vcs.revision":
+			rev = kv.Value
+		case "vcs.modified":
+			modified = kv.Value
+		}
+	}
+	if modified != "false" {
+		return ""
+	}
+	return rev
+}
+
+// gitNames runs a git command in root that prints NUL-separated paths.
+func gitNames(root string, args ...string) ([]string, error) {
+	out, err := boundedOutput("git", append([]string{"--no-optional-locks", "-C", root}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }), nil
+}
+
+// countsWhenDeleted says whether a file no longer there may have been in a
+// build: what it embedded can't be read any more, so any file but a test's.
+func countsWhenDeleted(rel string, except []string) bool {
+	if slices.Contains(except, rel) || strings.HasSuffix(rel, "_test.go") {
+		return false
+	}
+	return !slices.Contains(strings.Split(rel, "/"), "testdata")
+}
+
+// deletedAt is when a file went: the commit that deleted it, else the mtime of
+// the nearest folder still there.
+func deletedAt(root, rel string) time.Time {
+	out, err := boundedOutput("git", "-C", root, "log", "-1", "--diff-filter=D", "--format=%ct", "--", rel)
+	if secs, perr := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil && perr == nil {
+		return time.Unix(secs, 0)
+	}
+	for dir := filepath.Dir(filepath.Join(root, filepath.FromSlash(rel))); len(dir) >= len(root); dir = filepath.Dir(dir) {
+		if info, err := os.Stat(dir); err == nil {
+			return info.ModTime()
+		}
+	}
+	return time.Time{}
+}
+
+// newestDeletion is the newest commit that deletes a file a build may hold: a
+// deletion leaves no mtime to find.
+func newestDeletion(root string, except []string) *StaleBuild {
+	// -m --first-parent: what a merge of main deletes shows on the merge itself.
+	args := append([]string{"-C", root, "log", "-1", "-m", "--first-parent", "--no-renames", "--diff-filter=D", "--format=%ct %h", "--"}, buildDirs...)
+	for _, file := range append([]string{"*_test.go", "**/testdata/**"}, except...) {
+		magic := "glob"
+		if slices.Contains(except, file) {
+			magic = "literal"
+		} else if !strings.HasPrefix(file, "**/") {
+			file = "**/" + file
+		}
+		args = append(args, ":(exclude,top,"+magic+")"+file)
+	}
+	out, err := boundedOutput("git", args...)
 	if err != nil {
 		return nil
 	}
@@ -66,11 +207,26 @@ func newestCommit(root string) *StaleBuild {
 	return &StaleBuild{Changed: time.Unix(ct, 0), What: "commit " + short}
 }
 
-// newestFile finds the newest file a build is made from: Go sources (not
-// _test.go files) and the files their go:embed lines name. Anything else a run leaves there (a clilog,
-// a test's output) changes no build.
-func newestFile(root string) (*StaleBuild, error) {
+// newestFile is the newest of files.
+func newestFile(root string, files []string) *StaleBuild {
 	var newest *StaleBuild
+	for _, rel := range files {
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil || newest != nil && !info.ModTime().After(newest.Changed) {
+			continue // gone since it was listed, or older
+		}
+		newest = &StaleBuild{Changed: info.ModTime(), What: filepath.FromSlash(rel)}
+	}
+	return newest
+}
+
+// buildFiles lists the files a build is made from, as slash paths relative to
+// root: Go sources (not _test.go files) and the files their go:embed lines
+// name. Anything else a run leaves there (a clilog, a test's output) changes
+// no build.
+func buildFiles(root string, except []string) ([]string, error) {
+	buildWalks.Add(1)
+	var files []string
 	see := func(path string) error {
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
@@ -79,14 +235,16 @@ func newestFile(root string) (*StaleBuild, error) {
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || newest != nil && !info.ModTime().After(newest.Changed) {
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		newest = &StaleBuild{Changed: info.ModTime(), What: rel}
+		if rel = filepath.ToSlash(rel); !slices.Contains(except, rel) {
+			files = append(files, rel)
+		}
 		return nil
 	}
 	for _, dir := range buildDirs {
@@ -122,7 +280,7 @@ func newestFile(root string) (*StaleBuild, error) {
 			return nil, fmt.Errorf("reading %s: %w", dir, err)
 		}
 	}
-	return newest, nil
+	return files, nil
 }
 
 // ignoredByGo is a name the go command leaves out of ./... and a package.

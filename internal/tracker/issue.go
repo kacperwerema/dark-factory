@@ -13,11 +13,13 @@ import (
 
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/gitfile"
+	"github.com/kacperwerema/dark-factory/internal/procs"
 	"gopkg.in/yaml.v3"
 )
 
@@ -142,14 +144,21 @@ func (i *Issue) Comments() []Comment {
 	return slices.Clone(i.comments)
 }
 
+// fileText is the string ParseIssue reads a file as (a test watches it).
+var fileText = func(data []byte) string { return string(data) }
+
 func ParseIssue(filename string, data []byte) (*Issue, error) {
 	issue := &Issue{}
-	rawBody, err := ParseFrontmatter(string(data), issue)
+	// Every string the issue keeps is its own: a substring of content would
+	// keep the whole file copy alive as long as the issue (YAML and JSON
+	// decode into fresh strings; the body is cloned).
+	content := fileText(data)
+	rawBody, err := ParseFrontmatter(content, issue)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filename, err)
 	}
 	body, comments := ParseComments(rawBody)
-	issue.BodyRaw = strings.TrimSpace(body)
+	issue.BodyRaw = strings.Clone(strings.TrimSpace(body))
 	issue.comments, issue.parsed = comments, true
 	issue.memo = &issueMemo{}
 
@@ -169,8 +178,8 @@ func ParseIssue(filename string, data []byte) (*Issue, error) {
 	}
 
 	// Extract unknown frontmatter fields for display
-	if strings.HasPrefix(string(data), "---") {
-		parts := strings.SplitN(string(data)[3:], "\n---", 2)
+	if strings.HasPrefix(content, "---") {
+		parts := strings.SplitN(content[3:], "\n---", 2)
 		if len(parts) >= 1 {
 			var rawMap map[string]interface{}
 			if yaml.Unmarshal([]byte(parts[0]), &rawMap) == nil {
@@ -185,15 +194,96 @@ func ParseIssue(filename string, data []byte) (*Issue, error) {
 	return issue, nil
 }
 
+// issueLockTimeout is how long a write waits for a live holder. A var so
+// tests don't wait 15 s.
+var issueLockTimeout = 15 * time.Second
+
 const (
 	issueLockRetryDelay = 25 * time.Millisecond
-	issueLockTimeout    = 15 * time.Second
+	// issueLockStale: no write holds an issue's lock this long, so a lock
+	// older than this is left over even when its pid is alive again (a
+	// reused pid).
+	issueLockStale = 10 * time.Minute
+	// issueLockUnwritten: a holder writes its pid right after creating the
+	// lock, so a lock with no readable pid older than this was left by a
+	// holder that died in between.
+	issueLockUnwritten = 5 * time.Second
 )
 
 func issueLockPath(filePath string) string {
 	return filePath + ".lock"
 }
 
+// issueLockHolder is what a lock file says about its holder: pid 0 when it
+// names none, at the file's modification time when it names no time.
+type issueLockHolder struct {
+	pid int
+	at  time.Time
+}
+
+func readIssueLock(lockPath string) (issueLockHolder, bool) {
+	info, err := os.Stat(lockPath)
+	if err != nil {
+		return issueLockHolder{}, false
+	}
+	h := issueLockHolder{at: info.ModTime()}
+	data, err := os.ReadFile(lockPath)
+	if err != nil {
+		return issueLockHolder{}, false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, val, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch key {
+		case "pid":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				h.pid = n
+			}
+		case "time":
+			if ts, err := time.Parse(time.RFC3339Nano, val); err == nil {
+				h.at = ts
+			}
+		}
+	}
+	return h, true
+}
+
+// leftOver reports whether the holder is gone: its pid is dead, its lock is
+// older than any write takes, or it named no pid and is past the moment it
+// would have.
+func (h issueLockHolder) leftOver(now time.Time) bool {
+	age := now.Sub(h.at)
+	if h.pid == 0 {
+		return age > issueLockUnwritten
+	}
+	return !procs.Alive(h.pid) || age > issueLockStale
+}
+
+// takeOverIssueLock removes lockPath when its holder is gone. Waiters take
+// turns through lockPath+".takeover" and read the lock again inside it, so
+// one never removes the fresh lock another waiter has just taken.
+// It reports whether it removed the lock.
+func takeOverIssueLock(lockPath string) bool {
+	guard := lockPath + ".takeover"
+	g, err := os.OpenFile(guard, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		// Another waiter is taking over; a guard left by one killed in
+		// these few lines goes once it is old.
+		if info, serr := os.Stat(guard); serr == nil && time.Since(info.ModTime()) > issueLockUnwritten {
+			os.Remove(guard)
+		}
+		return false
+	}
+	g.Close()
+	defer os.Remove(guard)
+	if h, ok := readIssueLock(lockPath); ok && h.leftOver(time.Now()) {
+		return os.Remove(lockPath) == nil
+	}
+	return false
+}
+
+// withIssueLock runs fn holding <issue>.md.lock. A lock whose holder is gone
+// (killed while it held it) is taken over; a live holder is waited for up
+// to issueLockTimeout, and the refusal names the lock file and its pid.
 func withIssueLock(filePath string, fn func() error) error {
 	lockPath := issueLockPath(filePath)
 	deadline := time.Now().Add(issueLockTimeout)
@@ -209,8 +299,17 @@ func withIssueLock(filePath string, fn func() error) error {
 		if !os.IsExist(err) {
 			return fmt.Errorf("creating lock %s: %w", lockPath, err)
 		}
+		h, ok := readIssueLock(lockPath)
+		if ok && h.leftOver(time.Now()) && takeOverIssueLock(lockPath) {
+			continue
+		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for issue lock %s", filePath)
+			holder := "no pid"
+			if h.pid > 0 {
+				holder = fmt.Sprintf("pid %d", h.pid)
+			}
+			return fmt.Errorf("timed out after %s waiting for issue lock %s (held by %s since %s; remove it if that process is gone)",
+				issueLockTimeout, lockPath, holder, h.at.UTC().Format(time.RFC3339))
 		}
 		time.Sleep(issueLockRetryDelay)
 	}
@@ -426,7 +525,7 @@ func RetitleUpdate(issue *Issue, title string, rename bool) IssueUpdate {
 }
 
 func AppendIssueBody(body, text string) (string, bool, error) {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(collapseLeadingHeading(text))
 	if text == "" {
 		return body, false, nil
 	}
@@ -451,7 +550,7 @@ func AppendIssueBody(body, text string) (string, bool, error) {
 				for _, o := range owners {
 					labels = append(labels, fmt.Sprintf("%s (line %d)", o.Line, o.StartLine+1))
 				}
-				return body, false, fmt.Errorf("multiple matching sections for %q: %s\n\nRerun with --section and --force to merge into the first matching section", lead.Line, strings.Join(labels, ", "))
+				return body, false, fmt.Errorf("multiple matching sections for %q: %s\n\nRerun with --section and --force to merge into the first matching section%s", lead.Line, strings.Join(labels, ", "), dropCopiesHint(body, owners[0].Line))
 			}
 			_, remainder, _ := strings.Cut(text, "\n")
 			nextBody, changed := appendContentToMatch(body, owners[0], stripLeadingHeading(remainder, lead.Key))

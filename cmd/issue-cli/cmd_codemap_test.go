@@ -131,8 +131,8 @@ func TestAffectedNeedsOneSource(t *testing.T) {
 	if err := runAffected(ctx, nil); err == nil || !strings.Contains(err.Error(), "<slug> or --files <list>: none given") || strings.Contains(err.Error(), "not both") {
 		t.Fatalf("nothing given: %v", err)
 	}
-	if err := runAffected(ctx, []string{"cli/x", "--files", "a.go"}); err == nil || !strings.Contains(err.Error(), "not both") {
-		t.Fatalf("both given: %v", err)
+	if err := runAffected(ctx, []string{"cli/x", "--files", "a.go"}); err == nil || !strings.Contains(err.Error(), "issue not found: cli/x") {
+		t.Fatalf("a slug that names no issue, with --files: %v", err)
 	}
 	if err := runAffected(ctx, []string{"--root", ".", "a/b", "c/d"}); err == nil {
 		t.Fatal("two slugs refused")

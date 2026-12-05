@@ -1,0 +1,12 @@
+{
+  "command": "stats",
+  "keys": {
+    ".": "object",
+    "by_assignee": "object",
+    "by_status": "object",
+    "by_status.*": "number",
+    "by_system": "object",
+    "by_system.*": "number",
+    "total": "number"
+  }
+}

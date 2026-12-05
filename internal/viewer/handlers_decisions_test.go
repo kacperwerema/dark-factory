@@ -35,88 +35,12 @@ func setupDecisionsProject(t *testing.T) tracker.Project {
 	return f.proj
 }
 
-func TestHandleDecisions_RendersIndex(t *testing.T) {
-	proj := setupDecisionsProject(t)
-	withMockTmuxSessions(t, nil)
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	page := pageGet(t, ts.URL+"/p/wb/decisions?classic=1")
-	for _, want := range []string{
-		`data-testid="nav.tab.decisions" aria-current="page">Decisions`,
-		`<span class="wb-stat-num">4</span><span class="wb-stat-label">decisions</span>`,
-		`wb-stat stale" data-testid="decisions.stat.stale"><span class="wb-stat-num">1</span>`,
-		"All systems 4", "Economy 2", "Sim 2", "Has stale citations 1",
-		`data-ref="sim/phases#D-1"`,
-		"The raid becomes an <strong>ET-style</strong> objective format &lt;6v6&gt;.",
-		`, "no readable tension"`,
-		`replaces <a href="/p/wb/issue/sim/phases" class="decision-ref">sim/phases#D-1</a>`,
-		`replaced by <a href="/p/wb/issue/sim/pivot" class="decision-ref">sim/pivot#D-1</a> on 28 Sep`,
-		"1 open issue still cites it",
-		`<a href="/p/wb/issue/sim/creeps">sim/creeps</a><span class="decision-status">· backlog</span>`,
-		`<span class="decision-state s-stale" data-testid="decisions.row.`,
-		`.state">replaced · stale</span>`,
-		`<span class="decision-state s-deferred" data-testid="decisions.row.`,
-		`.state">deferred</span>`,
-		"answered in lead chat (Q-1) · also considered: A Reset",
-		"Does gold carry over? → <strong>B. Capped at 300</strong>",
-		"none yet",
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("decisions page missing %q", want)
-		}
-	}
-	// Newest first: shop D-2 (4 Oct) before pivot (28 Sep) before phases (27 Sep).
-	if a, b, c := strings.Index(page, `data-ref="shop#D-2"`), strings.Index(page, `data-ref="sim/pivot#D-1"`), strings.Index(page, `data-ref="sim/phases#D-1"`); !(a >= 0 && a < b && b < c) {
-		t.Errorf("rows not newest first: %d %d %d", a, b, c)
-	}
-}
-
-func TestHandleDecisions_Filters(t *testing.T) {
-	proj := setupDecisionsProject(t)
-	withMockTmuxSessions(t, nil)
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	page := pageGet(t, ts.URL+"/p/wb/decisions?classic=1&state=stale")
-	if !strings.Contains(page, `data-ref="sim/phases#D-1"`) || strings.Contains(page, `data-ref="sim/pivot#D-1"`) {
-		t.Error("stale filter wrong")
-	}
-	page = pageGet(t, ts.URL+"/p/wb/decisions?classic=1&system=economy&state=deferred")
-	if !strings.Contains(page, `data-ref="shop#D-2"`) || strings.Contains(page, `data-ref="shop#D-1"`) || strings.Contains(page, `data-ref="sim/`) {
-		t.Error("system+state filter wrong")
-	}
-	// Chips keep the other row's filter.
-	if !strings.Contains(page, `href="/p/wb/decisions?classic=1&amp;state=deferred&amp;system=Sim"`) {
-		t.Error("system chip drops the state filter")
-	}
-	page = pageGet(t, ts.URL+"/p/wb/decisions?classic=1&system=Sim&state=deferred")
-	if !strings.Contains(page, "No decisions match these filters") {
-		t.Error("no-match state missing")
-	}
-	page = pageGet(t, ts.URL+"/p/wb/decisions?classic=1&state=replaced")
-	if !strings.Contains(page, `data-ref="sim/phases#D-1"`) || strings.Contains(page, `data-ref="shop`) {
-		t.Error("replaced filter should include stale replaced decisions only")
-	}
-}
-
-func TestHandleDecisions_EmptyState(t *testing.T) {
-	f := setupWorkbenchProject(t, time.Now())
-	withMockTmuxSessions(t, nil)
-	ts := newTestServer(t, []tracker.Project{f.proj})
-	defer ts.Close()
-	page := pageGet(t, ts.URL+"/p/wb/decisions?classic=1")
-	if !strings.Contains(page, "No decisions recorded yet") || strings.Contains(page, "decisions-table") {
-		t.Fatal("empty decisions state not rendered")
-	}
-}
-
 func TestNavLinksToDecisions(t *testing.T) {
 	f := setupWorkbenchProject(t, time.Now())
 	withMockTmuxSessions(t, nil)
 	ts := newTestServer(t, []tracker.Project{f.proj})
 	defer ts.Close()
-	for _, path := range []string{"/?classic=1", "/board?classic=1", "/graph", "/docs?classic=1", "/stats", "/retros?classic=1"} {
+	for _, path := range []string{"/graph", "/canvas"} {
 		page := pageGet(t, ts.URL+"/p/wb"+path)
 		if !strings.Contains(page, `href="/p/wb/decisions"`) {
 			t.Errorf("%s: Decisions nav link missing", path)
@@ -155,7 +79,7 @@ func TestGeneratedPagesRenderHashBaseline(t *testing.T) {
 	}
 	want := hash[i+len(`"hash":"`):]
 	want = want[:strings.Index(want, `"`)]
-	for _, page := range []string{"/p/wb/decisions?classic=1", "/p/wb/balance"} {
+	for _, page := range []string{"/p/wb/balance"} {
 		if got := pageGet(t, ts.URL+page); !strings.Contains(got, `var last = "`+want+`" || null;`) {
 			t.Errorf("%s does not render the /hash baseline %s", page, want)
 		}

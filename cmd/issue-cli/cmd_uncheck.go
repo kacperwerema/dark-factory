@@ -26,8 +26,9 @@ Examples:
 An agent can't untick the owner's boxes: a criterion only the owner can prove
 (a playtest judgement step, "(owner)"), a box a guided check left to the
 owner, or a Human Testing box. An acceptance criterion whose proof still
-passes is ticked again by that proof (prove <slug> <id> --clear drops its
-prove links).
+passes stays ticked ("Still ticked:"), since that proof would tick it again
+at the next transition: prove <slug> <id> --clear drops its prove links,
+then uncheck opens it. What uncheck prints is the boxes' final state.
 
 To drop a box: issue-cli check-remove <slug> <id>`,
 	Run: runUncheck,
@@ -43,11 +44,8 @@ func runUncheck(ctx *Context, args []string) error {
 		return err
 	}
 	fs := newFlagSet("uncheck", ctx)
-	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
+	if err := parseFlagsArgs(ctx, fs, rest, minArgs(1, &usageError{msg: fmt.Sprintf("uncheck needs box ids (see issue-cli checklist %s)\n\nExample:\n  issue-cli uncheck %s D3", slug, slug)})); err != nil {
 		return err
-	}
-	if fs.NArg() == 0 {
-		return &usageError{msg: fmt.Sprintf("uncheck needs box ids (see issue-cli checklist %s)\n\nExample:\n  issue-cli uncheck %s D3", slug, slug)}
 	}
 	issue, _, err := findIssueOrErr(ctx, slug)
 	if err != nil {
@@ -61,17 +59,36 @@ func runUncheck(ctx *Context, args []string) error {
 		return err
 	}
 
-	var unticked, already []tracker.CheckboxItem
-	newBody, _, err := tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
-		next, u, a, err := tracker.UncheckBoxes(body, fs.Args())
-		if err != nil {
-			return body, false, err
+	// A criterion whose proof still passes would be ticked again by the next
+	// transition or prove (proof.TickProven): it stays ticked, and the
+	// output says so, so what uncheck prints is the box's final state.
+	var refs []string
+	var kept []tracker.CheckboxItem
+	items := tracker.ListCheckboxes(issue.BodyRaw)
+	for _, ref := range fs.Args() {
+		if it, st := tracker.ResolveCheckboxRef(items, ref); st == tracker.RefFound && it.Checked {
+			if c, ok := report.criterion(it.ID); ok && c.Tickable() {
+				kept = append(kept, it)
+				continue
+			}
 		}
-		unticked, already = u, a
-		return next, next != body, nil
-	})
-	if err != nil {
-		return fmt.Errorf("%w\n\nRun: issue-cli checklist %s", err, issue.Slug)
+		refs = append(refs, ref)
+	}
+
+	var unticked, already []tracker.CheckboxItem
+	newBody := issue.BodyRaw
+	if len(refs) > 0 {
+		newBody, _, err = tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
+			next, u, a, err := tracker.UncheckBoxes(body, refs)
+			if err != nil {
+				return body, false, err
+			}
+			unticked, already = u, a
+			return next, next != body, nil
+		})
+		if err != nil {
+			return fmt.Errorf("%w\n\nRun: issue-cli checklist %s", err, issue.Slug)
+		}
 	}
 	for _, it := range unticked {
 		fmt.Fprintf(ctx.Stdout, "✓ Unchecked: %s\n", checkboxLabel(it))
@@ -79,10 +96,9 @@ func runUncheck(ctx *Context, args []string) error {
 	for _, it := range already {
 		fmt.Fprintf(ctx.Stdout, "  Already open: %s\n", checkboxLabel(it))
 	}
-	for _, it := range unticked {
-		if c, ok := report.criterion(it.ID); ok && c.Proven() {
-			fmt.Fprintf(ctx.Stdout, "  Note: %s's proof still passes, so it is ticked again; see issue-cli prove %s --list\n", it.ID, issue.Slug)
-		}
+	for _, it := range kept {
+		fmt.Fprintf(ctx.Stdout, "  Still ticked: %s (its proof still passes, and the next transition would tick it again)\n    to open it: %s, then uncheck it\n",
+			checkboxLabel(it), tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli prove %s %s --clear", issue.Slug, it.ID)))
 	}
 	total, checked := tracker.CountCheckboxes(newBody)
 	fmt.Fprintf(ctx.Stdout, "  Progress: %d/%d\n", checked, total)
@@ -214,7 +230,7 @@ func (o *ownerTicks) refusal(ticks []proof.OwnerItem) error {
 	for _, t := range ticks {
 		hit = append(hit, o.hitLine(t))
 	}
-	return ownerTickRefusal{ownerBoxesError(o.ctx, o.issue, o.who, "tick", hit)}
+	return o.ctx.refuse("owner_box", ownerTickRefusal{ownerBoxesError(o.ctx, o.issue, o.who, "tick", hit)})
 }
 
 // ownerReport is the report behind the owner-box test that every tick

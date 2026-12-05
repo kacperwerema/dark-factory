@@ -26,10 +26,58 @@ type WorkersConfig struct {
 	Skills []WorkerSkill `yaml:"skills,omitempty" desc:"Skills a lean worker keeps on, by the name Claude Code lists (personal, project, bundled, or anthropic-skills:<name> synced from claude.ai): a name for every worker, or {skill, systems, types, labels} for the issues they match; every other one is off"`
 	// Tools are Claude Code tools a lean worker keeps that it otherwise
 	// starts without: one of WorkerToolsOff.
-	Tools []string `yaml:"tools,omitempty" desc:"Claude Code tools a lean worker keeps that it otherwise starts without (Artifact, Workflow, SendFeedback, ReportFindings, ListAgents)"`
+	Tools []string `yaml:"tools,omitempty" desc:"Claude Code tools a lean worker keeps that it otherwise starts without (Artifact, Workflow, SendFeedback, ReportFindings, ListAgents, AskUserQuestion)"`
 	// Nice is the nice level a worker's session starts at (0..19); nil
 	// or 0 leaves it at the dispatcher's. Leads never get it.
 	Nice *int `yaml:"nice,omitempty" desc:"nice level (0..19) dispatch starts a worker's session at, so a worker and everything it runs (tests, builds, browsers) yield the cores to the lead and to what else the machine serves; leads stay at 0 (default 0 = off)"`
+	// RotateContext turns the worker's context rotation on: off (the
+	// default), pilot (issues labelled RotateContextLabel) or all.
+	RotateContext string `yaml:"rotate_context,omitempty" desc:"off (default) | pilot | all: a lean worker whose last turn's context passes rotate_context_tokens is told to write HANDOFF.md and end its turn, and the lead's dispatch --fresh starts a new session at the same status; pilot only for issues labelled context-rotate"`
+	// RotateContextTokens is the bound; DefaultWorkerRotateContextTokens
+	// when unset.
+	RotateContextTokens int64 `yaml:"rotate_context_tokens,omitempty" desc:"Tokens of context in a worker's last turn above which rotate_context rotates its session (default 150000, at least 50000)"`
+}
+
+// Worker context rotation (workers: rotate_context:).
+const (
+	RotateContextOff   = "off"
+	RotateContextPilot = "pilot"
+	RotateContextAll   = "all"
+	// RotateContextLabel is the label that puts an issue in the pilot.
+	RotateContextLabel = "context-rotate"
+	// DefaultWorkerRotateContextTokens is rotate_context_tokens when unset.
+	DefaultWorkerRotateContextTokens int64 = 150_000
+	// MinWorkerRotateContextTokens is the smallest bound lint takes, and
+	// the size under which the worker's hook reads no workflow: a worker's
+	// floor is about 55k.
+	MinWorkerRotateContextTokens int64 = 50_000
+)
+
+// WorkerRotateContext is the context bound at which issue's worker
+// rotates its session, 0 when rotation is off for it: rotate_context
+// unset or off, pilot and the issue not labelled context-rotate, or a
+// bound under the minimum.
+func (wf *WorkflowConfig) WorkerRotateContext(issue *Issue) int64 {
+	if wf == nil || wf.Workers == nil || issue == nil {
+		return 0
+	}
+	w := wf.Workers
+	switch strings.TrimSpace(w.RotateContext) {
+	case RotateContextAll:
+	case RotateContextPilot:
+		if !slices.ContainsFunc(issue.Labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), RotateContextLabel) }) {
+			return 0
+		}
+	default:
+		return 0
+	}
+	switch {
+	case w.RotateContextTokens == 0:
+		return DefaultWorkerRotateContextTokens
+	case w.RotateContextTokens < MinWorkerRotateContextTokens:
+		return 0
+	}
+	return w.RotateContextTokens
 }
 
 // WorkerNice is the nice level workers: nice: starts a worker at; 0 when
@@ -80,9 +128,11 @@ const WorkerToolArtifact = "Artifact"
 // without unless workers: tools: keeps one: their schemas sit in every
 // turn's context and workers made no call to them in 3 days (report
 // o-20261118-1f67, about 22k tokens of a 55k first turn). Artifact goes
-// off by env, the rest by --disallowedTools. Agent and ScheduleWakeup
-// stay: workers call them.
-var WorkerToolsOff = []string{WorkerToolArtifact, "Workflow", "SendFeedback", "ReportFindings", "ListAgents"}
+// off by env, the rest by --disallowedTools. AskUserQuestion went off on
+// 2026-11-23 (no worker call in 7 days, about 1.9k tokens a turn; a worker
+// asks with a question: comment). Agent and ScheduleWakeup stay: workers
+// call them.
+var WorkerToolsOff = []string{WorkerToolArtifact, "Workflow", "SendFeedback", "ReportFindings", "ListAgents", "AskUserQuestion"}
 
 // WorkerToolsDropped are the tools of WorkerToolsOff wf's lean workers
 // start without, in that order.
@@ -187,6 +237,14 @@ func (wf *WorkflowConfig) WorkersProblems() []string {
 	w := wf.Workers
 	if w.Setup != "" && w.Setup != WorkerSetupLean && w.Setup != WorkerSetupFull {
 		out = append(out, fmt.Sprintf("workers: setup: %q is neither lean nor full", w.Setup))
+	}
+	switch v := strings.TrimSpace(w.RotateContext); v {
+	case "", RotateContextOff, RotateContextPilot, RotateContextAll:
+	default:
+		out = append(out, fmt.Sprintf("workers: rotate_context: %q is none of off, pilot, all (read as off)", v))
+	}
+	if w.RotateContextTokens != 0 && w.RotateContextTokens < MinWorkerRotateContextTokens {
+		out = append(out, fmt.Sprintf("workers: rotate_context_tokens: %d is under %d: a worker's floor is about 55k, so rotation stays off (remove it for the default %d)", w.RotateContextTokens, MinWorkerRotateContextTokens, DefaultWorkerRotateContextTokens))
 	}
 	if w.Nice != nil && (*w.Nice < 0 || *w.Nice > 19) {
 		out = append(out, fmt.Sprintf("workers: nice: %d is outside 0..19 (workers start at nice 0)", *w.Nice))

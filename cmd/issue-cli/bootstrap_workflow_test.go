@@ -208,7 +208,7 @@ func TestShow_PrintsWorkflowFile(t *testing.T) {
 		t.Fatalf("show should print the Evidence tab link:\n%s", stdout.String())
 	}
 	if !strings.Contains(stdout.String(), "Brief: body\n") {
-		t.Fatalf("show should print the Issue tab's brief:\n%s", stdout.String())
+		t.Fatalf("show should print the station's brief:\n%s", stdout.String())
 	}
 }
 

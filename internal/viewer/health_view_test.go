@@ -176,9 +176,9 @@ func TestHealthPageAndActions(t *testing.T) {
 		return resp.Header.Get("Location")
 	}
 
-	page := get("/p/test-project/health?classic=1")
-	for _, want := range []string{`data-testid="health.page"`, `data-testid="health.score_gauge"`, `data-testid="health.component.big_files"`,
-		`data-testid="health.file_recommendation"`, `data-testid="health.chart.unit_tests"`, `data-testid="nav.tab.health"`, "Move the Chrome tests to the e2e tier"} {
+	page := get("/p/test-project/health")
+	for _, want := range []string{`data-testid="health.page"`, `data-testid="health.score"`, `data-testid="health.sensor.big_files"`,
+		`data-testid="health.file_recommendation"`, `data-testid="health.trend.unit_tests"`, "Move the Chrome tests to the e2e tier"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("health page lacks %s", want)
 		}
@@ -211,14 +211,6 @@ func TestHealthPageAndActions(t *testing.T) {
 	}
 	if loc := post("/p/test-project/health/recommendation/R9/file", nil); !strings.Contains(loc, "error=") {
 		t.Fatalf("unknown id must come back as an error: %s", loc)
-	}
-	// The classic page's buttons come back to the classic page, not the
-	// Workshop Board's.
-	if n := strings.Count(page, `<input type="hidden" name="classic" value="1">`); n != 5 {
-		t.Errorf("classic page: %d forms carry classic=1, want 5 (run review, file and dismiss on R1 and R2)", n)
-	}
-	if loc := post("/p/test-project/health/recommendation/R9/file", url.Values{"classic": {"1"}}); !strings.HasPrefix(loc, "/p/test-project/health?classic=1&error=") {
-		t.Errorf("classic redirect = %s", loc)
 	}
 	page = get("/p/test-project/health?filed=x")
 	if !strings.Contains(page, `data-testid="health.flash"`) || strings.Contains(page, `data-testid="health.file_recommendation"`) {
@@ -260,13 +252,13 @@ func TestStatusHealthCard(t *testing.T) {
 
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/p/test-project/status?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/status")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	for _, want := range []string{`data-testid="status.health"`, `href="/p/test-project/health"`, "2 recommendations wait for you"} {
+	for _, want := range []string{`data-testid="report.health"`, `href="/p/test-project/health"`, "2 recommendations wait for you"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("status page lacks %s", want)
 		}
@@ -305,8 +297,8 @@ func TestHealthPageShowsFamilyWarnings(t *testing.T) {
 	}
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	_, body := getBody(t, ts.URL+"/p/test-project/health?classic=1")
-	for _, want := range []string{`data-testid="health.warnings"`, `<span class="mono">tests</span>`, "health.e2e_sessions (default playtest/sessions/*.yaml) matched no file"} {
+	_, body := getBody(t, ts.URL+"/p/test-project/health")
+	for _, want := range []string{`data-testid="health.warnings"`, `<span class="wb-mono-inline">tests</span>`, "health.e2e_sessions (default playtest/sessions/*.yaml) matched no file"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("health page missing %q", want)
 		}

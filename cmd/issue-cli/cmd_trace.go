@@ -22,7 +22,8 @@ carried), the tokens its messages spent (in, out, cached), the wall time,
 its issue-cli calls and refused calls, the gate out (tries, first try) and
 whether the issue went back or came back.
 
-Sources: the stats sidecar (transitions, dispatches, briefings), the
+Sources: the stats sidecar (transitions, dispatches, briefings, ship
+runs: a span's "ships" holds each issue-cli ship run's seconds per phase), the
 clilogs, and the Claude Code transcripts of sessions in the issue's
 worktree. A value nothing recorded shows as —: no transcript (a Codex
 worker, or another machine) leaves tokens unknown, not zero.

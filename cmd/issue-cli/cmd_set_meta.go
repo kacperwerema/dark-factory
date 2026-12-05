@@ -41,7 +41,7 @@ func init() {
 }
 
 func runSetMeta(ctx *Context, args []string) error {
-	slug, rest, err := requireSlug(args, "set-meta")
+	slug, rest, err := issueSlug(ctx, args, "set-meta")
 	if err != nil {
 		return err
 	}

@@ -61,7 +61,7 @@ func (s *Server) addEngineSoak(rw *ReleaseWait, proj *tracker.Project, issues []
 	}
 }
 
-// handleStatusMD serves the Status page as markdown: the stand-up the lead
+// handleStatusMD serves the Status model as markdown: the stand-up the lead
 // pastes, and what "Copy as markdown" copies.
 func (s *Server) handleStatusMD(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
 	m, err := s.loadStatus(proj, prefix)
@@ -73,50 +73,15 @@ func (s *Server) handleStatusMD(w http.ResponseWriter, r *http.Request, proj *tr
 	w.Write([]byte(statusMarkdown(m)))
 }
 
-// StatusPageData is the Status page: the model plus what only the HTML needs.
-type StatusPageData struct {
-	*StatusModel
-	SupportsGitHub bool
-	// ReleasesURL is the GitHub releases page, when the project has one.
-	ReleasesURL string
-	NextHTML    template.HTML
-	// HasProjectPage: workbench.status_page is set, so the page shows the
-	// Project status / Built-in tabs.
-	HasProjectPage bool
-}
-
-// IssueURL links an issue's detail page.
-func (d StatusPageData) IssueURL(slug string) string { return d.Prefix + "/issue/" + slug }
-
+// handleStatus answers /status: the project's own page with
+// workbench.status_page, else (and as its Built-in tab, ?view=builtin) the
+// Report (report.go).
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
-	hasPage := proj.LoadWorkflow().Workbench.StatusPage != ""
-	if hasPage && r.URL.Query().Get("view") != "builtin" {
+	if proj.LoadWorkflow().Workbench.StatusPage != "" && r.URL.Query().Get("view") != "builtin" {
 		s.handleStatusProjectPage(w, r, proj, prefix)
 		return
 	}
-	// The Report (report.go) is the page now, also as the project page's
-	// Built-in tab (?view=builtin); ?classic=1 keeps the classic page.
-	if r.URL.Query().Get("classic") == "" {
-		s.handleReport(w, r, proj, prefix)
-		return
-	}
-	m, err := s.loadStatus(proj, prefix)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	data := StatusPageData{StatusModel: m, SupportsGitHub: proj.SupportsGitHub, HasProjectPage: hasPage}
-	if proj.SupportsGitHub && proj.Repo != "" {
-		data.ReleasesURL = "https://github.com/" + proj.Repo + "/releases"
-	}
-	if m.Next.Found {
-		issues, _ := proj.LoadIssues()
-		data.NextHTML = template.HTML(linkCodeSlugs(renderMarkdown(m.Next.Text), prefix, issues))
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "status.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	s.handleReport(w, r, proj, prefix)
 }
 
 // renderMarkdown renders lead-written markdown; raw HTML in it is dropped.

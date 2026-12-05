@@ -81,7 +81,14 @@ func longNeedsYou(p *tracker.Project, color, prefix string, now time.Time) []WbQ
 	if n := len(r.Grown); n > 0 {
 		parts = append(parts, plural(n, "long-lived process doubled its memory in a day", "long-lived processes doubled their memory in a day"))
 		for _, g := range r.Grown {
-			names = append(names, fmt.Sprintf("%s %.0f→%.0f MB", g.Name, g.FromMB, g.ToMB))
+			name := fmt.Sprintf("%s %.0f→%.0f MB", g.Name, g.FromMB, g.ToMB)
+			switch {
+			case g.HeapFlat():
+				name += fmt.Sprintf(" (live heap flat %.0f→%.0f MB: fragmentation)", g.FromHeapMB, g.ToHeapMB)
+			case g.HasHeap():
+				name += fmt.Sprintf(" (live heap %.0f→%.0f MB: a leak)", g.FromHeapMB, g.ToHeapMB)
+			}
+			names = append(names, name)
 		}
 	}
 	return []WbQueueCard{{

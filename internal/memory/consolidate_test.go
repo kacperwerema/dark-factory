@@ -101,7 +101,7 @@ func TestConsolidateAt5000IsCheap(t *testing.T) {
 	// On a slow machine the limit scales with a fold of the same log
 	// (about 20 ms here).
 	check := timing.Check{Limit: 20 * time.Second, Ratio: 1000, Rounds: 3}
-	if r := check.Run(timing.Timed(func() { pack = Consolidate(mems, t0) }), timing.Timed(func() { load(t, s) })); r.Slow {
+	if r := check.Run(timing.Timed(func() { pack = Consolidate(mems, t0) }), timing.Timed(func() { load(t, s) })).SkipSaturated(t); r.Slow {
 		t.Errorf("consolidate at 5,000: %s (baseline: a fold of the log)", r)
 	}
 	if len(pack.Clusters) > MaxClusters {

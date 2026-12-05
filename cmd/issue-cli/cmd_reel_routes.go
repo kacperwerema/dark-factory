@@ -19,11 +19,8 @@ const reelRoutesUsage = "usage: issue-cli reel routes [<slug>] [--department <na
 func runReelRoutes(ctx *Context, args []string) error {
 	fs := newFlagSet("reel routes", ctx)
 	deptFlag := fs.String("department", "", "the department whose routes to show")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(1, &usageError{msg: reelRoutesUsage})); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 {
-		return &usageError{msg: reelRoutesUsage}
 	}
 	p := ctx.Project
 	var depts []*tracker.Department

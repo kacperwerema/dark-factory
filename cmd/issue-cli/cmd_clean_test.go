@@ -442,3 +442,12 @@ func TestCleanBesideLiveWorkers(t *testing.T) {
 		t.Fatalf("with a clean running the queue started %v:\n%s", *started, out)
 	}
 }
+
+// A process list that can't be read is no proof that no build runs: the
+// Go cache stays held.
+func TestCleanHoldsTheGoCacheWhenPSFails(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if busy := cleanGoBusyNow(); !strings.Contains(busy, "can't tell whether Go is running") {
+		t.Errorf("cleanGoBusyNow() with no ps = %q: the cache would be cleaned under a build nobody saw", busy)
+	}
+}

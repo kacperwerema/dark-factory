@@ -9,7 +9,7 @@ import (
 // panelRows is how many rows a system-page panel shows before "All …".
 const panelRows = 5
 
-// MetricsPanel feeds the "system-guard-metrics" partial.
+// MetricsPanel feeds the "wb/guard-metrics" component.
 type MetricsPanel struct {
 	Scope string // "Sim", or "Sim › Plays" for a family
 	Run   *tracker.MetricRun
@@ -19,7 +19,7 @@ type MetricsPanel struct {
 	Link  string
 }
 
-// KnobsPanel feeds the "system-knobs" partial.
+// KnobsPanel feeds the "wb/knobs" component.
 type KnobsPanel struct {
 	Scope string
 	Rows  []tracker.Knob

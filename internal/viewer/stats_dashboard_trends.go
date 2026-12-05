@@ -72,56 +72,110 @@ func pointKey(chartID string, at time.Time, series string) string {
 	return "point:" + chartID + ":" + at.Format("2006-01-02") + ":" + series
 }
 
-func trends(in dashIn, d *Dashboard, daily []*health.Snapshot, latest *health.Snapshot) []ChartCard {
-	var cfg *tracker.HealthConfig
-	if in.WF != nil {
-		cfg = in.WF.Health
+// trendKit is what each trend card is drawn with: the dashboard, the daily
+// snapshots, the latest one (for a family's error) and the drilled point.
+type trendKit struct {
+	in                  dashIn
+	d                   *Dashboard
+	daily               []*health.Snapshot
+	latest              *health.Snapshot
+	cfg                 *tracker.HealthConfig
+	selAt               time.Time
+	selSeries, selChart string
+}
+
+func (k *trendKit) issuesAt(s *health.Snapshot, typ string) float64 {
+	v, _ := s.Value("workflow.issues", map[string]string{"type": typ})
+	return v
+}
+
+func (k *trendKit) base(id, title, sub string) (ChartCard, chart.Line) {
+	return ChartCard{ID: id, Title: title, Sub: sub}, chart.Line{Label: title, From: k.d.From, To: k.d.To, Gap: pointGap}
+}
+
+func (k *trendKit) finish(c ChartCard, l chart.Line, family string) ChartCard {
+	if k.latest != nil {
+		if r, ok := k.latest.Families[family]; ok && r.Error != "" {
+			c.Error = "The " + family + " family failed in the latest snapshot: " + r.Error
+		}
 	}
-	issuesAt := func(s *health.Snapshot, typ string) float64 {
-		v, _ := s.Value("workflow.issues", map[string]string{"type": typ})
-		return v
-	}
-	base := func(id, title, sub string) (ChartCard, chart.Line) {
-		return ChartCard{ID: id, Title: title, Sub: sub}, chart.Line{Label: title, From: d.From, To: d.To, Gap: pointGap}
-	}
-	finish := func(c ChartCard, l chart.Line, family string) ChartCard {
-		if latest != nil {
-			if r, ok := latest.Families[family]; ok && r.Error != "" {
-				c.Error = "The " + family + " family failed in the latest snapshot: " + r.Error
-			}
-		}
-		c.Points = l.Points()
-		if l.Empty() {
-			c.Empty = "No points in this range"
-			return c
-		}
-		// Mark where the data starts when it starts inside the range.
-		first := time.Time{}
-		for _, s := range l.Series {
-			for _, p := range s.Points {
-				if first.IsZero() || p.At.Before(first) {
-					first = p.At
-				}
-			}
-		}
-		if first.Sub(d.From) > 2*24*time.Hour {
-			l.MarkerAt, l.MarkerText = first, "data starts"
-		}
-		c.SVG, c.Table = l.SVG(), l.Table()
+	c.Points = l.Points()
+	if l.Empty() {
+		c.Empty = "No points in this range"
 		return c
 	}
-	selAt, selSeries, selChart := parseDrillPoint(in.Opts.Drill)
-	selected := func(id string, l *chart.Line) {
-		if selChart == id {
-			l.SelectedAt, l.SelectedSeries = selAt, selSeries
+	// Mark where the data starts when it starts inside the range.
+	first := time.Time{}
+	for _, s := range l.Series {
+		for _, p := range s.Points {
+			if first.IsZero() || p.At.Before(first) {
+				first = p.At
+			}
 		}
 	}
+	if first.Sub(k.d.From) > 2*24*time.Hour {
+		l.MarkerAt, l.MarkerText = first, "data starts"
+	}
+	c.SVG, c.Table = l.SVG(), l.Table()
+	return c
+}
 
-	var out []ChartCard
+func (k *trendKit) selected(id string, l *chart.Line) {
+	if k.selChart == id {
+		l.SelectedAt, l.SelectedSeries = k.selAt, k.selSeries
+	}
+}
 
-	// Cycle time by type.
+func trends(in dashIn, d *Dashboard, daily []*health.Snapshot, latest *health.Snapshot) []ChartCard {
+	k := &trendKit{in: in, d: d, daily: daily, latest: latest}
+	if in.WF != nil {
+		k.cfg = in.WF.Health
+	}
+	k.selAt, k.selSeries, k.selChart = parseDrillPoint(in.Opts.Drill)
+
+	out := []ChartCard{k.cycleCard(), k.waitingCard(), k.workingCard(), k.reworkCard(), k.locCard()}
+
+	// Factory benchmark pass rate, one series per benchmark, once a
+	// snapshot has a finished run (internal/bench).
+	if series := benchSeries(daily); len(series) > 0 {
+		out = append(out, k.cycledSeriesCard(series, "bench", "Factory benchmark pass rate", "Golden tasks passed in each benchmark's newest run, holdout apart (issue-cli bench report)", "bench"))
+	}
+
+	// Departments on track, one series per department, once a snapshot
+	// has the departments family (internal/deptfamily).
+	if series := deptSeries(daily); len(series) > 0 {
+		out = append(out, k.cycledSeriesCard(series, "departments", "Departments on track", "Each department's share of goals moving, outputs reviewed in time and jobs on time (/health#departments)", "departments"))
+	}
+
+	// The decision ledger, once a snapshot has a decision
+	// (internal/decisionstats).
+	if series := decisionSeries(daily); len(series) > 0 {
+		c, l := k.base("decisions", "Decisions in force", "Hard, soft and provisional decisions in force, and gate holds by a decision in the 30 days before each point (issue-cli decisions log)")
+		l.Unit = chart.Count
+		for _, ser := range series {
+			l.Series = append(l.Series, ser)
+			c.Legend = append(c.Legend, LegendItem{Name: ser.Name, Class: ser.Class})
+		}
+		out = append(out, k.finish(c, l, decisionstats.Family))
+	}
+
+	// Context floor, once a snapshot has the context family (internal/spend).
+	if c, ok := contextCard(d, daily, k.base, k.finish); ok {
+		out = append(out, c)
+	}
+
+	// Disk use, once a snapshot has the storage family.
+	if c, ok := storageCard(d, daily, latest); ok {
+		out = append(out, c)
+	}
+	return out
+}
+
+// cycleCard is cycle time by type, with the p50/p90 toggle.
+func (k *trendKit) cycleCard() ChartCard {
+	in, d, daily := k.in, k.d, k.daily
 	metric := "workflow.cycle.p" + in.Opts.P
-	c, l := base("cycle", "Cycle time p"+in.Opts.P+", by type", "Dispatch to done. Click a point for its issues.")
+	c, l := k.base("cycle", "Cycle time p"+in.Opts.P+", by type", "Dispatch to done. Click a point for its issues.")
 	l.Unit = chart.Seconds
 	seen := map[string]bool{}
 	var types []string
@@ -148,7 +202,7 @@ func trends(in dashIn, d *Dashboard, daily []*health.Snapshot, latest *health.Sn
 		c.Legend = append(c.Legend, item)
 		ser := chart.Series{Name: name, Class: item.Class}
 		for _, s := range daily {
-			n := issuesAt(s, typ)
+			n := k.issuesAt(s, typ)
 			v, ok := s.Value(metric, map[string]string{"type": typ})
 			if !ok || n == 0 {
 				continue
@@ -161,55 +215,61 @@ func trends(in dashIn, d *Dashboard, daily []*health.Snapshot, latest *health.Sn
 		p := p
 		c.Toggles = append(c.Toggles, statsOption{Key: p, Label: "p" + p, On: in.Opts.P == p, Href: d.href(func(o *statsOpts) { o.P = p }) + "#cycle"})
 	}
-	selected("cycle", &l)
-	out = append(out, finish(c, l, "workflow"))
+	k.selected("cycle", &l)
+	return k.finish(c, l, "workflow")
+}
 
-	// Waiting on you.
-	c, l = base("waiting", "Waiting on you", "Share of issue time in statuses only you can move on, and up to each approval")
+// waitingCard is the share of issue time waiting on the owner.
+func (k *trendKit) waitingCard() ChartCard {
+	c, l := k.base("waiting", "Waiting on you", "Share of issue time in statuses only you can move on, and up to each approval")
 	l.Unit = chart.Share
-	if limit, ok := cfg.Limit("waiting_share"); ok {
+	if limit, ok := k.cfg.Limit("waiting_share"); ok {
 		l.Limit, l.LimitLabel = limit, "limit "+chart.Format(chart.Share, limit)+" (health.limits.waiting_share)"
 	}
 	ser := chart.Series{Name: "waiting", Class: chart.ClassWaiting}
-	for _, s := range daily {
+	for _, s := range k.daily {
 		v, ok := s.Value("workflow.time.share", map[string]string{"kind": "waiting"})
-		if !ok || issuesAt(s, timeline.All) == 0 {
+		if !ok || k.issuesAt(s, timeline.All) == 0 {
 			continue
 		}
-		ser.Points = append(ser.Points, chart.Point{At: s.Time(), Value: v, Href: d.drillHref(pointKey("waiting", s.Time(), timeline.All), "waiting")})
+		ser.Points = append(ser.Points, chart.Point{At: s.Time(), Value: v, Href: k.d.drillHref(pointKey("waiting", s.Time(), timeline.All), "waiting")})
 	}
 	l.Series = []chart.Series{ser}
-	selected("waiting", &l)
-	out = append(out, finish(c, l, "workflow"))
+	k.selected("waiting", &l)
+	return k.finish(c, l, "workflow")
+}
 
-	// Agent working time per issue.
-	c, l = base("working", "Agent working time per issue", "p50 and p90 across the issues done in the 30 days before each point")
+// workingCard is agent working time per issue, p50 and p90.
+func (k *trendKit) workingCard() ChartCard {
+	c, l := k.base("working", "Agent working time per issue", "p50 and p90 across the issues done in the 30 days before each point")
 	l.Unit = chart.Seconds
 	for _, p := range []string{"p50", "p90"} {
 		ser := chart.Series{Name: p, Class: chart.ClassAgent, Faint: p == "p90"}
-		for _, s := range daily {
+		for _, s := range k.daily {
 			v, ok := s.Value("workflow.working."+p, map[string]string{"type": timeline.All})
-			if !ok || issuesAt(s, timeline.All) == 0 {
+			if !ok || k.issuesAt(s, timeline.All) == 0 {
 				continue
 			}
-			ser.Points = append(ser.Points, chart.Point{At: s.Time(), Value: v, Href: d.drillHref(pointKey("working", s.Time(), timeline.All), "working")})
+			ser.Points = append(ser.Points, chart.Point{At: s.Time(), Value: v, Href: k.d.drillHref(pointKey("working", s.Time(), timeline.All), "working")})
 		}
 		l.Series = append(l.Series, ser)
 		c.Legend = append(c.Legend, LegendItem{Name: p, Class: chart.ClassAgent, Hidden: false})
 	}
-	selected("working", &l)
-	out = append(out, finish(c, l, "workflow"))
+	k.selected("working", &l)
+	return k.finish(c, l, "workflow")
+}
 
-	// Rework and gate failures.
-	c, l = base("rework", "Rework and gate failures", "Rework loops, and refused transition calls that were real attempts (dry runs are in each point's tooltip)")
+// reworkCard is rework loops and gate failures, dry runs in the tooltip.
+func (k *trendKit) reworkCard() ChartCard {
+	c, l := k.base("rework", "Rework and gate failures", "Rework loops, and refused transition calls that were real attempts (dry runs are in each point's tooltip)")
 	l.Unit = chart.Count
 	loops := chart.Series{Name: "rework loops", Class: "s-feature"}
 	fails := chart.Series{Name: "gate failures", Class: "s-bugfix", Faint: true}
-	for _, s := range daily {
-		if issuesAt(s, timeline.All) == 0 {
+	for _, s := range k.daily {
+		if k.issuesAt(s, timeline.All) == 0 {
 			continue
 		}
-		href := d.drillHref(pointKey("rework", s.Time(), timeline.All), "rework")
+		href := k.d.drillHref(pointKey("rework", s.Time(), timeline.All), "rework")
 		if v, ok := s.Value("workflow.rework.loops", map[string]string{"type": timeline.All}); ok {
 			loops.Points = append(loops.Points, chart.Point{At: s.Time(), Value: v, Href: href})
 		}
@@ -225,15 +285,17 @@ func trends(in dashIn, d *Dashboard, daily []*health.Snapshot, latest *health.Sn
 	}
 	l.Series = []chart.Series{loops, fails}
 	c.Legend = []LegendItem{{Name: loops.Name, Class: loops.Class}, {Name: fails.Name, Class: fails.Class}}
-	selected("rework", &l)
-	out = append(out, finish(c, l, "workflow"))
+	k.selected("rework", &l)
+	return k.finish(c, l, "workflow")
+}
 
-	// Lines of code, with the test ratio in the subtitle.
-	c, l = base("loc", "Lines of code", "Code and test lines at the branch's commit")
+// locCard is lines of code, with the test ratio in the subtitle.
+func (k *trendKit) locCard() ChartCard {
+	c, l := k.base("loc", "Lines of code", "Code and test lines at the branch's commit")
 	l.Unit = chart.Count
-	ser = chart.Series{Name: "lines", Class: "s-all"}
+	ser := chart.Series{Name: "lines", Class: "s-all"}
 	var ratio []float64
-	for _, s := range daily {
+	for _, s := range k.daily {
 		if v, ok := s.Value("codebase.source_lines", nil); ok {
 			ser.Points = append(ser.Points, chart.Point{At: s.Time(), Value: v})
 		}
@@ -246,58 +308,21 @@ func trends(in dashIn, d *Dashboard, daily []*health.Snapshot, latest *health.Sn
 		c.Sub += fmt.Sprintf(" · test ratio %.2f", ratio[n-1])
 		c.SubSVG = chart.Spark{Label: "Test ratio trend", Values: ratio, Class: "s-tweak"}.SVG()
 	}
-	out = append(out, finish(c, l, "codebase"))
+	return k.finish(c, l, "codebase")
+}
 
-	// Factory benchmark pass rate, one series per benchmark, once a
-	// snapshot has a finished run (internal/bench).
-	if series := benchSeries(daily); len(series) > 0 {
-		c, l = base("bench", "Factory benchmark pass rate", "Golden tasks passed in each benchmark's newest run, holdout apart (issue-cli bench report)")
-		l.Unit = chart.Share
-		classes := []string{"s-feature", "s-bugfix", "s-tweak", "s-all"}
-		for i, ser := range series {
-			ser.Class = classes[i%len(classes)]
-			l.Series = append(l.Series, ser)
-			c.Legend = append(c.Legend, LegendItem{Name: ser.Name, Class: ser.Class})
-		}
-		out = append(out, finish(c, l, "bench"))
+// cycledSeriesCard is a share chart of one series each (a benchmark, a
+// department), coloured from a fixed cycle of classes.
+func (k *trendKit) cycledSeriesCard(series []chart.Series, id, title, sub, family string) ChartCard {
+	c, l := k.base(id, title, sub)
+	l.Unit = chart.Share
+	classes := []string{"s-feature", "s-bugfix", "s-tweak", "s-all"}
+	for i, ser := range series {
+		ser.Class = classes[i%len(classes)]
+		l.Series = append(l.Series, ser)
+		c.Legend = append(c.Legend, LegendItem{Name: ser.Name, Class: ser.Class})
 	}
-
-	// Departments on track, one series per department, once a snapshot
-	// has the departments family (internal/deptfamily).
-	if series := deptSeries(daily); len(series) > 0 {
-		c, l = base("departments", "Departments on track", "Each department's share of goals moving, outputs reviewed in time and jobs on time (/health#departments)")
-		l.Unit = chart.Share
-		classes := []string{"s-feature", "s-bugfix", "s-tweak", "s-all"}
-		for i, ser := range series {
-			ser.Class = classes[i%len(classes)]
-			l.Series = append(l.Series, ser)
-			c.Legend = append(c.Legend, LegendItem{Name: ser.Name, Class: ser.Class})
-		}
-		out = append(out, finish(c, l, "departments"))
-	}
-
-	// The decision ledger, once a snapshot has a decision
-	// (internal/decisionstats).
-	if series := decisionSeries(daily); len(series) > 0 {
-		c, l = base("decisions", "Decisions in force", "Hard, soft and provisional decisions in force, and gate holds by a decision in the 30 days before each point (issue-cli decisions log)")
-		l.Unit = chart.Count
-		for _, ser := range series {
-			l.Series = append(l.Series, ser)
-			c.Legend = append(c.Legend, LegendItem{Name: ser.Name, Class: ser.Class})
-		}
-		out = append(out, finish(c, l, decisionstats.Family))
-	}
-
-	// Context floor, once a snapshot has the context family (internal/spend).
-	if c, ok := contextCard(d, daily, base, finish); ok {
-		out = append(out, c)
-	}
-
-	// Disk use, once a snapshot has the storage family.
-	if c, ok := storageCard(d, daily, latest); ok {
-		out = append(out, c)
-	}
-	return out
+	return k.finish(c, l, family)
 }
 
 func without(list []string, x string) []string {

@@ -1,0 +1,26 @@
+session: waiting-by-gate
+issue: factory/the-waiting-share-shown-with-and-without-its-three-longest-bands-and-waiting-by-gate-in-stats-and-on-the-stats-page
+title: The Waiting on you gauge shows the share without its longest waits, and the time tables have Waiting by gate
+scenario: timeline
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP4
+    title: The Waiting on you gauge and the Waiting by gate table take the waiting share apart
+    setup:
+      # The fixtures are done on 2026-09-30 and 2026-10-01: a wide window
+      # keeps them in it whatever today is.
+      - open: /p/{project}/stats?days=3650
+      - wait_for: stats.time
+    checks:
+      - visible: [stats.fold.time, stats.table_card.waiting-gates]
+      - text_contains: { target: stats.table_card.waiting-gates, text: "human-testing → done" }
+      - text_contains: { target: stats.table_card.waiting-gates, text: "89%" }
+      - text_contains: { target: stats.now, text: "longest waits" }
+    expect: The Waiting on you gauge reads its share of issue time and, after it, the share without the longest waits. The Time tables fold has a Waiting by gate card after Approval waits, one row per gate (the status waited in → the status it left to) with visits, waiting, share of waiting and p50 / p90, the most waiting first.
+    do: Read the Waiting on you gauge, then open the Time tables fold and read Waiting by gate.
+    why: One long wait can make most of the waiting share; you see how much, and at which gate the waiting sits.

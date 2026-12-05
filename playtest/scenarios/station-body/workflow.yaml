@@ -1,0 +1,49 @@
+statuses:
+  - name: "idea"
+    description: "Raw idea"
+  - name: "in design"
+    description: "Being designed"
+  - name: "backlog"
+    description: "Ready to work on"
+  - name: "in progress"
+    description: "Being built"
+  - name: "experiment"
+    optional: true
+    description: "Try it behind a switch first"
+  - name: "waiting"
+    optional: true
+    description: "Parked on another team"
+  - name: "done"
+    description: "Finished"
+
+transitions:
+  - from: "idea"
+    to: "in design"
+  - from: "in design"
+    to: "backlog"
+    actions:
+      - type: "require_human_approval"
+        status: "backlog"
+  - from: "in design"
+    to: "in progress"
+    actions:
+      - type: "require_human_approval"
+        status: "in progress"
+  - from: "in design"
+    to: "experiment"
+    actions:
+      - type: "require_human_approval"
+        status: "experiment"
+  - from: "in design"
+    to: "waiting"
+    cta_label: "Block on the platform team"
+    actions:
+      - type: "require_human_approval"
+        status: "waiting"
+  - from: "backlog"
+    to: "in progress"
+    actions:
+      - type: "require_human_approval"
+        status: "in progress"
+  - from: "in progress"
+    to: "done"

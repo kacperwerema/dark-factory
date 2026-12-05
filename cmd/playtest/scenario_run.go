@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/recent"
+	"github.com/kacperwerema/dark-factory/internal/tmuxguard"
 	"github.com/kacperwerema/dark-factory/internal/viewerstate"
 
 	"gopkg.in/yaml.v3"
@@ -155,9 +156,10 @@ func (s *Scenario) Expand(v string) string {
 	return strings.NewReplacer("{project}", s.Spec.Project.Slug, "{base}", s.Base, "{dir}", s.Proj).Replace(v)
 }
 
-// Stop kills the board and the private tmux server, then removes the temp
-// dir unless keep is set.
-func (s *Scenario) Stop(keep bool) {
+// Stop kills the board and the private tmux server with everything its panes
+// run, then removes the temp dir unless keep is set. The error is the
+// removal's: it names what could not be removed.
+func (s *Scenario) Stop(keep bool) error {
 	if s.forgetStop != nil {
 		s.forgetStop()
 		s.forgetStop = nil
@@ -171,20 +173,19 @@ func (s *Scenario) Stop(keep bool) {
 		if _, err := exec.LookPath("tmux"); err == nil {
 			// Name the private socket and run in the scenario's env: an
 			// inherited $TMUX sends kill-server to the shared server
-			// (2026-10-31, 2026-11-01).
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			cmd := exec.CommandContext(ctx, "tmux", "-S", s.TmuxSocket(), "kill-server")
-			cmd.Env = s.Env()
-			_ = cmd.Run()
-			cancel()
+			// (2026-10-31, 2026-11-01). KillServer also ends what the panes
+			// run: a pane's shell that outlived a bare kill-server saved
+			// .zsh_history into home while RemoveAll emptied it.
+			tmuxguard.KillServer(s.TmuxSocket(), s.Env())
 		}
 	}
 	if keep || s.Root == "" {
-		return
+		return nil
 	}
-	if _, err := os.Stat(filepath.Join(s.Root, markerName)); err == nil {
-		_ = os.RemoveAll(s.Root)
+	if _, err := os.Stat(filepath.Join(s.Root, markerName)); err != nil {
+		return nil
 	}
+	return os.RemoveAll(s.Root)
 }
 
 // scenarioConfig is the staged projects.yaml: extra_config: on top, then

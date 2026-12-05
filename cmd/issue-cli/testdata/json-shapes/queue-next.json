@@ -1,0 +1,30 @@
+{
+  "command": "queue next",
+  "keys": {
+    ".": "object",
+    "below": "number",
+    "cap": "number",
+    "cores": "number",
+    "counts": "object",
+    "counts.blocked": "number",
+    "counts.live": "number",
+    "counts.open": "number",
+    "counts.parked": "number",
+    "counts.started": "number",
+    "items": "null",
+    "limits": "string",
+    "load": "number",
+    "load5": "number",
+    "load_found": "bool",
+    "max_load": "number",
+    "memory": "number",
+    "reason": "string",
+    "refill": "bool",
+    "standing": "bool",
+    "start": "bool",
+    "waiting": "bool",
+    "waits_on_lead": "array",
+    "weight": "number",
+    "workers": "number"
+  }
+}

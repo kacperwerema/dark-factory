@@ -1,0 +1,20 @@
+{
+  "command": "connectors marketing",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].address": "string",
+    "[].department": "string",
+    "[].department_key": "string",
+    "[].has_check": "bool",
+    "[].kind": "string",
+    "[].missing": "bool",
+    "[].name": "string",
+    "[].secrets": "array",
+    "[].secrets[]": "object",
+    "[].secrets[].ref": "string",
+    "[].secrets[].set": "bool",
+    "[].secrets[].var": "string",
+    "[].sends": "bool"
+  }
+}

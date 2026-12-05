@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -163,6 +164,42 @@ func TestCreate_UntypedProjectUnchanged(t *testing.T) {
 	}
 }
 
+// A dispatched worker leaves its slug out: set-type <type> retypes its own
+// issue, and a slug given wins.
+func TestSetTypeTakesTheWorkersOwnSlug(t *testing.T) {
+	proj := typedProject(t, typedWorkflow, map[string]string{
+		"fresh": issueFile("fresh", "idea", ""),
+		"other": issueFile("other", "idea", ""),
+	})
+	asWorkerOn(t, "fresh")
+	ctx, out, _ := newTestContext(proj, false)
+	if err := runSetType(ctx, []string{"tweak"}); err != nil {
+		t.Fatalf("set-type tweak with only the env slug: %v", err)
+	}
+	if !strings.Contains(out.String(), "→ tweak on fresh") {
+		t.Errorf("set-type output:\n%s", out)
+	}
+	if got := readIssue(t, proj, "fresh"); got.Type != "tweak" {
+		t.Errorf("own issue's type = %q, want tweak", got.Type)
+	}
+	if err := runSetType(ctx, []string{"other", "tweak"}); err != nil {
+		t.Fatalf("set-type other tweak: %v", err)
+	}
+	if got := readIssue(t, proj, "other"); got.Type != "tweak" {
+		t.Errorf("named issue's type = %q, want tweak", got.Type)
+	}
+	// A typo for a slug never retypes the worker's own issue.
+	if err := runSetType(ctx, []string{"othr", "feature"}); err == nil || !strings.Contains(err.Error(), "exactly one type") {
+		t.Errorf("set-type othr feature: %v", err)
+	}
+	if err := runSetType(ctx, nil); err == nil || !strings.Contains(err.Error(), "exactly one type") {
+		t.Errorf("set-type with nothing: %v", err)
+	}
+	if got := readIssue(t, proj, "fresh"); got.Type != "tweak" {
+		t.Errorf("own issue's type = %q after refusals, want tweak", got.Type)
+	}
+}
+
 func TestSetType(t *testing.T) {
 	proj := typedProject(t, typedWorkflow, map[string]string{
 		"fresh":   issueFile("fresh", "idea", ""),
@@ -255,6 +292,42 @@ func TestTransition_FollowsType(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Status: discussion | Type: feature") {
 		t.Errorf("transition output:\n%s", out)
+	}
+}
+
+// TestTransition_TypeWarningStream: a transition's "⚠" type warnings are part
+// of its report, so on stdout, after the move line and on a refusal too; with
+// --json they go to stderr and stdout stays JSON.
+func TestTransition_TypeWarningStream(t *testing.T) {
+	const warning = `⚠ type "chore" is not defined`
+	for _, c := range []struct {
+		name, to     string
+		json, refuse bool
+	}{
+		{"moves", "discussion", false, false},
+		{"refused", "in progress", false, true},
+		{"json", "discussion", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proj := typedProject(t, typedWorkflow, map[string]string{"odd": issueFile("odd", "idea", "chore")})
+			ctx, out, errOut := newTestContext(proj, c.json)
+			if err := runTransition(ctx, []string{"odd", "--to", c.to}); (err != nil) != c.refuse {
+				t.Fatalf("transition: %v", err)
+			}
+			on, off := out, errOut
+			if c.json {
+				on, off = errOut, out
+				if !json.Valid(out.Bytes()) {
+					t.Errorf("stdout is not JSON:\n%s", out)
+				}
+			}
+			if strings.Count(on.String(), warning) != 1 || strings.Contains(off.String(), warning) {
+				t.Errorf("stdout:\n%s\nstderr:\n%s", out, errOut)
+			}
+			if !c.json && !c.refuse && strings.Index(out.String(), "✓") > strings.Index(out.String(), warning) {
+				t.Errorf("the warning is before the move line:\n%s", out)
+			}
+		})
 	}
 }
 

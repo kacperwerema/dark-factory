@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,8 +18,7 @@ import (
 // it; agents and the CEO add a line with `issue-cli decide`. A decision
 // without the owner's words (or still marked provisional) is boxed orange:
 // Confirm records their words on it (decisions_confirm.go), Question it goes
-// to the CEO through /lead/send. The classic table stays at
-// ?classic=1. Design: issues/Factory/designs/workshop-board/L2-decisions.
+// to the CEO through /lead/send. Design: issues/Factory/designs/workshop-board/L2-decisions.
 
 // Who-filter values (?who=).
 const (
@@ -29,6 +29,17 @@ const (
 // decisionsCitedMax is how many citing issues a row links before "+N".
 const decisionsCitedMax = 3
 
+// decisionsDrawMax is how many decisions the first page draws, newest first,
+// in whole issue cards: a day past it is one line until it is opened
+// (?open=<day>). The log only grows, and drawing 1728 decisions took 7.5 MB.
+const decisionsDrawMax = 60
+
+// decisionsOpenAll as ?open= draws every day.
+const decisionsOpenAll = "all"
+
+// decisionsDayKey is a day in ?open=, ?part= and the day's id.
+const decisionsDayKey = "2006-01-02"
+
 // DecisionsWbData is the whole decisions log page.
 type DecisionsWbData struct {
 	Header     WbHeader
@@ -36,10 +47,10 @@ type DecisionsWbData struct {
 	Summary    WbSummaryBox
 	Search     WbSearchBar
 	Days       []WbDecisionDay
-	Total      int  // every decision in the project
-	NoMatch    bool // decisions exist, none passes the filters
+	OpenAllURL string // every day drawn, while some are folded
+	Total      int    // every decision in the project
+	NoMatch    bool   // decisions exist, none passes the filters
 	ClearURL   string
-	ClassicURL string
 	BySystem   WbBars
 	Hygiene    WbNumbers
 	HygieneTip string
@@ -73,10 +84,20 @@ type WbFilterPill struct {
 	On, Remove            bool
 }
 
-// WbDecisionDay is one day of the log.
+// WbDecisionDay is one day of the log. Fold is what of it is not drawn.
 type WbDecisionDay struct {
-	Label   string
-	Threads []WbDecisionThread
+	Label, Key string
+	Threads    []WbDecisionThread
+	Fold       *WbDecisionFold
+}
+
+// WbDecisionFold is the line of a day's cards not drawn: a link that draws
+// them (URL, without JavaScript), or the day alone for the page to put in
+// place (PartURL). Rest: the day's first cards are drawn.
+type WbDecisionFold struct {
+	Key, Label, URL, PartURL   string
+	Issues, Decisions, Waiting int
+	Rest                       bool
 }
 
 // WbDecisionThread is one issue's decisions on a day.
@@ -166,7 +187,13 @@ func (s *Server) handleDecisionsWb(w http.ResponseWriter, r *http.Request, proj 
 		Who:    q.Get("who"),
 		System: q.Get("system"),
 		State:  strings.ToLower(q.Get("state")),
+		Open:   q["open"],
+		Part:   q.Get("part"),
 	}, now)
+	if q.Has("part") && len(data.Days) == 0 {
+		http.NotFound(w, r)
+		return
+	}
 	lot, waiting := s.decisionsLot(proj, now)
 	data.Header = WbHeader{WaitingURL: prefix + "/needs-you", Crumbs: wbCrumbs(2, proj.Name, prefix+"/company"), Tabs: wbHallTabs(prefix, "decisions"), Working: lot.Working, Idle: lot.Idle, AgentWait: lot.AgentWait, OwnerWait: lot.You, Waiting: waiting, HideDone: true}
 	data.Header.Crumbs[1].Color = lot.Color
@@ -184,6 +211,12 @@ func (s *Server) handleDecisionsWb(w http.ResponseWriter, r *http.Request, proj 
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if q.Has("part") {
+		if err := s.tmpl.ExecuteTemplate(w, "wb/decision-day", data.Days[0]); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
 	if err := s.tmpl.ExecuteTemplate(w, "decisions_wb.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
@@ -205,9 +238,12 @@ func (s *Server) decisionsLot(p *tracker.Project, now time.Time) (MapLot, int) {
 }
 
 // decisionsFilter is the page's query: search text, whose words, system and
-// state (the classic page's filters, kept for links from Systems).
+// state (links from Systems use them). Open are the days drawn whole; Part
+// is the one day asked for alone. Neither goes into a filter's link.
 type decisionsFilter struct {
 	Query, Who, System, State string
+	Open                      []string
+	Part                      string
 }
 
 func (f decisionsFilter) values() url.Values {
@@ -225,6 +261,25 @@ func (f decisionsFilter) url(prefix string) string {
 		return prefix + "/decisions?" + v.Encode()
 	}
 	return prefix + "/decisions"
+}
+
+// opens reports whether a day is drawn whole.
+func (f decisionsFilter) opens(day string) bool {
+	return f.Part == day || slices.Contains(f.Open, day) || slices.Contains(f.Open, decisionsOpenAll)
+}
+
+// openURL is the page with these days drawn whole besides its first cards.
+func (f decisionsFilter) openURL(prefix string, days ...string) string {
+	v := f.values()
+	v["open"] = days
+	return prefix + "/decisions?" + v.Encode()
+}
+
+// partURL is one day alone, with this page's filters.
+func (f decisionsFilter) partURL(prefix, day string) string {
+	v := f.values()
+	v.Set("part", day)
+	return prefix + "/decisions?" + v.Encode()
 }
 
 func (f decisionsFilter) match(e *tracker.DecisionEntry, now time.Time) bool {
@@ -259,7 +314,7 @@ func (f decisionsFilter) match(e *tracker.DecisionEntry, now time.Time) bool {
 // buildDecisionsWb lays out the log from the index's entries (newest
 // first): the counts over every decision, the rows that pass f.
 func buildDecisionsWb(entries []*tracker.DecisionEntry, prefix string, f decisionsFilter, now time.Time) DecisionsWbData {
-	d := DecisionsWbData{Total: len(entries), ClearURL: prefix + "/decisions", ClassicURL: prefix + "/decisions?classic=1"}
+	d := DecisionsWbData{Total: len(entries), ClearURL: prefix + "/decisions"}
 	var active, deferred, replaced, stale, cited int
 	systems := map[string]int{}
 	for _, e := range entries {
@@ -311,7 +366,7 @@ func buildDecisionsWb(entries []*tracker.DecisionEntry, prefix string, f decisio
 		}
 		d.Search.Filters = append(d.Search.Filters, WbFilterPill{Label: p.label, URL: g.url(prefix), Tone: p.tone, On: f.Who == p.who, Key: "who_" + id})
 	}
-	// State (the classic page's chips): set one, or press it again to clear.
+	// State: set one, or press it again to clear.
 	for _, st := range []struct {
 		key, label string
 		n          int
@@ -336,36 +391,11 @@ func buildDecisionsWb(entries []*tracker.DecisionEntry, prefix string, f decisio
 		d.Search.Filters = append(d.Search.Filters, WbFilterPill{Label: "State: " + f.State, URL: g.url(prefix), Remove: true, Key: "clear_state"})
 	}
 
-	// The log: by day, then by issue in order of first appearance.
-	var day *WbDecisionDay
-	var dayKey string
-	threadOf := map[string]int{}
-	for _, e := range entries {
-		if !f.match(e, now) {
-			continue
+	d.Days = decisionsDays(entries, prefix, f, now)
+	for i := range d.Days {
+		if d.Days[i].Fold != nil {
+			d.OpenAllURL = f.openURL(prefix, decisionsOpenAll)
 		}
-		key := e.Date.Format("2006-01-02")
-		if day == nil || key != dayKey {
-			d.Days = append(d.Days, WbDecisionDay{Label: decisionsDayLabel(e.Date, now)})
-			day, dayKey = &d.Days[len(d.Days)-1], key
-			threadOf = map[string]int{}
-		}
-		ti, ok := threadOf[e.Slug]
-		if !ok {
-			th := WbDecisionThread{Title: e.Issue.Title, Slug: e.Slug, URL: prefix + "/issue/" + e.Slug, System: e.Issue.System, Status: e.Issue.Status}
-			if th.Title == "" {
-				th.Title = e.Slug
-			}
-			if th.System != "" {
-				g := f
-				g.System = th.System
-				th.SystemURL = g.url(prefix)
-			}
-			day.Threads = append(day.Threads, th)
-			ti = len(day.Threads) - 1
-			threadOf[e.Slug] = ti
-		}
-		day.Threads[ti].Rows = append(day.Threads[ti].Rows, decisionsRow(e, prefix, now))
 	}
 	d.NoMatch = len(entries) > 0 && len(d.Days) == 0
 
@@ -410,6 +440,108 @@ func buildDecisionsWb(entries []*tracker.DecisionEntry, prefix string, f decisio
 	d.HygieneTip = "A decision nobody cites is easy to lose. When an agent cites " + example + " in a new issue, the log shows it still holds the code in line."
 	d.Add = WbCommandCard{Title: "Add a decision", Text: "Tell the CEO in chat, or an agent records it itself. Cite one from another issue as <slug>#D-n; replace one with issue-cli decide <slug> --replaces <slug>#D-n --text \"…\".", Command: "issue-cli decide <slug> --text \"…\"", Key: "decide"}
 	return d
+}
+
+// decisionsDays is the entries that pass f, by day and then by issue in
+// order of first appearance. Cards are drawn newest first up to
+// decisionsDrawMax decisions; the rest of each day is its fold, whole days
+// open ones excepted. Opening a day doesn't change what the others draw.
+func decisionsDays(entries []*tracker.DecisionEntry, prefix string, f decisionsFilter, now time.Time) []WbDecisionDay {
+	type card struct{ entries []*tracker.DecisionEntry }
+	type dayCards struct {
+		key   string
+		date  time.Time
+		cards []*card
+		of    map[string]*card
+	}
+	var groups []*dayCards
+	for _, e := range entries {
+		if !f.match(e, now) {
+			continue
+		}
+		key := e.Date.Format(decisionsDayKey)
+		if len(groups) == 0 || groups[len(groups)-1].key != key {
+			groups = append(groups, &dayCards{key: key, date: e.Date, of: map[string]*card{}})
+		}
+		g := groups[len(groups)-1]
+		c := g.of[e.Slug]
+		if c == nil {
+			c = &card{}
+			g.of[e.Slug] = c
+			g.cards = append(g.cards, c)
+		}
+		c.entries = append(c.entries, e)
+	}
+
+	// Only days the log has stay in the links.
+	var opened []string
+	for _, g := range groups {
+		if slices.Contains(f.Open, g.key) {
+			opened = append(opened, g.key)
+		}
+	}
+
+	var days []WbDecisionDay
+	drawn := 0
+	for _, g := range groups {
+		day := WbDecisionDay{Label: decisionsDayLabel(g.date, now), Key: g.key}
+		fold := WbDecisionFold{Key: g.key, Label: day.Label}
+		for _, c := range g.cards {
+			first := drawn < decisionsDrawMax
+			if first {
+				drawn += len(c.entries)
+			}
+			if first || f.opens(g.key) {
+				if f.Part == "" || f.Part == g.key {
+					day.Threads = append(day.Threads, decisionsThread(c.entries, prefix, f, now))
+				}
+				continue
+			}
+			fold.Issues++
+			fold.Decisions += len(c.entries)
+			for _, e := range c.entries {
+				if decisionWaits(e, now) {
+					fold.Waiting++
+				}
+			}
+		}
+		if fold.Issues > 0 {
+			open := append(slices.Clone(opened), g.key)
+			slices.Sort(open)
+			fold.URL = f.openURL(prefix, open...) + "#day-" + g.key
+			fold.PartURL = f.partURL(prefix, g.key)
+			fold.Rest = len(day.Threads) > 0
+			day.Fold = &fold
+		}
+		if f.Part == "" || f.Part == g.key {
+			days = append(days, day)
+		}
+	}
+	return days
+}
+
+// decisionsThread is one issue's decisions on a day.
+func decisionsThread(entries []*tracker.DecisionEntry, prefix string, f decisionsFilter, now time.Time) WbDecisionThread {
+	e := entries[0]
+	th := WbDecisionThread{Title: e.Issue.Title, Slug: e.Slug, URL: prefix + "/issue/" + e.Slug, System: e.Issue.System, Status: e.Issue.Status}
+	if th.Title == "" {
+		th.Title = e.Slug
+	}
+	if th.System != "" {
+		g := f
+		g.System = th.System
+		th.SystemURL = g.url(prefix)
+	}
+	for _, e := range entries {
+		th.Rows = append(th.Rows, decisionsRow(e, prefix, now))
+	}
+	return th
+}
+
+// decisionWaits reports whether a decision asks for the owner's words: only
+// one still in force does.
+func decisionWaits(e *tracker.DecisionEntry, now time.Time) bool {
+	return e.ActiveOn(now) && tracker.NeedsOwnerWords(e.Decision)
 }
 
 // knownDecisionState reports whether a state has its own filter pill.
@@ -474,8 +606,7 @@ func decisionsRow(e *tracker.DecisionEntry, prefix string, now time.Time) WbDeci
 	if e.ActiveOn(now) && !e.Hard && !tracker.NeedsOwnerWords(e.Decision) {
 		row.MakeHardURL = decisionConfirmURL(prefix, e.Slug, e.ID)
 	}
-	// Only a decision still in force asks for the owner's words.
-	if e.ActiveOn(now) && tracker.NeedsOwnerWords(e.Decision) {
+	if decisionWaits(e, now) {
 		row.Confirm = &WbConfirm{
 			ConfirmURL:   decisionConfirmURL(prefix, e.Slug, e.ID),
 			Provisional:  e.Quote != "",

@@ -222,7 +222,7 @@ func TestUnderLoadCommandSeesSigintAtTheDefault(t *testing.T) {
 	script := filepath.Join(repoRoot(t), "scripts", "under-load.sh")
 	probe := `print defined $SIG{INT} ? $SIG{INT} : "DEFAULT"`
 	cmd := exec.Command(perl, "-e", `$SIG{INT} = "IGNORE"; exec @ARGV`,
-		script, "-c", "0", "-m", "0", "--", perl, "-e", probe)
+		script, "-c", "0", "-m", "0", "-l", "1000000", "--", perl, "-e", probe)
 	out, err := cmd.Output()
 	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 3 {
 		t.Skip("mem-guard check is blocked")
@@ -232,5 +232,175 @@ func TestUnderLoadCommandSeesSigintAtTheDefault(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(out)); got != "DEFAULT" {
 		t.Errorf("the command's SIGINT = %q, want DEFAULT", got)
+	}
+}
+
+// underLoad runs under-load.sh with a mem-guard that says ok and an uptime
+// that prints the load in $UNDER_LOAD_FILE, which the command can change mid-run.
+func underLoad(t *testing.T, load string) func(args ...string) (int, string) {
+	t.Helper()
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("no perl")
+	}
+	standIn(t, "check-ok.txt", 0)
+	dir := os.Getenv("PATH")
+	standin.Write(t, filepath.Join(dir, "uptime"), "printf ' 20:48  up 25 days, 1 user, load averages: %s 9.00 9.00\\n' \"$(/bin/cat \"$UNDER_LOAD_FILE\")\"\n")
+	loadFile := filepath.Join(t.TempDir(), "load")
+	if err := os.WriteFile(loadFile, []byte(load), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("UNDER_LOAD_FILE", loadFile)
+	t.Setenv("PATH", dir+":/usr/bin:/bin:/usr/sbin:/sbin")
+	errFile := filepath.Join(t.TempDir(), "stderr")
+	t.Setenv("UNDER_LOAD_STDERR", errFile)
+	script := filepath.Join(repoRoot(t), "scripts", "under-load.sh")
+	return func(args ...string) (int, string) {
+		t.Helper()
+		f, err := os.Create(errFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		cmd := exec.Command(script, args...)
+		cmd.Stdout, cmd.Stderr = f, f
+		err = cmd.Run()
+		if _, ok := err.(*exec.ExitError); err != nil && !ok {
+			t.Fatal(err)
+		}
+		out, err := os.ReadFile(errFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cmd.ProcessState.ExitCode(), string(out)
+	}
+}
+
+// Past the load cap under-load.sh does not start: exit 4, the reason, and the
+// command never runs. Under it the command's own status comes back.
+func TestUnderLoadRefusesPastTheLoadCap(t *testing.T) {
+	run := underLoad(t, "45.00")
+	code, out := run("-c", "10", "-m", "0", "-l", "50", "--", "echo", "command-ran")
+	if code != 4 || !strings.Contains(out, "load 45.00 plus 10 busy loops is past the load cap 50 (-l); not starting") {
+		t.Errorf("past the cap: exit %d\n%s", code, out)
+	}
+	if strings.Contains(out, "command-ran") {
+		t.Errorf("past the cap the command ran:\n%s", out)
+	}
+	code, out = run("-c", "1", "-m", "0", "-l", "50", "--", "sh", "-c", "echo command-ran; exit 7")
+	if code != 7 || !strings.Contains(out, "command-ran") || strings.Contains(out, "load cap") {
+		t.Errorf("under the cap: exit %d\n%s", code, out)
+	}
+}
+
+// Without -l the cap is 4x the cores.
+func TestUnderLoadDefaultLoadCap(t *testing.T) {
+	run := underLoad(t, "1000000")
+	code, out := run("-c", "0", "-m", "0", "--", "echo", "command-ran")
+	m := regexp.MustCompile(`past the load cap (\d+) `).FindStringSubmatch(out)
+	if code != 4 || m == nil {
+		t.Fatalf("no -l at load 1000000: exit %d\n%s", code, out)
+	}
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "under-load.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "max_load=$((cores * 4))\n"; !strings.Contains(string(data), want) {
+		t.Errorf("under-load.sh lost %q", want)
+	}
+}
+
+// A load that reaches the cap mid-run stops the hogs and says why; the
+// command, not a hog, runs on to its end, and the exit status is the
+// command's: a pass is not a 4, and a failure keeps its own status.
+func TestUnderLoadStopsItsHogsAtTheLoadCap(t *testing.T) {
+	for _, want := range []int{0, 7} {
+		t.Run("command exits "+strconv.Itoa(want), func(t *testing.T) {
+			run := underLoad(t, "1.00")
+			// The command raises the load, then waits (60 s at most) for the hog
+			// under-load named to be gone.
+			code, out := run("-c", "1", "-m", "0", "-l", "50", "--", "sh", "-c", `
+hog=$(sed -n 's/.*(pids \([0-9]*\)).*/\1/p' "$UNDER_LOAD_STDERR")
+[ -n "$hog" ] && kill -0 "$hog" && echo hog-started
+printf 261.00 > "$UNDER_LOAD_FILE.new" && mv "$UNDER_LOAD_FILE.new" "$UNDER_LOAD_FILE"
+i=0
+while [ $i -lt 300 ] && kill -0 "$hog" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+kill -0 "$hog" 2>/dev/null || echo hog-gone
+exit "$1"`, "sh", strconv.Itoa(want))
+			if code != want {
+				t.Errorf("exit %d, want the command's %d", code, want)
+			}
+			for _, w := range []string{"hog-started", "load 261.00 is at the load cap 50 (-l); hogs stopped", "hog-gone", "the command exited " + strconv.Itoa(want) + ", its hogs were stopped at the load cap"} {
+				if !strings.Contains(out, w) {
+					t.Errorf("no %q in:\n%s", w, out)
+				}
+			}
+		})
+	}
+}
+
+// freshQueue runs fresh-queue.sh with a mem-guard that says check's fixture
+// and TMPDIR at a folder of its own.
+func freshQueue(t *testing.T, check string, checkExit int) (func(args ...string) (int, string), string) {
+	t.Helper()
+	standIn(t, check, checkExit)
+	t.Setenv("PATH", os.Getenv("PATH")+":/usr/bin:/bin:/usr/sbin:/sbin")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	script := filepath.Join(repoRoot(t), "scripts", "fresh-queue.sh")
+	return func(args ...string) (int, string) {
+		t.Helper()
+		cmd := exec.Command(script, args...)
+		out, err := cmd.CombinedOutput()
+		if _, ok := err.(*exec.ExitError); err != nil && !ok {
+			t.Fatal(err)
+		}
+		return cmd.ProcessState.ExitCode(), string(out)
+	}, tmp
+}
+
+// The command runs while the loops make and run fresh scripts, finds an empty
+// DF_SHARED_TMPDIR of its own (so no stand-in in it was ever run), and its
+// status comes back; the loops and the folder are gone after.
+func TestFreshQueueRunsTheCommandBesideItsLoops(t *testing.T) {
+	run, tmp := freshQueue(t, "check-ok.txt", 0)
+	// Two different fresh scripts seen (60 s at most) is a loop at work.
+	code, out := run("-n", "1", "--", "sh", "-c", `
+[ -d "$DF_SHARED_TMPDIR" ] && [ -z "$(ls "$DF_SHARED_TMPDIR")" ] && echo shared-empty
+i=0; first=
+while [ $i -lt 600 ]; do
+	for f in "$DF_SHARED_TMPDIR"/../f0-*; do
+		[ -e "$f" ] || continue
+		[ -z "$first" ] && first=$f
+		[ "$f" = "$first" ] || { echo loop-works; exit 7; }
+	done
+	sleep 0.1; i=$((i + 1))
+done`)
+	if code != 7 || !strings.Contains(out, "shared-empty") || !strings.Contains(out, "loop-works") {
+		t.Errorf("exit %d, want 7:\n%s", code, out)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) > 0 {
+		t.Errorf("left %s in TMPDIR", left[0].Name())
+	}
+}
+
+// Without a command it runs a stand-in nobody has run, twice, and prints both
+// times; -n 0 is the control.
+func TestFreshQueueTimesItsOwnStandIn(t *testing.T) {
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("no perl")
+	}
+	run, _ := freshQueue(t, "check-ok.txt", 0)
+	code, out := run("-n", "0")
+	if code != 0 || !regexp.MustCompile(`first exec: [0-9.]+ s\nsecond exec: [0-9.]+ s\n`).MatchString(out) {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+// A blocked mem-guard: exit 3, and the command never runs.
+func TestFreshQueueRefusesWhenBlocked(t *testing.T) {
+	run, _ := freshQueue(t, "check-blocked.txt", 1)
+	code, out := run("-n", "1", "--", "echo", "command-ran")
+	if code != 3 || !strings.Contains(out, "BLOCKED; not starting") || strings.Contains(out, "command-ran") {
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }

@@ -237,7 +237,7 @@ func CheckText(text string) error {
 		return errors.New("a memory needs text: one fact in a sentence or two")
 	}
 	if n := utf8.RuneCountInString(t); n > MaxText {
-		return fmt.Errorf("a memory is one fact of at most %d characters (this one has %d): split it, or put the long version in the docs and remember where it is", MaxText, n)
+		return fmt.Errorf("a memory is one fact of at most %d characters (this one has %d): cut %d, split it, or put the long version in the docs and remember where it is", MaxText, n, n-MaxText)
 	}
 	if kind := FindSecret(t); kind != "" {
 		return &SecretError{Kind: kind}

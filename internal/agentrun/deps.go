@@ -35,6 +35,9 @@ type DepLink struct {
 	Lock string
 	// Err is why a DepFailed folder was not made.
 	Err string
+	// Replaced is the cache folders a node_modules that was made here held
+	// before (".vite"), "nothing" for an empty one; "" when there was none.
+	Replaced string
 }
 
 // The DepLink states.
@@ -100,8 +103,9 @@ func sameFile(a, b string) bool {
 
 // ShareDeps links, in the worktree wt, each node_modules folder the main
 // checkout main has, where wt has the same folder with a package.json, no
-// node_modules of its own, and the same lock file as main. It never
-// removes or replaces anything. When a link would show as untracked (a
+// node_modules of its own, and the same lock file as main. A node_modules
+// that holds only a cache (CacheOnly) is replaced; it never removes or
+// replaces anything else. When a link would show as untracked (a
 // .gitignore that says node_modules/ ignores folders, not links), it adds
 // node_modules to the repository's info/exclude.
 func ShareDeps(main, wt string) []DepLink {
@@ -134,8 +138,12 @@ func placeDeps(main, wt, done string, place func(target, link string) error) []D
 		}
 		link := filepath.Join(wt, d, "node_modules")
 		target := filepath.Join(main, d, "node_modules")
+		if _, only := CacheOnly(target); only {
+			continue // a test run's cache, no packages to give
+		}
 		dl := DepLink{Dir: d, Lock: lock}
-		if fi, err := os.Lstat(link); err == nil {
+		held, cache := CacheOnly(link)
+		if fi, err := os.Lstat(link); err == nil && !cache {
 			switch {
 			case fi.Mode()&os.ModeSymlink == 0:
 				dl.State = DepOwn
@@ -152,12 +160,15 @@ func placeDeps(main, wt, done string, place func(target, link string) error) []D
 			out = append(out, dl)
 			continue
 		}
-		if err := place(target, link); err != nil {
+		if err := placeOver(target, link, cache, place); err != nil {
 			dl.State, dl.Err = DepFailed, err.Error()
 			out = append(out, dl)
 			continue
 		}
 		dl.State, placed = done, true
+		if cache {
+			dl.Replaced = held
+		}
 		out = append(out, dl)
 	}
 	if placed {
@@ -166,9 +177,67 @@ func placeDeps(main, wt, done string, place func(target, link string) error) []D
 	return out
 }
 
+// cacheEntries are what a test run or a build writes into a node_modules
+// that has no packages: never a package, a .bin or a package manager's
+// state. Only a folder of nothing but these is replaced.
+var cacheEntries = map[string]bool{".vite": true, ".vite-temp": true, ".vitest": true, ".cache": true, ".DS_Store": true}
+
+// CacheOnly reports whether the node_modules at path is a real folder (no
+// link) with nothing in it but caches, and names them ("nothing" for an
+// empty folder): vitest writes node_modules/.vite into a tree that has no
+// packages, and the folder then looks like an install.
+func CacheOnly(path string) (held string, ok bool) {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.IsDir() {
+		return "", false
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return "", false
+	}
+	var names []string
+	for _, e := range entries {
+		if !cacheEntries[e.Name()] {
+			return "", false
+		}
+		names = append(names, e.Name())
+	}
+	if len(names) == 0 {
+		return "nothing", true
+	}
+	return strings.Join(names, ", "), true
+}
+
+// placeOver is place where link may hold a cache-only folder: that one is
+// moved aside first, back when place fails, and removed once it is done.
+func placeOver(target, link string, cache bool, place func(target, link string) error) error {
+	if !cache {
+		return place(target, link)
+	}
+	aside, err := os.MkdirTemp(filepath.Dir(link), ".df-node-modules-cache-")
+	if err != nil {
+		return err
+	}
+	old := filepath.Join(aside, "node_modules")
+	if err := os.Rename(link, old); err != nil {
+		_ = os.Remove(aside)
+		return err
+	}
+	if err := place(target, link); err != nil {
+		if os.Rename(old, link) == nil {
+			_ = os.Remove(aside)
+		}
+		return err
+	}
+	_ = os.RemoveAll(aside)
+	return nil
+}
+
 // MissingDeps is each folder (relative) the main checkout has a
 // node_modules for, ruled by a lock file, where the worktree wt has the
-// package.json but no node_modules: a tree whose scripts can't run yet.
+// package.json but no node_modules, or one that holds only a cache: a tree
+// whose scripts can't run yet. At the root node_modules/.bin is named when
+// main has it and wt doesn't; a package's .bin depends on what was hoisted.
 func MissingDeps(main, wt string) []string {
 	var missing []string
 	for _, d := range MainDepDirs(main) {
@@ -178,11 +247,25 @@ func MissingDeps(main, wt string) []string {
 		if lockFor(main, d) == "" {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(wt, d, "node_modules")); err != nil {
+		mainNM, nm := filepath.Join(main, d, "node_modules"), filepath.Join(wt, d, "node_modules")
+		if _, only := CacheOnly(mainNM); only {
+			continue
+		}
+		_, only := CacheOnly(nm)
+		_, err := os.Stat(nm)
+		switch {
+		case d == "." && isDir(filepath.Join(mainNM, ".bin")) && !isDir(filepath.Join(nm, ".bin")):
+			missing = append(missing, filepath.Join(depName(d), ".bin"))
+		case err != nil || only:
 			missing = append(missing, depName(d))
 		}
 	}
 	return missing
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 func pointsTo(link, target string) bool {
@@ -234,8 +317,11 @@ func DepsStep(main string, links []DepLink) (Step, bool) {
 	if len(links) == 0 {
 		return Step{}, false
 	}
-	var linked, shared, copied, diff, failed []string
+	var linked, shared, copied, diff, failed, replaced []string
 	for _, l := range links {
+		if l.Replaced != "" {
+			replaced = append(replaced, fmt.Sprintf("replaced %s (held only %s)", depName(l.Dir), l.Replaced))
+		}
 		switch l.State {
 		case DepCopied:
 			copied = append(copied, depName(l.Dir))
@@ -249,7 +335,7 @@ func DepsStep(main string, links []DepLink) (Step, bool) {
 			diff = append(diff, depName(l.Dir)+" ("+l.Lock+" differs)")
 		}
 	}
-	var parts []string
+	parts := replaced
 	if len(linked) > 0 {
 		parts = append(parts, fmt.Sprintf("linked %s to the main checkout's (%s), lock file unchanged", strings.Join(linked, ", "), main))
 	}

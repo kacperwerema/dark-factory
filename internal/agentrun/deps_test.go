@@ -209,3 +209,30 @@ for d in . packages/*; do rm -rf "$d"/node_modules/*; mkdir -p "$d/node_modules"
 	mainKept(steps)
 
 }
+
+// TestShareDepsCacheFolderComesBack: when the link can't be made, the
+// cache-only folder that was moved aside is back in its place.
+func TestShareDepsCacheFolderComesBack(t *testing.T) {
+	wt := t.TempDir()
+	writeAt(t, wt, "node_modules/.vite/vitest/results.json", "{}")
+	link := filepath.Join(wt, "node_modules")
+	fail := func(target, link string) error { return os.ErrPermission }
+	if err := placeOver(t.TempDir(), link, true, fail); err == nil {
+		t.Fatal("placeOver hid the failure")
+	}
+	if held, ok := CacheOnly(link); !ok || held != ".vite" {
+		t.Errorf("CacheOnly = %q %v, want the cache folder back", held, ok)
+	}
+	if entries, _ := os.ReadDir(wt); len(entries) != 1 {
+		t.Errorf("left beside it: %v", entries)
+	}
+	// A package, a .bin or an install's own state is never only a cache.
+	for _, name := range []string{"left-pad/index.js", ".bin/tsx", ".package-lock.json", ".pnpm/x", "@app/x"} {
+		nm := t.TempDir()
+		writeAt(t, nm, ".vite/x", "1")
+		writeAt(t, nm, name, "1")
+		if _, ok := CacheOnly(nm); ok {
+			t.Errorf("a folder with %s counts as only a cache", name)
+		}
+	}
+}

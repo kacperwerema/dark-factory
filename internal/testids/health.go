@@ -10,17 +10,10 @@ func init() {
 		"health.lint",
 		"health.lint.count",
 		"health.lint.error",
-		"health.lint.list",
 		"health.lint.row",
 		"health.lint.more",
 		"health.lint.cmd",
-		"health.derived",
-		"health.derived.value",
-		"health.derived.empty",
-		"health.score_gauge",
-		"health.components",
 		"health.warnings",
-		"health.component.*",
 		"health.opinion",
 		"health.opinion.value",
 		"health.opinion.empty",
@@ -29,14 +22,11 @@ func init() {
 		"health.recommendation",
 		"health.file_recommendation",
 		"health.dismiss_recommendation",
-		"health.chart.*",
-		"health.chart.empty",
 		"health.chart_table",
 		"health.list",
 
 		// The hall's Health page (templates/health_wb.html, Workshop Board L2);
 		// it reuses the ids above where they mean the same thing.
-		"health.classic",
 		"health.score",
 		"health.score.empty",
 		"health.score.value",
@@ -53,7 +43,7 @@ func init() {
 		"health.trends",
 		"health.trend.*",
 		"health.setup",
-		// Moved from the classic Health page (classic-page-gaps).
+		// Opinion and lint details.
 		"health.opinion.by",
 		"health.decided",
 		"health.decided.row",

@@ -73,16 +73,20 @@ func TestSiblingAskReachesSiblingsNextCall(t *testing.T) {
 	if out, _ := cliAs(t, cfg, "cli/consumer", "checklist", "cli/consumer"); strings.Contains(out, "Sibling asks") {
 		t.Errorf("asker's own call shows the block:\n%s", out)
 	}
-	// The sibling's next call on its issue shows it, with the answer line.
-	for i := 0; i < 2; i++ {
-		out, err := cliAs(t, cfg, "cli/producer", "checklist", "cli/producer")
-		if err != nil {
-			t.Fatal(err)
+	// The sibling's next call on its issue shows it, with the answer line;
+	// the lead sees it on every call.
+	out, err = cliAs(t, cfg, "cli/producer", "checklist", "cli/producer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"== Sibling asks (cli/producer) ==", "ask from cli/consumer (#1): Is handoff_route:", `issue-cli --project test answer cli/consumer "..."`, tracker.NotAnApproval} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
 		}
-		for _, want := range []string{"== Sibling asks (cli/producer) ==", "ask from cli/consumer (#1): Is handoff_route:", `issue-cli --project test answer cli/consumer "..."`, tracker.NotAnApproval} {
-			if !strings.Contains(out, want) {
-				t.Errorf("call %d: missing %q in:\n%s", i+1, want, out)
-			}
+	}
+	for i := 0; i < 2; i++ {
+		if out, _ := cliAs(t, cfg, "", "checklist", "cli/producer"); !strings.Contains(out, "ask from cli/consumer (#1)") {
+			t.Errorf("lead's call %d misses the ask:\n%s", i+1, out)
 		}
 	}
 	// --json output stays machine-readable.
@@ -196,5 +200,62 @@ func TestSiblingAnswerIsNoApproval(t *testing.T) {
 	}
 	if issue := loadLeadIssue(t, proj, "ready"); issue.Status != "backlog" || issue.HumanApproval != "" {
 		t.Fatalf("issue changed: status %q, approval %q", issue.Status, issue.HumanApproval)
+	}
+}
+
+// An open ask prints in full once per session to the issue's own worker:
+// later calls stay quiet, transition and ship remind in one line, start
+// (a new session) shows it again, and a new ask prints with a note of the
+// ones shown before.
+func TestSiblingAskShownOncePerSession(t *testing.T) {
+	cfg, proj := siblingProject(t)
+	if out, err := cliAs(t, cfg, "cli/consumer", "ask", "cli/producer", "FYI: the field is base_branch"); err != nil {
+		t.Fatalf("ask: %v\n%s", err, out)
+	}
+	if out, _ := cliAs(t, cfg, "cli/producer", "checklist", "cli/producer"); !strings.Contains(out, "ask from cli/consumer (#1): FYI") {
+		t.Fatalf("first call misses the ask:\n%s", out)
+	}
+	if out, _ := cliAs(t, cfg, "cli/producer", "checklist", "cli/producer"); strings.Contains(out, "Sibling asks") {
+		t.Errorf("second call shows the ask again:\n%s", out)
+	}
+
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "cli/producer")
+	issue := loadLeadIssue(t, proj, "cli/producer")
+	call := func(command string) string {
+		ctx, stdout, _ := newTestContext(proj, false)
+		ctx.issue = issue
+		printSiblingAsks(ctx, command)
+		return stdout.String()
+	}
+	for _, command := range []string{"transition", "ship"} {
+		want := "\nSibling asks: 1 still open on cli/producer (#1 from cli/consumer); answer before it moves on: issue-cli --project test answer cli/consumer \"...\"\n"
+		if got := call(command); got != want {
+			t.Errorf("%s: got %q, want %q", command, got, want)
+		}
+	}
+	if got := call("start"); !strings.Contains(got, "== Sibling asks (cli/producer) ==") || !strings.Contains(got, "ask from cli/consumer (#1): FYI") {
+		t.Errorf("start doesn't show the ask again:\n%s", got)
+	}
+	if got := call("checklist"); got != "" {
+		t.Errorf("call after start shows it again:\n%s", got)
+	}
+
+	// A second ask prints in full, with the first one named.
+	if out, err := cliAs(t, cfg, "cli/consumer", "ask", "cli/producer", "Which file holds it?"); err != nil {
+		t.Fatalf("ask: %v\n%s", err, out)
+	}
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "cli/producer")
+	got := call("checklist")
+	if !strings.Contains(got, "ask from cli/consumer (#2): Which file holds it?") || strings.Contains(got, "(#1): FYI") || !strings.Contains(got, "and 1 shown before, still open (#1 from cli/consumer)") {
+		t.Errorf("second ask block:\n%s", got)
+	}
+
+	// Answered: nothing to remind of.
+	if out, err := cliAs(t, cfg, "cli/producer", "answer", "cli/consumer", "agreed"); err != nil {
+		t.Fatalf("answer: %v\n%s", err, out)
+	}
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "cli/producer")
+	if got := call("transition"); got != "" {
+		t.Errorf("transition after the answer:\n%s", got)
 	}
 }

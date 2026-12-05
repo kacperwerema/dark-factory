@@ -10,10 +10,9 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// Card markers: the coordination chips the workboard puts on a card. Any view
-// that shows issues (the system pages' rows too) builds a markerCtx once per
-// request and renders cardMarkers with {{template "markers" .}}, so every view
-// shows the same chips.
+// Card markers: the coordination chips on a hall crate and a system page's row.
+// A view builds a markerCtx once per request and draws cardMarkers, so every
+// view shows the same chips.
 
 // Marker is one chip.
 type Marker struct {
@@ -28,9 +27,6 @@ type Marker struct {
 	Struck bool   // a blocked-on whose target is done
 }
 
-// Waiting reports whether the chip is something the owner has to do.
-func (m Marker) Waiting() bool { return m.Tone == "amber" }
-
 // markerCtx is what cardMarkers needs beyond the issue itself.
 type markerCtx struct {
 	proj      *tracker.Project
@@ -42,11 +38,6 @@ type markerCtx struct {
 	// green run (.ci/state.json "blamed").
 	ciRed   map[string]bool
 	ciState *ci.State
-}
-
-// newMarkerCtx reads ownerAttention for every issue once.
-func newMarkerCtx(proj *tracker.Project, prefix string, issues []*tracker.Issue, now time.Time) *markerCtx {
-	return newMarkerCtxFor(proj, prefix, issues, issues, now)
 }
 
 // newMarkerCtxFor reads ownerAttention only for the issues a view shows

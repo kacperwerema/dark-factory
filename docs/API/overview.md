@@ -20,17 +20,17 @@ The viewer's code is the `internal/viewer` package: the `.go` files, `templates/
 - `helpers.go` — `projectRoot`, `fileExists`, `resolveProjectWorkDir`, `valueOrDash`, `trimSnippet`
 - `images.go` — `rewriteRelativeImages` (relative `<img src>` → `/files/`), `handleProjectFile` (image-only, root-confined `/p/<project>/files/` route)
 - `tmux.go` — agent session listing (`listTmuxSessions`), matching (`sessionMatchesIssue`), notification (`tmuxSendKeys`), existence probe (`agentrun.HasSession`, through `agentTmuxTarget`)
-- `handlers_list.go` — list view, filters, `IssueView`, `attachScores`, `/hash` polling (plus the `pages` value from `pagesHash`), `/issues.json` (each issue carries the server's `status_color`, `status_text_color` and `priority_color`; `auto-refresh.js` paints with them and keeps no map of its own)
+- `handlers_list.go` — list view, filters, `IssueView`, `attachScores`, `/hash` polling (plus the `pages` value from `pagesHash`), `/issues.json` (each issue carries the server's `status_color`, `status_text_color` and `priority_color`; for a client to paint with)
 - `handlers_pages.go` — project pages: the frame (`pageView`), `/pages/<n>`, the sandboxed `/page-raw/` route (`resolvePageFile`: page folders only, extension allowlist, no symlink escape), `pagesHash`, `/status.json` (`statusJSON`). See [Workbench Files](../workbench-files.md#project-pages-status_page-pages)
-- `handlers_board.go` — board and graph views
-- `handlers_detail.go` — detail page, `renderBodyWithDataTable`, `renderDataTable`, transition preview, `findIssueBySlug`
+- `handlers_graph.go` — the graph view
+- `handlers_detail.go` — `GET /issue/<slug>` (the station), approvals.json, transition preview, `findIssueBySlug`
 - `handlers_issue_mutate.go` — update/create/delete/approve/upload, edit-in-nvim full-file editor goroutine (writes the entire markdown file to a temp, parse-validates on save, calls `tracker.RewriteIssueFile`)
 - `handlers_data.go` — `/data` endpoints (`extractDataSlugAndID` + add/set-status/set-comment/remove)
 - `handlers_comments.go` — comment add/get/toggle/delete
 - `handlers_workflow.go` — retros, bug status, docs pages
 - `handlers_dispatch.go` — agent dispatch, `startAgentSession`, `buildAgentPrompt`, `buildRetrosReviewPrompt`
 - `handlers_github.go` — github page, fetch, import
-- `connections_view.go` — connections between departments (`/connections`, `/connections.json`), the company page's Connections block and room feet, the map lot's ⇄ chip; the model is `internal/connections`
+- `connections_view.go` — connections between departments (`/connections`, `/connections.json`), the floor's roads and rooms' ⇄ counts, the map lot's ⇄ chip; the model is `internal/connections`
 - `shelf.go` — the departments' outputs shelf (`/shelf`, `/shelf/review`, the sandboxed `/shelf/file/` route with Range for videos), the company page's 📦 links and HQ block, the shelf rows in Waiting on you; the record is `internal/outputs`
 - `shelf_read.go` — the output reader (`/shelf/read/<id>`) and its comment writes (`/shelf/comment`, `/shelf/comment/resolve`); comments, versions, render and diff are in `internal/outputs`
 - `connectors_view.go` — department connectors on the company page (the room's 🔌 block, Check now, `/connectors.json`), their Needs you rows; the run-time side is `internal/connectors`
@@ -43,7 +43,7 @@ The viewer's code is the `internal/viewer` package: the `.go` files, `templates/
 - `handlers_lead_chat.go` — the lead chat's model and endpoints (`/lead.json`, `/lead/send`, `/lead/key`: `buildLeadChat`, `cleanPane`, `leadQuestions`, `cleanMessage`) and `/leads`
 - `ceo_images.go` — images in the CEO chat: `/lead/image` (`handleCEOImage`), the prompt's `[Image: <path>]` lines (`ceoImageLines`) and the owner's turn thumbnails (`ceoTurnImages`)
 - `ceo_chat.go` — the CEO chat page (`/lead`, `?part=live`: `buildCEOChat`, `buildCEOLive`); `ceo_transcript.go` reads the lead's Claude Code transcript (`leadTranscript`, `readLeadTranscript`, `parseTranscript`, `openCEOQuestions`); `ceo_pane.go` reads the pane (`parseCEOPane`: the fallback turns, working line, menu, mode); `ceo_question.go` the AskUserQuestion widget on the pane and `/lead/answer` (`parsePaneAsk`, `paneAnswerSteps`); `ceo_switcher.go` the switcher and /leads' rows (`leadRows`, `readLeadState`, `paneLeadState`)
-- `handlers_agents.go` — agents canvas (`buildAgentsModel`, `AgentsModel`), agent detail, `handleAgentOpen` (open a session in a terminal), `handleLeadSpawn`
+- `handlers_agents.go` — agents.json (`buildAgentsModel`, `AgentsModel`), agent detail, `handleAgentOpen` (open a session in a terminal), `handleLeadSpawn`
 - `internal/agentrun/` — the shared tmux + worktree launcher (`Start`, `Paste`, `CapturePane`, `CaptureHistory`, `SendKey`) used by the server and `issue-cli`; `lead.go` holds `LeadSpec` and `DepartmentLeadSpec` so `POST /lead/spawn` and `issue-cli lead spawn` start identical sessions
 - `internal/tracker/lead.go`, `lead_brief.go` — epic link (`ParentSlug`, `IsEpic`, `EpicChildren`), `LeadSessionName`, `LeadFor` routing, `IssueWorktree` (`work/<slug>` from HEAD; epics and their children get no special branch, and an old `base:` on an epic is a plain custom field), the lead brief's default text and handoff notes; `internal/briefing` renders the dispatch prompt and the lead briefs
 - `internal/tracker/issue.go` — Issue struct, ParseIssue, LoadIssues, frontmatter update (every scalar write goes through `setFrontmatterScalar`: literal replace, `escapeYAMLScalar`), `RewriteIssueFile` (parse-validated, locked, atomic full-file write)
@@ -85,10 +85,10 @@ When working on API changes:
 | POST   | `/owner/code`                                 | Make a one-time code and show it outside HTTP (macOS dialog or the viewer's terminal, `-owner-code`); `303` to `/owner?sent=…`, `?wait=1` within 30s of the last code. The code never appears in an answer |
 | POST   | `/owner/pair`                                 | Form `code` (and `next`): the right code sets the `iv_owner` cookie (HttpOnly, SameSite=Strict) and `303`s to `next` or `/owner`; a wrong, used or expired code gets `403` (`303` to `/owner?wrong=1` for a browser) |
 | POST   | `/owner/signout`                              | End this browser's owner session |
-| GET    | `/board`                                      | Kanban board view              |
+| GET    | `/board`, `/workboard`                        | `302` to the hall (`?department=` kept for a department with a workflow file) |
 | GET    | `/graph`                                      | Workflow status graph          |
 | GET    | `/docs`                                       | Documentation viewer           |
-| GET    | `/issue/<slug>`                               | Issue detail view              |
+| GET    | `/issue/<slug>`                               | The station (`?tab=`)          |
 | PATCH  | `/issue/<slug>`                               | Update issue frontmatter/body  |
 | POST   | `/issue/<slug>/dispatch`                      | Dispatch the issue's worker — body `{agent, force?}`. The spec comes from `agentrun.DispatchSpec`, shared with `issue-cli dispatch`. `409` with `{status: "waiting-on-gate", gate}` when the issue only waits on the owner's approval and no worker is live; `force: true` dispatches anyway |
 | POST   | `/issue/<slug>/dispatch/reprompt`             | Re-send the current briefing into the live worker (`agentrun.Reprompt`, as `issue-cli dispatch <slug> --reprompt`); `409` with `status: "no-session"` when none runs |
@@ -135,7 +135,7 @@ When working on API changes:
 | POST   | `/hall/station/<status>/edit/save`            | The same fields plus `reason`: writes the workflow file and commits it on main, then 303 to the station with `?saved=<sha>` (a department file git does not track: written in place, no `reason`, no commit, `?saved=in-place`); 400 with the reason when refused, 409 when stale. Same-origin only |
 | GET    | `/hall/gate/<status>`                         | The gate before the status: gating transitions, issues waiting, YOLO barrier, overlays; 404 when no gate stands there |
 | GET    | `/hall/ci`                                    | The CI scanner opened: state, commands, failures, landed since green, blamed issues, log tail; 404 without `ci:` |
-| GET    | `/agents`                                     | Agents canvas (see [UI](../UI/overview.md#agents-canvas)) |
+| GET    | `/agents`                                     | Crew (see [UI](../UI/overview.md#crew)) |
 | GET    | `/agents.json`                                | Canvas model: `project_lead`, `department_leads` (one per department, `kind: department-lead`, its `department`; live or not), `epics` (each open epic's issue and children running/total), `workers` (each with its issue's `department`, empty for Product), `unfinished`, `others`, `listed_at` |
 | GET    | `/agents/detail?session=<name>&issue=<slug>`  | Selected-agent panel: the issue's last 5 comments, `branch`/`against`/`diff_stat`. `400` unless `session` is an `agent-*`/`lead-*` name |
 | POST   | `/agents/open`                                | Open a live session in a terminal, like a dispatch re-attach — body `{session}`. Returns `{status: "opened", steps, attach_cmd, switch_cmd}`. When a terminal is already attached it opens none: `status: "focused"` when i3 brought the window titled with the session name to the front, else `"already-open"`. With `terminal: none` it opens nothing: in `tmux_session` mode it selects the agent's window (`"selected"`). A `lead-*` follows `lead_terminal:` instead: unset or `none` is that same headless answer even when `terminal:` is set; otherwise it runs `agentrun.LeadTerminalStep` (`status: "opened"`; with `tmux-window`, an existing tab is left as it is). `409` with `status: "no-session"` when it isn't running, `400` for a name that isn't `agent-*`/`lead-*` |
@@ -152,6 +152,110 @@ When working on API changes:
 | POST   | `/lead/answer`                                | Body `{question, picks, other}`: answers the AskUserQuestion on the lead's screen (`picks` are option keys from 1, `other` at most 500 characters, on one line) by pressing its keys. `{status: "sent"}`; `409` `moved-on` when the screen shows another question or none (nothing pressed), `409` `no-session`, `400` when the answer doesn't fit (one answer for a single choice) |
 | POST   | `/lead/key`                                   | Body `{key}`, one of `Escape`, `Enter`, `Up`, `Down`, `1`, `2`, `3`, `SendNow`, `Expand`, `Background`, `CtrlC` (one per 5 s), `ShiftTab`: pressed in the live lead (`agentrun.SendKey`). `{status: "sent"}`; `400` for any other key, `409` `no-session` |
 | POST   | `/lead/spawn`                                 | Start (or re-attach) the project lead; optional `agent`. Returns the dispatch `{status, session, steps}`. What opens follows `lead_terminal:` like `issue-cli lead spawn`, never `terminal:`: unset is headless and the response carries `attach_cmd`/`switch_cmd`; `tmux-window` adds a detached tab to `lead_window_session` (a `warning` step plus the hints when it can't). A body with `epic` gets `422`: one lead per project. `?dept=<name>` starts that department's lead `lead-<project>-<dept>` instead (an unknown department is `404`) |
+
+## JSON routes
+
+Every route that answers JSON is public or internal. A public route is read outside the viewer's own pages (issue-cli, the issue-approve mod, a script or a playtest), so its keys are frozen for 1.x:
+
+> Within 1.x a public viewer JSON route may gain keys but never loses, renames or retypes one.
+
+A POST's answer is inside the freeze just as a GET's is: `POST issue/<slug>/approve` and `POST issue/<slug>/check-script` are pinned beside the GETs. `internal/viewer/testdata/json-shapes/<name>.json` pins each public route's key paths and types (a POST's from the answer to its case's body), taken from a sandbox board; `TestViewerJSONShapes` fails on a removed, renamed or retyped key and only notes an added one (`go test ./internal/viewer -run TestViewerJSONShapes -update` records it). It shares its compare with issue-cli's `--json` shapes (`internal/jsonshape`, [CLI](../CLI/overview.md#adding-a-command)). An internal route is read only by the viewer's own JS and templates: its body may change with them. `needs-you.json`, `agents.json` and `lead.json` are pinned beside the six read by tools; `issues.json`, `hash`, `connectors.json` and `metrics.json` belong to the pages' JS and are outside the freeze (D-1 of factory/viewer-json-routes-a-publicinternal-classification-guard-and-shape-files-for-the-public-ones-one-compare-shared-with-issue-cli, from report o-20261129-a1a5).
+
+### Shared state files
+
+The same rule holds for the state files that stay on disk across an upgrade and that another build or process reads: within 1.x a shared state file may gain keys but never loses, renames or retypes one. They are `viewer.json`, `<issue>.data.json`, `<issue>.stats.json`, `.ci/state.json`, `.ci/runs/<sha>.json`, and the `.health/` snapshots and opinions (also `issue-cli-sync.json` and `issue-cli-visibility.json`). `internal/jsonfile/testdata/state-shapes/<name>.json` pins their key paths and types (`TestStateFileShapes`), and `testdata/state-samples/v0.65.4/` holds each as the last release wrote it, which `TestStateFilesLoadFromLastRelease` must still load. Every other `jsonfile.Write` (auto-start, queue, jobs, bench, connectors, the payments kit, the owner's session store and the rest) is internal: read only by the same install or build, so it may change; `TestEveryStateFileIsClassified` puts each write site in the shared or the internal list, with why.
+
+**Outside the freeze, among the routes:** `issues.json`, `hash`, `connectors.json` and `metrics.json` belong to the pages' JS (D-1 above). Every route the table below marks `public` is inside it.
+
+`TestEveryJSONRouteIsClassified` reads routes.go: a route whose handler can answer JSON (it reaches a func that sets `Content-Type: application/json` or encodes into the response) needs a key in `jsonRoutes` (`internal/viewer/json_routes_test.go`), a public one a case in `viewerShapeCases`, and this table the same rows and classes. Routes are under `/p/<project>/` unless they start with `/`.
+
+| Route | Class | Read by |
+|:--|:--|:--|
+| `GET release.json` | public | issue-cli release reads its rows (cmd/issue-cli/cmd_release.go fetchReleaseRows); internal/checks/lib.sh's stand-in viewer serves it |
+| `GET status.json` | public | issue-cli status --json prints it (cmd_status.go); dispatch-status-cli.sh compares the two byte for byte |
+| `GET issue/<slug>/approvals.json` | public | the issue-approve Claude Code mod (claude-mods/issue-approve/hooks/register.tsx, typed in types/index.d.ts) |
+| `GET /project-for` | public | the issue-approve mod finds its project from its folder (register.tsx) |
+| `POST issue/<slug>/approve` | public | the issue-approve mod approves a gate (register.tsx); the Station's approve button |
+| `POST issue/<slug>/check-script` | public | the issue-approve mod starts the guided checks (register.tsx); the Station's button |
+| `GET needs-you.json` | public | playtest sessions (needs-you.yaml) and internal/checks read it; pinned by D-1 |
+| `GET agents.json` | public | playtest sessions (one-terminal-hints, remove-sub-leads, agent-routing) read it and the CHANGELOG records its keys; pinned by D-1 |
+| `GET lead.json` | public | scripts/security-check.sh and static/ceo-chat.js; pinned by D-1 |
+| `GET /debug/pprof/` | internal | a refusal (refuseNonOwner) only; the profiles are pprof's |
+| `GET /manifest.webmanifest` | internal | the browser reads the app manifest (push_view.go) |
+| `GET /push` | internal | the Phone notifications page (static/push.js) |
+| `POST /push/<action>` | internal | static/push.js and the service worker (static/sw.js) |
+| `POST action/<id>` | internal | templates/_project_actions.html |
+| `GET agents/detail` | internal | the Crew page's agent panel (handlers_agents.go) |
+| `POST agents/open` | internal | static/crew.js, static/station.js |
+| `POST autostart/<action>` | internal | static/crew-all.js |
+| `GET connections.json` | internal | the Connections page's JS (connections_view.go JSONURL) |
+| `GET connectors.json` | internal | the Connectors page's JS (connectors_view.go StateURL): outside the freeze (D-1) |
+| `POST crew/<action>` | internal | static/crew-all.js |
+| `GET crew/tail` | internal | static/crew-all.js |
+| `POST decisions/<ref>/confirm` | internal | the decisions page (decisions_confirm.go) |
+| `POST decisions/<ref>/let-go` | internal | the decisions page (decisions_expiry.go) |
+| `POST decisions/<ref>/renew` | internal | the decisions page (decisions_expiry.go) |
+| `POST decisions/challenge/resolve` | internal | static/needs-you.js |
+| `POST docs/<page>/edit-in-nvim` | internal | static/station.js |
+| `POST github/fetch` | internal | templates/github.html |
+| `POST github/import` | internal | templates/github.html |
+| `GET hash` | internal | static/workshop.js and page.html poll it as a change signal (cmd/viewer-memory too): outside the freeze (D-1) |
+| `POST issue/<slug>` | internal | the Station's edits (handleUpdateIssue) |
+| `POST issue/<slug>/action/<id>` | internal | templates/_project_actions.html |
+| `POST issue/<slug>/checkbox` | internal | the Station's boxes (station.go) |
+| `POST issue/<slug>/clarify` | internal | static/needs-you.js, the Station's clarify form |
+| `GET issue/<slug>/comments` | internal | static/station-body.js |
+| `POST issue/<slug>/comments` | internal | static/station-body.js |
+| `POST issue/<slug>/comments/delete` | internal | static/station-body.js |
+| `POST issue/<slug>/comments/toggle` | internal | static/station-body.js |
+| `POST issue/<slug>/data` | internal | static/station-body.js; agents use issue-cli data |
+| `DELETE issue/<slug>/data/<id>` | internal | static/station-body.js |
+| `POST issue/<slug>/data/<id>/comment` | internal | static/station-body.js |
+| `POST issue/<slug>/data/<id>/status` | internal | static/station-body.js |
+| `POST issue/<slug>/data/<id>/tier` | internal | static/station-body.js |
+| `POST issue/<slug>/delete` | internal | the Station's delete button |
+| `POST issue/<slug>/dispatch` | internal | the Station's start button (_workshop_station.html) |
+| `GET issue/<slug>/dispatch-prompt` | internal | the dispatch dialog (_project_actions.html) |
+| `POST issue/<slug>/dispatch/reprompt` | internal | static/station.js |
+| `POST issue/<slug>/edit-in-nvim` | internal | static/station.js |
+| `POST issue/<slug>/partner` | internal | static/needs-you.js, static/station.js |
+| `GET issue/<slug>/playtest` | internal | static/playtest-run.js |
+| `POST issue/<slug>/playtest` | internal | static/playtest-run.js |
+| `POST issue/<slug>/send-back` | internal | static/needs-you.js, static/station.js |
+| `GET issue/<slug>/transition` | internal | the Station's transition preview (station_more.go) |
+| `POST issue/<slug>/type` | internal | static/station.js |
+| `POST issue/<slug>/yolo-review` | internal | static/yolo-review.js |
+| `GET issues.json` | internal | the list and board pages' JS; security-check.sh and internal/timing only time it: outside the freeze (D-1) |
+| `POST issues/create` | internal | static/workshop-issues.js, static/workshop-health.js |
+| `POST jobs/<name>/run` | internal | the jobs card (jobs_view.go) |
+| `POST lead/answer` | internal | the lead chat page's question cards (ceo_question.go) |
+| `POST lead/file` | internal | static/ceo-chat.js |
+| `POST lead/image` | internal | static/ceo-chat.js |
+| `POST lead/key` | internal | the lead chat page (ceo_chat.go) |
+| `POST lead/send` | internal | static/ceo-chat.js, static/workshop-retro.js |
+| `POST lead/spawn` | internal | templates/_project_actions.html |
+| `GET memory.json` | internal | the memory page; agents use issue-cli memory (memory_view.go) |
+| `GET metrics` | internal | the Metrics page; handleMetrics answers metrics.json too |
+| `GET metrics.json` | internal | templates/metrics.html: outside the freeze (D-1) |
+| `POST needs-you/approve` | internal | static/needs-you.js |
+| `POST owner-checks/tick` | internal | static/owner-checks.js, static/yolo-review.js |
+| `POST owner-steps/<id>` | internal | static/needs-you.js |
+| `POST postmortem/<id>/decide` | internal | static/postmortem.js |
+| `POST postmortems/default-after` | internal | the post-mortems page (postmortem_defaults.go) |
+| `POST postmortems/defaults` | internal | the post-mortems page (postmortem_defaults.go) |
+| `POST postmortems/mark` | internal | static/postmortems.js |
+| `POST postmortems/undo` | internal | static/postmortems.js |
+| `POST queue/<action>` | internal | static/crew-all.js |
+| `POST retros/bug/<id>/status` | internal | static/workshop-retro.js |
+| `POST retros/retro/<id>/status` | internal | static/workshop-retro.js |
+| `POST retros/review` | internal | static/workshop-retro.js |
+| `POST shelf/comment` | internal | the shelf reader (shelf_read.go) |
+| `POST shelf/comment/resolve` | internal | the shelf reader (shelf_read.go) |
+| `POST upload` | internal | the issue page's attachments |
+| `GET yolo.json` | internal | static/yolo.js, static/workshop-yolo.js |
+| `POST yolo/<action>` | internal | static/yolo.js, static/workshop-yolo.js |
+| `POST yolo/review` | internal | static/yolo-review.js |
+| `POST yolo/review/all` | internal | static/yolo-review.js |
 
 ## Edit in nvim
 

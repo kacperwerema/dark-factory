@@ -50,13 +50,10 @@ func runPageCheck(ctx *Context, args []string) error {
 	maxTitle := fs.Int("max-title", pagecheck.MaxTitle, "longest <title> allowed, in characters")
 	timeout := fs.Duration("timeout", 10*time.Second, "timeout per URL")
 	delay := fs.Duration("delay", 200*time.Millisecond, "pause between requests")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, minArgs(1, &usageError{msg: "page-check needs a URL or a sitemap.xml URL: issue-cli page-check https://<site>/sitemap.xml" + helpHint(fs)})); err != nil {
 		return err
 	}
 	targets := fs.Args()
-	if len(targets) == 0 {
-		return &usageError{msg: "page-check needs a URL or a sitemap.xml URL: issue-cli page-check https://<site>/sitemap.xml" + helpHint(fs)}
-	}
 	for _, t := range targets {
 		if !strings.HasPrefix(t, "http://") && !strings.HasPrefix(t, "https://") {
 			return &usageError{msg: fmt.Sprintf("page-check: %q is not an http(s) URL", t) + helpHint(fs)}

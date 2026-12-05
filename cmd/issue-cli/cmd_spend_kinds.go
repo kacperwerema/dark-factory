@@ -14,17 +14,23 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// spendWindow is the window spend --kinds and --turns read: --since and
-// --until (a date or an RFC 3339 time), else the last --days calendar days.
+// spendWindow is the window spend --kinds, --turns and --context read:
+// --since and --until (a date or an RFC 3339 time), else the last --days
+// calendar days.
 type spendWindow struct {
 	since, until time.Time
 }
 
+// rfc3339Minutes is an RFC 3339 time without seconds (2026-11-29T04:00+01:00).
+const rfc3339Minutes = "2006-01-02T15:04Z07:00"
+
 // parseSpendTime reads a date (its midnight; for until the next one, so the
-// day is in) or an RFC 3339 time.
+// day is in) or an RFC 3339 time, seconds optional.
 func parseSpendTime(s string, end bool, loc *time.Location) (time.Time, error) {
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, nil
+	for _, layout := range []string{time.RFC3339, rfc3339Minutes} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, nil
+		}
 	}
 	if t, err := time.ParseInLocation("2006-01-02", s, loc); err == nil {
 		if end {
@@ -32,7 +38,7 @@ func parseSpendTime(s string, end bool, loc *time.Location) (time.Time, error) {
 		}
 		return t, nil
 	}
-	return time.Time{}, fmt.Errorf("%q is not a date (2026-11-11) or a time (2026-11-11T20:00:00Z)", s)
+	return time.Time{}, fmt.Errorf("%q is not a date (2026-11-11) or an RFC 3339 time with an offset (2026-11-11T20:00:00Z, 2026-11-11T20:00+01:00)", s)
 }
 
 func spendWindowOf(now time.Time, days int, daysGiven bool, since, until string) (spendWindow, error) {
@@ -45,14 +51,14 @@ func spendWindowOf(now time.Time, days int, daysGiven bool, since, until string)
 		if err != nil {
 			return w, fmt.Errorf("--since: %w", err)
 		}
-		w.since = t
+		w.since = t.In(now.Location())
 	}
 	if until != "" {
 		t, err := parseSpendTime(until, true, now.Location())
 		if err != nil {
 			return w, fmt.Errorf("--until: %w", err)
 		}
-		w.until = t
+		w.until = t.In(now.Location())
 	}
 	if !w.since.Before(w.until) {
 		return w, fmt.Errorf("the window is empty: --since %s is not before --until %s", w.since.Format(time.RFC3339), w.until.Format(time.RFC3339))
@@ -222,11 +228,13 @@ func runSpendTurns(ctx *Context, w spendWindow, slug string) error {
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(out)
-	fmt.Fprintln(tw, "ISSUE\tSESSIONS\tTURNS\tTRANSITION (REFUSED)\tVALIDATE\tREAD\tRED ROUND\tREST\tRED ROUNDS\tDRY RUNS\tFOLLOW-ON READS\tFOLLOW-ON READ-ONLY\tCONTEXT READ\t")
+	fmt.Fprintln(tw, "ISSUE\tSESSIONS\tTURNS\tTRANSITION (REFUSED)\tVALIDATE\tREAD\tRED ROUND\tEDIT\tRUN\tGIT\tISSUE-CLI READ\tEXPLORE\tTEXT ONLY\tREST\tRED ROUNDS\tDRY RUNS\tFOLLOW-ON READS\tFOLLOW-ON READ-ONLY\tFOLLOW-ON EXPLORE\tCONTEXT READ\t")
 	row := func(it spend.IssueTurns) {
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d (%d)\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t\n", clipSlug(it.Slug), it.Sessions, it.Turns,
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d (%d)\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t\n", clipSlug(it.Slug), it.Sessions, it.Turns,
 			it.By[spend.CauseTransition].Turns, it.Refused, it.By[spend.CauseValidate].Turns, it.By[spend.CauseRead].Turns,
-			it.By[spend.CauseRedRound].Turns, it.By[spend.CauseRest].Turns, it.RedRounds, it.DryRuns, it.FollowOnReads, it.FollowOnReadOnly, tokens.Format(it.Context))
+			it.By[spend.CauseRedRound].Turns, it.By[spend.CauseEdit].Turns, it.By[spend.CauseRun].Turns, it.By[spend.CauseGit].Turns,
+			it.By[spend.CauseIssueRead].Turns, it.By[spend.CauseExplore].Turns, it.By[spend.CauseTextOnly].Turns,
+			it.By[spend.CauseRest].Turns, it.RedRounds, it.DryRuns, it.FollowOnReads, it.FollowOnReadOnly, it.FollowOnExplore, tokens.Format(it.Context))
 	}
 	limit := len(rep.Issues)
 	if slug == "" && limit > 20 {
@@ -247,15 +255,16 @@ func runSpendTurns(ctx *Context, w spendWindow, slug string) error {
 		var parts []string
 		for _, c := range spend.Causes {
 			n := t.By[c]
-			parts = append(parts, fmt.Sprintf("%s %s of turns, %s read", strings.ReplaceAll(c, "_", " "), pct(float64(n.Turns)/float64(t.Turns)), tokens.Format(n.Context)))
+			parts = append(parts, fmt.Sprintf("%s %s of turns, %s read", spend.CauseLabel(c), pct(float64(n.Turns)/float64(t.Turns)), tokens.Format(n.Context)))
 		}
 		fmt.Fprintf(out, "\nAll issues: %s.\n", strings.Join(parts, "; "))
 		n := float64(len(rep.Issues))
-		fmt.Fprintf(out, "Turns a batch would save: %d dry runs (%.2f per issue), %d follow-on reads (%.2f per issue), %d follow-on read-only turns (%s of turns, %s read).\n",
+		fmt.Fprintf(out, "Turns a batch would save: %d dry runs (%.2f per issue), %d follow-on reads (%.2f per issue), %d follow-on read-only turns (%s of turns, %s read), %d follow-on explore turns (%.2f per issue, %s read).\n",
 			t.DryRuns, float64(t.DryRuns)/n, t.FollowOnReads, float64(t.FollowOnReads)/n,
-			t.FollowOnReadOnly, pct(float64(t.FollowOnReadOnly)/float64(t.Turns)), tokens.Format(t.FollowOnReadOnlyContext))
+			t.FollowOnReadOnly, pct(float64(t.FollowOnReadOnly)/float64(t.Turns)), tokens.Format(t.FollowOnReadOnlyContext),
+			t.FollowOnExplore, float64(t.FollowOnExplore)/n, tokens.Format(t.FollowOnExploreContext))
 	}
-	fmt.Fprintln(out, "Causes: transition = an issue-cli transition call (refused: its result was an error); validate = make validate or reading its log; read = one Read, or one cat/head/tail/nl/sed -n of one file; red round = any other turn while a check of the issue's rounds or the session's make validate is red; rest = the others; dry runs = transition calls with --dry-run; follow-on reads = read turns straight after another read turn; follow-on read-only = a turn of one read-only call (Read, Grep, Glob, or a shell call of grep/ls/sed -n/cat, read-only git or issue-cli) straight after another. Only counts are kept: no command text.")
+	fmt.Fprintln(out, "Causes: transition = an issue-cli transition call (refused: its result was an error); validate = make validate or reading its log; read = one Read, or one cat/head/tail/nl/sed -n of one file; red round = any other turn while a check of the issue's rounds or the session's make validate is red; edit = Edit/Write or a shell patch (heredoc, sed -i, gofmt -w); run = go/make (not validate); git = a git call; issue-cli read = an issue-cli call that only prints (show, checklist, memory, ref, …); explore = Grep/Glob or a shell search or listing (grep -r, ls, find, several files); text only = no tool call; rest = the others; dry runs = transition calls with --dry-run; follow-on reads = read turns straight after another read turn; follow-on read-only = a turn of one read-only call (Read, Grep, Glob, or a shell call of grep/ls/sed -n/cat, read-only git or issue-cli) straight after another; follow-on explore = explore, git or issue-cli read turns of one call straight after another read-only turn of one call. Only counts are kept: no command text.")
 	return nil
 }
 

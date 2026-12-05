@@ -50,6 +50,9 @@ type Dispatch struct {
 	// Model is the model passed with --model; "" when none was (the
 	// CLI's own default, or a record from before models were recorded).
 	Model string `json:"model,omitempty"`
+	// Stage is the routing: stages: stage the launch ran (StagePlan,
+	// StageBuild), "" when the stages didn't pick its model.
+	Stage string `json:"stage,omitempty"`
 	// BaseBranch and BaseSHA are what the work branch was cut from, set only
 	// by the dispatch that created it (a redispatch reuses the branch).
 	BaseBranch string `json:"base_branch,omitempty"`
@@ -153,6 +156,9 @@ type StatsStore struct {
 	// Briefings are the briefings sent to the issue's agent, oldest first
 	// (RecordBriefing): size and ids only.
 	Briefings []Briefing `json:"briefings,omitempty"`
+	// Ships are the issue-cli ship runs past their preflight, oldest
+	// first (RecordShip): seconds per phase.
+	Ships []ShipRun `json:"ships,omitempty"`
 }
 
 // StatsSidecarPath returns the stats sidecar path for an issue markdown file.

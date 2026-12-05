@@ -61,6 +61,7 @@ type CICommand struct {
 	Tier     string     `yaml:"tier,omitempty" desc:"Empty or default: runs on every move of the branch. Any other name (slow): only with issue-cli ci run --tier <name>"`
 	Failures string     `yaml:"failures,omitempty" desc:"Regex whose first group names a failing test in the command's output (shown in ci status and comments)"`
 	Results  []CIResult `yaml:"results,omitempty" desc:"Machine-readable test results the command writes into $CI_RESULTS_DIR: [{kind, format, file}]; the health tests family reads them"`
+	Rerun    string     `yaml:"rerun,omitempty" desc:"Command that re-runs a red's failing go tests once before main is marked red, {packages} and {tests} filled in (go test -count=1 {packages} -run '{tests}'); only when the red is the test step alone. Empty: no re-run"`
 }
 
 // CIResult is one results file a ci.run command writes into $CI_RESULTS_DIR,

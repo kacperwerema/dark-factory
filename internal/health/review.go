@@ -150,10 +150,9 @@ func classifyName(name string) string {
 // EvidencePack is the markdown the review agent reads first. Every number
 // carries its row id in backticks, so a recommendation can cite it.
 func EvidencePack(in ReviewInput) string {
-	s, root, now := in.Snap, in.Env.Root, in.Env.Now
+	s := in.Snap
 	var b strings.Builder
 	w := func(f string, a ...any) { fmt.Fprintf(&b, f, a...) }
-	id := func(r Row) string { return "`" + r.ID + "`" }
 	slug := ""
 	if in.Env.Project != nil {
 		slug = in.Env.Project.Slug
@@ -161,6 +160,28 @@ func EvidencePack(in ReviewInput) string {
 	w("# Health evidence: %s, snapshot %s (%s at %s)\n\n", slug, s.Run.Date, s.Run.Branch, s.Run.Commit)
 	w("Cite rows by the id in backticks. Values are from this snapshot unless a change is shown.\n\n")
 
+	packScore(w, in)
+	packTests(w, in)
+	packE2E(w, s)
+	packShape(w, s)
+
+	w("\n## Recent retros\n\n")
+	w("%s", retroLines(in.RetrosDir))
+
+	packPrevious(w, in)
+	return b.String()
+}
+
+// packWrite writes formatted text into the evidence pack.
+type packWrite func(f string, a ...any)
+
+// packID is a row's id in backticks, the form a recommendation cites.
+func packID(r Row) string { return "`" + r.ID + "`" }
+
+// packScore is the pack's Derived score section: the total with its past
+// values and each component's measure, sub-score and weight.
+func packScore(w packWrite, in ReviewInput) {
+	s, root, now := in.Snap, in.Env.Root, in.Env.Now
 	w("## Derived score\n\n")
 	if v, ok := s.Value("score.derived", nil); ok {
 		w("- `score.derived` = %.0f", v)
@@ -189,81 +210,101 @@ func EvidencePack(in ReviewInput) string {
 		val, _ := s.Value("score.component.value", l)
 		w("| %s (%s) | %s | %.0f | %.0f |\n", c.Name, c.Help, FormatValue(c.Unit, val), sub, weight)
 	}
+}
 
+// packTests is the pack's Tests section, one subsection per test kind.
+func packTests(w packWrite, in ReviewInput) {
+	root, now := in.Env.Root, in.Env.Now
 	w("\n## Tests\n\n")
 	past := Before(root, now.AddDate(0, 0, -30))
 	for _, kind := range TestKinds {
-		k := map[string]string{"kind": kind}
-		n, ok := s.Value("tests.count", map[string]string{"kind": kind, "result": "all"})
-		if !ok {
-			w("### %s\n\nNo results from local CI for %s tests.\n\n", kind, kind)
+		packTestKind(w, in, past, kind)
+	}
+}
+
+// packTestKind is one test kind's subsection: count and wall clock, 30
+// days ago (past, nil when there is no snapshot that old), the slowest
+// parts and tests, tests per area and the run's test list.
+func packTestKind(w packWrite, in ReviewInput, past *Snapshot, kind string) {
+	s, root, now := in.Snap, in.Env.Root, in.Env.Now
+	k := map[string]string{"kind": kind}
+	n, ok := s.Value("tests.count", map[string]string{"kind": kind, "result": "all"})
+	if !ok {
+		w("### %s\n\nNo results from local CI for %s tests.\n\n", kind, kind)
+		return
+	}
+	wall, _ := s.Value("tests.wall_seconds", k)
+	mean, _ := s.Value("tests.per_test_ms", map[string]string{"kind": kind, "stat": "mean"})
+	p90, _ := s.Value("tests.per_test_ms", map[string]string{"kind": kind, "stat": "p90"})
+	age, _ := s.Value("tests.run_age_days", k)
+	w("### %s\n\n- `tests.count{kind=%s,result=all}` = %.0f, `tests.wall_seconds{kind=%s}` = %.1f s, per test mean %.1f ms / p90 %.1f ms (run %.1f days old)\n", kind, kind, n, kind, wall, mean, p90, age)
+	if best, ok := s.Value("tests.wall_seconds_best", map[string]string{"kind": kind, "window": bestWindow}); ok && best < wall {
+		w("- `tests.wall_seconds_best{kind=%s,window=%s}` = %.1f s: the best of the last %d runs, what unit_wait scores\n", kind, bestWindow, best, BestOfRuns)
+	}
+	if past != nil {
+		pn, ok1 := past.Value("tests.count", map[string]string{"kind": kind, "result": "all"})
+		pw, ok2 := past.Value("tests.wall_seconds", k)
+		if ok1 && ok2 {
+			w("- 30 days ago (%s): %.0f tests, %.1f s\n", past.Run.Date, pn, pw)
+		}
+	}
+	if rows := s.Rows("tests.part.seconds"); len(rows) > 0 {
+		w("- slowest parts (the wall clock's critical path):\n")
+		for _, r := range rows {
+			if r.Labels["kind"] == kind {
+				w("  - %s %.1f s\n", packID(r), r.Value)
+			}
+		}
+	}
+	if note := s.RunLoad(kind); note != "" {
+		w("- slowest tests (%s, so they may not be slow alone):\n", note)
+	} else {
+		w("- slowest tests:\n")
+	}
+	for _, r := range s.Rows("tests.slowest.seconds") {
+		if r.Labels["kind"] == kind {
+			w("  - %s %.2f s\n", packID(r), r.Value)
+		}
+	}
+	var areas []string
+	for _, r := range s.Rows("tests.count_by_area") {
+		if r.Labels["kind"] != kind {
 			continue
 		}
-		wall, _ := s.Value("tests.wall_seconds", k)
-		mean, _ := s.Value("tests.per_test_ms", map[string]string{"kind": kind, "stat": "mean"})
-		p90, _ := s.Value("tests.per_test_ms", map[string]string{"kind": kind, "stat": "p90"})
-		age, _ := s.Value("tests.run_age_days", k)
-		w("### %s\n\n- `tests.count{kind=%s,result=all}` = %.0f, `tests.wall_seconds{kind=%s}` = %.1f s, per test mean %.1f ms / p90 %.1f ms (run %.1f days old)\n", kind, kind, n, kind, wall, mean, p90, age)
-		if best, ok := s.Value("tests.wall_seconds_best", map[string]string{"kind": kind, "window": bestWindow}); ok && best < wall {
-			w("- `tests.wall_seconds_best{kind=%s,window=%s}` = %.1f s: the best of the last %d runs, what unit_wait scores\n", kind, bestWindow, best, BestOfRuns)
-		}
-		if past != nil {
-			pn, ok1 := past.Value("tests.count", map[string]string{"kind": kind, "result": "all"})
-			pw, ok2 := past.Value("tests.wall_seconds", k)
-			if ok1 && ok2 {
-				w("- 30 days ago (%s): %.0f tests, %.1f s\n", past.Run.Date, pn, pw)
-			}
-		}
-		if rows := s.Rows("tests.part.seconds"); len(rows) > 0 {
-			w("- slowest parts (the wall clock's critical path):\n")
-			for _, r := range rows {
-				if r.Labels["kind"] == kind {
-					w("  - %s %.1f s\n", id(r), r.Value)
-				}
-			}
-		}
-		if note := s.RunLoad(kind); note != "" {
-			w("- slowest tests (%s, so they may not be slow alone):\n", note)
-		} else {
-			w("- slowest tests:\n")
-		}
-		for _, r := range s.Rows("tests.slowest.seconds") {
-			if r.Labels["kind"] == kind {
-				w("  - %s %.2f s\n", id(r), r.Value)
-			}
-		}
-		var areas []string
-		for _, r := range s.Rows("tests.count_by_area") {
-			if r.Labels["kind"] != kind {
-				continue
-			}
-			lines, _ := s.Value("codebase.lines", map[string]string{"area": r.Labels["area"]})
-			areas = append(areas, fmt.Sprintf("  - %s %.0f tests, `codebase.lines{area=%s}` %.0f lines", id(r), r.Value, r.Labels["area"], lines))
-		}
-		if len(areas) > 0 {
-			w("- tests per area next to the area's lines (find the least-tested):\n%s\n", strings.Join(areas, "\n"))
-		}
-		if run, ok := latestTestRun(root, kind, now); ok && run.Summary.List != "" {
-			w("- every test with its time: %s (JSON: name, area, part, s, outcome)\n", filepath.Join(root, run.Summary.List))
-		}
-		w("\n")
+		lines, _ := s.Value("codebase.lines", map[string]string{"area": r.Labels["area"]})
+		areas = append(areas, fmt.Sprintf("  - %s %.0f tests, `codebase.lines{area=%s}` %.0f lines", packID(r), r.Value, r.Labels["area"], lines))
 	}
+	if len(areas) > 0 {
+		w("- tests per area next to the area's lines (find the least-tested):\n%s\n", strings.Join(areas, "\n"))
+	}
+	if run, ok := latestTestRun(root, kind, now); ok && run.Summary.List != "" {
+		w("- every test with its time: %s (JSON: name, area, part, s, outcome)\n", filepath.Join(root, run.Summary.List))
+	}
+	w("\n")
+}
 
+// packE2E is the pack's End-to-end coverage section.
+func packE2E(w packWrite, s *Snapshot) {
 	w("## End-to-end coverage\n\n")
-	if rows := s.Rows("tests.e2e.sessions"); len(rows) > 0 {
-		for _, r := range rows {
-			w("- %s = %.0f\n", id(r), r.Value)
-		}
-		if v, ok := s.Value("tests.e2e.coverage", nil); ok {
-			w("- `tests.e2e.coverage` = %.2f of the issues done in 90 days are in a system with a session\n", v)
-		}
-		for _, r := range s.Rows("tests.e2e.uncovered") {
-			w("- %s: %.0f issues done in 90 days, no session\n", id(r), r.Value)
-		}
-	} else {
+	rows := s.Rows("tests.e2e.sessions")
+	if len(rows) == 0 {
 		w("No playtest sessions found (health.e2e_sessions).\n")
+		return
 	}
+	for _, r := range rows {
+		w("- %s = %.0f\n", packID(r), r.Value)
+	}
+	if v, ok := s.Value("tests.e2e.coverage", nil); ok {
+		w("- `tests.e2e.coverage` = %.2f of the issues done in 90 days are in a system with a session\n", v)
+	}
+	for _, r := range s.Rows("tests.e2e.uncovered") {
+		w("- %s: %.0f issues done in 90 days, no session\n", packID(r), r.Value)
+	}
+}
 
+// packShape is the pack's Shape section: the biggest files, the top ten
+// of each ranking and the codebase-wide shape rows.
+func packShape(w packWrite, s *Snapshot) {
 	w("\n## Shape\n\n")
 	commits := map[string]float64{}
 	for _, r := range s.Rows("shape.churn.commits") {
@@ -273,9 +314,9 @@ func EvidencePack(in ReviewInput) string {
 		w("Biggest files (lines; commits in 30 days when among the most churned):\n")
 		for _, r := range big {
 			if c, ok := commits[r.Labels["path"]]; ok {
-				w("- %s %.0f lines, %.0f commits\n", id(r), r.Value, c)
+				w("- %s %.0f lines, %.0f commits\n", packID(r), r.Value, c)
 			} else {
-				w("- %s %.0f lines\n", id(r), r.Value)
+				w("- %s %.0f lines\n", packID(r), r.Value)
 			}
 		}
 	}
@@ -293,44 +334,46 @@ func EvidencePack(in ReviewInput) string {
 			if i == 10 {
 				break
 			}
-			w("- %s %.0f\n", id(r), r.Value)
+			w("- %s %.0f\n", packID(r), r.Value)
 		}
 	}
 	for _, m := range []string{"shape.func_lines", "shape.long_funcs", "shape.long_funcs.share", "shape.big_lines.share", "shape.churn.big_share", "codebase.test_ratio", "codebase.growth.lines"} {
 		for _, r := range s.Rows(m) {
-			w("- %s %v\n", id(r), r.Value)
+			w("- %s %v\n", packID(r), r.Value)
 		}
 	}
+}
 
-	w("\n## Recent retros\n\n")
-	w("%s", retroLines(in.RetrosDir))
-
+// packPrevious is the pack's section on the previous review: its score
+// and each recommendation with its evidence's value now.
+func packPrevious(w packWrite, in ReviewInput) {
+	s, root, now := in.Snap, in.Env.Root, in.Env.Now
 	w("\n## The previous review\n\n")
-	if o, _ := LatestOpinion(root, now); o != nil {
-		w("%s: score %d (derived then: %s)\n\n", o.Date, o.Score, derivedText(o.Derived))
-		for _, r := range o.Recommendations {
-			st := r.State
-			if st == "" {
-				st = StateProposed
+	o, _ := LatestOpinion(root, now)
+	if o == nil {
+		w("None: this is the first review.\n")
+		return
+	}
+	w("%s: score %d (derived then: %s)\n\n", o.Date, o.Score, derivedText(o.Derived))
+	for _, r := range o.Recommendations {
+		st := r.State
+		if st == "" {
+			st = StateProposed
+		}
+		w("- %s [%s, %s] %s", r.ID, r.Kind, st, r.Title)
+		if r.Issue != "" {
+			w(" → %s", r.Issue)
+		}
+		w("\n")
+		for _, e := range r.Evidence {
+			if e.Metric == "" {
+				continue
 			}
-			w("- %s [%s, %s] %s", r.ID, r.Kind, st, r.Title)
-			if r.Issue != "" {
-				w(" → %s", r.Issue)
-			}
-			w("\n")
-			for _, e := range r.Evidence {
-				if e.Metric == "" {
-					continue
-				}
-				if v, ok := s.Value(rowNameLabels(e.Metric)); ok {
-					w("  - %s now %v (%s)\n", "`"+e.Metric+"`", v, e.Shows)
-				}
+			if v, ok := s.Value(rowNameLabels(e.Metric)); ok {
+				w("  - %s now %v (%s)\n", "`"+e.Metric+"`", v, e.Shows)
 			}
 		}
-	} else {
-		w("None: this is the first review.\n")
 	}
-	return b.String()
 }
 
 func derivedText(d *float64) string {

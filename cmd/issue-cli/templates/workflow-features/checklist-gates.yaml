@@ -7,7 +7,8 @@ title: "Checklist gates"
 what: |
   Validators that block a transition until checkboxes exist or are ticked:
   `section_checkboxes_checked: <Title>`, `section_has_checkboxes: <Title>`,
-  `all_checkboxes_checked`, `has_checkboxes`.
+  `all_checkboxes_checked` (`: except owner` leaves out the owner's boxes),
+  `has_checkboxes`.
 why: |
   Turns each step's checklist into something the engine enforces.
 where: "transitions[].actions[] type: validate, rule: section_checkboxes_checked: <Title> (etc.)"

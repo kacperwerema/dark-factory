@@ -6,7 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
 // The read nudge: a Claude Code PostToolUse hook in a lean worker's
@@ -40,34 +43,85 @@ type hookInput struct {
 // dir's issue-cli-read-nudge). Any failure means no nudge: a hook must not
 // stand in the worker's way.
 func ReadNudge(in io.Reader, out io.Writer, stateDir string) error {
+	return WorkerHook(in, out, stateDir, nil)
+}
+
+// Rotator is the context half of the worker's hook: given the context of
+// the session's newest turn (over MinWorkerRotateContextTokens), it posts
+// the context mark and returns the lines to say, or "" when the session
+// doesn't rotate. cmd/issue-cli's hookRotator reads the issue and its
+// workflow (workers: rotate_context).
+type Rotator func(tokens int64) string
+
+// WorkerHook is the worker's PostToolUse hook: the read nudge, and with
+// rotate set the context rotation, asked at most once per session (a state
+// file beside the nudge's). Both answers go in one additionalContext. Any
+// failure means no answer: a hook must not stand in the worker's way.
+func WorkerHook(in io.Reader, out io.Writer, stateDir string, rotate Rotator) error {
 	var hi hookInput
 	if err := json.NewDecoder(in).Decode(&hi); err != nil || hi.TranscriptPath == "" {
-		return nil
-	}
-	turns := finishedTurns(hi.TranscriptPath, hi.ToolUseID)
-	if len(turns) < 2 {
-		return nil
-	}
-	prev, last := turns[len(turns)-2], turns[len(turns)-1]
-	if !prev.singleRead() || !last.singleRead() {
 		return nil
 	}
 	if stateDir == "" {
 		stateDir = filepath.Join(os.TempDir(), "issue-cli-read-nudge")
 	}
-	state := filepath.Join(stateDir, safeName(hi.SessionID))
-	if b, err := os.ReadFile(state); err == nil && strings.TrimSpace(string(b)) == last.id {
-		return nil // this pair was nudged already (another call of the turn)
+	var says []string
+	if nudge(hi, stateDir) {
+		says = append(says, NudgeText)
 	}
-	if os.MkdirAll(stateDir, 0o700) == nil {
-		_ = os.WriteFile(state, []byte(last.id+"\n"), 0o600)
+	if rotate != nil {
+		if text := rotateOnce(hi, stateDir, rotate); text != "" {
+			says = append(says, text)
+		}
+	}
+	if len(says) == 0 {
+		return nil
 	}
 	return json.NewEncoder(out).Encode(map[string]any{
 		"hookSpecificOutput": map[string]string{
 			"hookEventName":     "PostToolUse",
-			"additionalContext": NudgeText,
+			"additionalContext": strings.Join(says, "\n\n"),
 		},
 	})
+}
+
+// nudge reports whether the read nudge is due, and records it.
+func nudge(hi hookInput, stateDir string) bool {
+	turns := finishedTurns(hi.TranscriptPath, hi.ToolUseID)
+	if len(turns) < 2 {
+		return false
+	}
+	prev, last := turns[len(turns)-2], turns[len(turns)-1]
+	if !prev.singleRead() || !last.singleRead() {
+		return false
+	}
+	state := filepath.Join(stateDir, safeName(hi.SessionID))
+	if b, err := os.ReadFile(state); err == nil && strings.TrimSpace(string(b)) == last.id {
+		return false // this pair was nudged already (another call of the turn)
+	}
+	if os.MkdirAll(stateDir, 0o700) == nil {
+		_ = os.WriteFile(state, []byte(last.id+"\n"), 0o600)
+	}
+	return true
+}
+
+// rotateOnce asks rotate when the session's newest turn read more than
+// tracker.MinWorkerRotateContextTokens and this session was not rotated
+// yet; a rotation it says is recorded so the session is told once.
+func rotateOnce(hi hookInput, stateDir string, rotate Rotator) string {
+	state := filepath.Join(stateDir, safeName(hi.SessionID)+".rotate")
+	if _, err := os.Stat(state); err == nil {
+		return ""
+	}
+	tokens, _, ok := lastTurn(hi.TranscriptPath)
+	if !ok || tokens <= tracker.MinWorkerRotateContextTokens {
+		return ""
+	}
+	text := rotate(tokens)
+	if text != "" && os.MkdirAll(stateDir, 0o700) == nil {
+		_ = os.WriteFile(state, []byte(strconv.FormatInt(tokens, 10)+"\n"), 0o600)
+	}
+	return text
 }
 
 // nudgeTurn is one finished assistant message: its tool calls and whether

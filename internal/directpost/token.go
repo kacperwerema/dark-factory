@@ -17,8 +17,8 @@ var MetaScopes = []string{"pages_manage_posts", "pages_read_engagement", "instag
 // Check is token check: whether the key works and until when, never the
 // key. bad is something invalid or ending within WarnDays.
 func (c *Client) Check(ctx context.Context) (lines []string, bad bool, err error) {
-	switch c.Platform {
-	case InstagramReels, FacebookReels:
+	switch Network(c.Platform) {
+	case Instagram, Facebook:
 		return c.checkMeta(ctx)
 	case TikTok:
 		info, err := c.tiktokCreator(ctx)
@@ -105,7 +105,7 @@ func (c *Client) checkMeta(ctx context.Context) ([]string, bool, error) {
 		ig := c.account(AccountIGUserID)
 		switch {
 		case p.IG == nil || p.IG.ID == "":
-			if c.Platform == InstagramReels {
+			if Network(c.Platform) == Instagram {
 				out = append(out, "meta: the page has no Instagram business account linked")
 				bad = true
 			}
@@ -160,8 +160,8 @@ func (c *Client) checkPinterest(ctx context.Context) ([]string, bool, error) {
 // Meta's: a user token the owner just made (Graph API Explorer), traded
 // for a long-lived one and then the page's token.
 func (c *Client) Refresh(ctx context.Context, userToken string) (map[string]string, error) {
-	switch c.Platform {
-	case InstagramReels, FacebookReels:
+	switch Network(c.Platform) {
+	case Instagram, Facebook:
 		return c.refreshMeta(ctx, userToken)
 	case TikTok:
 		for _, k := range []string{TikTokClientKey, TikTokClientSecret, TikTokRefreshToken} {

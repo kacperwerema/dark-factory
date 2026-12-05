@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 
 	"strings"
 	"syscall"
@@ -46,11 +47,12 @@ func runBenchRunWith(ctx *Context, args []string, memBelow int) error {
 	workerFlag := fs.String("worker", "", "the worker command for this run instead of the benchmark's worker: (e.g. a codex exec command), to compare agents")
 	agentsFlag := fs.String("agents", "", "run every task on each of these agent CLIs, e.g. claude,codex (workers: in the benchmark file names their commands)")
 	modelFlag := fs.String("model", "", "start every worker on this model (--model), e.g. claude-sonnet-5-5; compare with a run without it: bench compare <runA> <runB>")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	dry := fs.Bool("dry-run", false, "start no worker: list each session: fresh status of the workflow(s) and whether the harness restarts a worker there; exit 1 naming any it cannot")
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli bench run <benchmark> [--setup <ref>] [--workflow <file>] [--label <name>] [--worker <cmd> | --agents claude,codex] [--model <name>] [--resume <run>] [--dry-run]"})); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli bench run <benchmark> [--setup <ref>] [--workflow <file>] [--label <name>] [--worker <cmd> | --agents claude,codex] [--model <name>] [--resume <run>]"}
+	if *dry {
+		return benchRunDryRun(ctx, fs.Arg(0), workflows)
 	}
 	who := agentSession(ctx)
 	q := strings.TrimSpace(normalizeEscapedText(*quote))
@@ -80,6 +82,7 @@ func runBenchRunWith(ctx *Context, args []string, memBelow int) error {
 	if err != nil {
 		return err
 	}
+	warnUnrestartable(ctx, b, byBox)
 	runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	tmp := filepath.Join(os.TempDir(), "awe-bench")
@@ -258,6 +261,36 @@ func benchAgents(b *bench.Benchmark, flag, worker, resume string) ([]string, err
 		b.Worker = w
 	}
 	return check, nil
+}
+
+// warnUnrestartable warns, before a run spends tokens, when a --workflow
+// file has a session: fresh status the harness cannot restart a worker at
+// for a type its tasks walk, and names the dry run that says why.
+func warnUnrestartable(ctx *Context, b *bench.Benchmark, byBox map[string]string) {
+	if len(byBox) == 0 {
+		return
+	}
+	files, err := benchDryFiles(ctx, b, byBox)
+	if err != nil {
+		return
+	}
+	for _, f := range files {
+		wf, err := tracker.LoadWorkflow(f.path)
+		if err != nil {
+			continue
+		}
+		var bad []string
+		for _, typ := range bench.PlanTypes(wf, f.types) {
+			for _, s := range bench.Unrestartable(bench.FreshPlanFor(wf, typ)) {
+				if !slices.Contains(bad, s) {
+					bad = append(bad, s)
+				}
+			}
+		}
+		if len(bad) > 0 {
+			fmt.Fprintf(ctx.Stderr, "⚠ %s: the harness cannot restart a worker at session: fresh %s; why: issue-cli bench run %s --workflow %s --dry-run\n", f.path, strings.Join(bad, ", "), b.Name, f.path)
+		}
+	}
 }
 
 // parseWorkflowFlags splits --workflow values: a bare file is Product's,

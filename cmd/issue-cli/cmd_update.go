@@ -12,9 +12,9 @@ import (
 
 var updateCommand = &Command{
 	Name:      "update",
-	ShortHelp: `Change an issue's title (keeps its slug), replace its body and/or set its parent epic`,
-	LongHelp: `Update issue title, body and/or parent. At least one of --title, --body,
---body-file or --parent is required.
+	ShortHelp: `Change an issue's title (keeps its slug), replace its body, set its parent epic and/or add a label`,
+	LongHelp: `Update issue title, body, parent and/or labels. At least one of --title, --body,
+--body-file, --parent or --label is required.
 
 A new title keeps the issue's slug, so links, parent:/depends_on: references
 and branch names stay valid: the old slug is pinned with a slug: field. Pass
@@ -29,12 +29,18 @@ so backticks and $ survive the shell.
 isn't an epic on the board (type epic, or already another issue's parent) is
 refused. To clear it: issue-cli set-meta <slug> --key parent --clear.
 
+--label experiment, --label trial or --label design-first adds that label
+(others kept): the markers that keep an issue's gates the owner's under
+YOLO. issue-cli takes none off again. create labels a "Try:" title trial by
+itself.
+
 Examples:
   issue-cli update <slug> --title "new title"
   issue-cli update <slug> --title "new title" --rename
   issue-cli update <slug> --body "new body content"
   issue-cli update <slug> --body-file body.md
-  issue-cli update <slug> --parent cli/some-epic`,
+  issue-cli update <slug> --parent cli/some-epic
+  issue-cli update <slug> --label experiment`,
 	Run: runUpdate,
 }
 
@@ -52,6 +58,8 @@ func runUpdate(ctx *Context, args []string) error {
 	bodyFlag := fs.String("body", "", "new issue body")
 	bodyFileFlag := fs.String("body-file", "", "read the new body from a file (or - for stdin); avoids shell mangling")
 	parentFlag := fs.String("parent", "", parentFlagHelp)
+	var labelFlag multiFlag
+	fs.Var(&labelFlag, "label", "add the label "+ownerLabelFlagHelp)
 	renameFlag := fs.Bool("rename", false, "let the slug follow the title: rename the file and drop the slug: pin")
 	if err := parseFlags(ctx, fs, rest); err != nil {
 		return err
@@ -60,8 +68,12 @@ func runUpdate(ctx *Context, args []string) error {
 	titleSet := flagWasSet(fs, "title")
 	bodySet := flagWasSet(fs, "body") || flagWasSet(fs, "body-file")
 	parentSet := flagWasSet(fs, "parent")
-	if !titleSet && !bodySet && !parentSet && !*renameFlag {
-		return fmt.Errorf("update requires --title, --body, --body-file or --parent\n\nExample:\n  issue-cli update %s --title \"new title\" --body \"new body content\"", slug)
+	labels, err := checkOwnerLabels(labelFlag)
+	if err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	if !titleSet && !bodySet && !parentSet && len(labels) == 0 && !*renameFlag {
+		return fmt.Errorf("update requires --title, --body, --body-file, --parent or --label\n\nExample:\n  issue-cli update %s --title \"new title\" --body \"new body content\"", slug)
 	}
 	body, err := resolveBodyInput(ctx, normalizeEscapedText(*bodyFlag), flagWasSet(fs, "body"), *bodyFileFlag, flagWasSet(fs, "body-file"))
 	if err != nil {
@@ -85,6 +97,9 @@ func runUpdate(ctx *Context, args []string) error {
 			title = *titleFlag
 		}
 		update = tracker.RetitleUpdate(issue, title, *renameFlag)
+	}
+	if len(labels) > 0 {
+		update.Labels = addLabels(issue.Labels, labels)
 	}
 	if parentSet {
 		update.ExtraFields = map[string]string{"parent": parent}
@@ -122,6 +137,9 @@ func runUpdate(ctx *Context, args []string) error {
 		fmt.Fprintf(ctx.Stdout, "  To let the slug follow the title: issue-cli update %s --title %s --rename\n", issue.Slug, shell.Quote(*update.Title))
 	default:
 		fmt.Fprintf(ctx.Stdout, "✓ Updated: %s\n", issue.Slug)
+	}
+	if len(labels) > 0 {
+		fmt.Fprintf(ctx.Stdout, "  labels: %s\n", strings.Join(update.Labels, ", "))
 	}
 	if parentSet {
 		fmt.Fprintf(ctx.Stdout, "  parent: %s\n", parent)

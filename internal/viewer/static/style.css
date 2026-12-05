@@ -154,8 +154,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
     margin-bottom: 18px;
 }
 
-.page-head-wide { padding: 0 16px; }
-
 .page-title {
     font-size: 34px;
     font-weight: 800;

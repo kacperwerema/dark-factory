@@ -25,7 +25,7 @@ steps:
       - below: [hall.station.open, hall.gate]
 
   - id: TP5
-    title: At 390px the sidebar Board (/workboard) fits the screen the same way
+    title: At 390px an old /workboard link opens the hall, which fits the screen the same way
     proves: [AC1, AC2]
     setup:
       - open: /p/{project}/workboard

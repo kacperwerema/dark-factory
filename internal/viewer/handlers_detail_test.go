@@ -17,7 +17,7 @@ func TestHandleDetail_ReturnsIssueDetail(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/issue/bug-in-login?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/issue/bug-in-login")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestHandleDetail_404ForUnknownSlug(t *testing.T) {
 	}
 }
 
-func TestHandleDetail_BackURLFromBoard(t *testing.T) {
+func TestHandleDetail_OpensFromAnOldBoardLink(t *testing.T) {
 	proj, _ := setupTestProject(t)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
@@ -70,7 +70,7 @@ func TestHandleDetail_ShowsActiveSessionDetails(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/issue/bug-in-login?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/issue/bug-in-login")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,9 +81,9 @@ func TestHandleDetail_ShowsActiveSessionDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(body)
-	for _, want := range []string{"1 agent running", "Active Agent", "agent-bug-in-login", "2026-04-02 21:57:59"} {
+	for _, want := range []string{`data-testid="station.sessions"`, "SESSIONS ON THIS ISSUE · 1", "agent-bug-in-login", "2 Apr 21:57"} {
 		if !strings.Contains(html, want) {
-			t.Fatalf("expected detail view to contain %q\n%s", want, html)
+			t.Fatalf("expected the station to contain %q\n%s", want, html)
 		}
 	}
 }
@@ -136,7 +136,7 @@ func TestHandleDetail_ShowsEditInNvimAction(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/issue/bug-in-login?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/issue/bug-in-login")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,96 +148,6 @@ func TestHandleDetail_ShowsEditInNvimAction(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "Edit in nvim") {
 		t.Fatalf("detail page missing Edit in nvim action: %s", body)
-	}
-}
-
-func TestHandleDetail_OptionalApprovalHiddenBehindCTA(t *testing.T) {
-	tmpDir := t.TempDir()
-	issueDir := filepath.Join(tmpDir, "issues")
-	if err := os.MkdirAll(issueDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	workflow := `statuses:
-  - name: "in-review"
-    description: "Awaiting review"
-  - name: "waiting-for-team-input"
-    optional: true
-    description: "Parked — blocked on another team"
-  - name: "approve-comment-created"
-    description: "Approval comment posted"
-  - name: "done"
-    description: "Completed"
-
-transitions:
-  - from: "in-review"
-    to: "approve-comment-created"
-    actions:
-      - type: "require_human_approval"
-        status: "approve-comment-created"
-  - from: "in-review"
-    to: "waiting-for-team-input"
-    actions:
-      - type: "require_human_approval"
-        status: "waiting-for-team-input"
-`
-	wfPath := filepath.Join(tmpDir, "workflow.yaml")
-	if err := os.WriteFile(wfPath, []byte(workflow), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	issue := `---
-title: "Review PR"
-status: "in-review"
----
-
-Body
-`
-	if err := os.WriteFile(filepath.Join(issueDir, "review-pr.md"), []byte(issue), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	proj := tracker.Project{
-		Name:         "Test",
-		Slug:         "test",
-		IssueDir:     issueDir,
-		WorkflowFile: wfPath,
-	}
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/p/test/issue/review-pr?classic=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	html := string(body)
-
-	// Required-path approval renders as today.
-	if !strings.Contains(html, "Human-approved for approve-comment-created") {
-		t.Fatalf("detail view should show required approval widget:\n%s", html)
-	}
-
-	// Optional-path approval is hidden behind a CTA button.
-	if !strings.Contains(html, "Divert to waiting-for-team-input") {
-		t.Fatalf("detail view should show CTA for optional approval:\n%s", html)
-	}
-	if !strings.Contains(html, "Parked — blocked on another team") {
-		t.Fatalf("CTA should include the optional status description:\n%s", html)
-	}
-
-	// The optional approval widget exists but starts hidden.
-	ctaIdx := strings.Index(html, "optional-approval-widget hidden")
-	if ctaIdx == -1 {
-		t.Fatalf("optional approval widget should be hidden by default:\n%s", html)
-	}
-	if !strings.Contains(html, "Human-approved for waiting-for-team-input") {
-		t.Fatalf("optional approval checkbox should still be present in DOM:\n%s", html)
 	}
 }
 
@@ -295,7 +205,7 @@ Body
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test/issue/review-pr?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test/issue/review-pr")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,10 +218,10 @@ Body
 	html := string(body)
 
 	// Both non-optional approval transitions must render their own approve button.
-	if !strings.Contains(html, "Human-approved for approved") {
+	if !strings.Contains(html, "I approve the move to approved") {
 		t.Fatalf("detail view should render approve button for first non-optional approval:\n%s", html)
 	}
-	if !strings.Contains(html, "Human-approved for rejected") {
+	if !strings.Contains(html, "I approve the move to rejected") {
 		t.Fatalf("detail view should render approve button for second non-optional approval:\n%s", html)
 	}
 
@@ -324,7 +234,7 @@ Body
 	}
 
 	// One words box serves every approve button in the section.
-	if n := strings.Count(html, `data-testid="approve_words.detail"`); n != 1 {
+	if n := strings.Count(html, `data-testid="approve_words.station"`); n != 1 {
 		t.Fatalf("words boxes = %d, want 1", n)
 	}
 }
@@ -376,7 +286,7 @@ Body
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test/issue/review-pr?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test/issue/review-pr")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,75 +303,6 @@ Body
 	}
 	if strings.Contains(html, "Divert to waiting-for-team-input") {
 		t.Fatalf("CTA should not fall back to default when cta_label is set:\n%s", html)
-	}
-}
-
-func TestHandleDetail_OptionalApprovalRevealedWhenSet(t *testing.T) {
-	tmpDir := t.TempDir()
-	issueDir := filepath.Join(tmpDir, "issues")
-	if err := os.MkdirAll(issueDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	workflow := `statuses:
-  - name: "in-review"
-  - name: "waiting-for-team-input"
-    optional: true
-    description: "Parked"
-  - name: "done"
-
-transitions:
-  - from: "in-review"
-    to: "waiting-for-team-input"
-    actions:
-      - type: "require_human_approval"
-        status: "waiting-for-team-input"
-`
-	wfPath := filepath.Join(tmpDir, "workflow.yaml")
-	if err := os.WriteFile(wfPath, []byte(workflow), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	issue := `---
-title: "Review PR"
-status: "in-review"
-human_approval: "waiting-for-team-input"
----
-
-Body
-`
-	if err := os.WriteFile(filepath.Join(issueDir, "review-pr.md"), []byte(issue), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	proj := tracker.Project{
-		Name:         "Test",
-		Slug:         "test",
-		IssueDir:     issueDir,
-		WorkflowFile: wfPath,
-	}
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/p/test/issue/review-pr?classic=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	html := string(body)
-
-	// When approval is already set on the optional path, the widget is revealed
-	// (not hidden) and the CTA is hidden so the checked state is visible.
-	if !strings.Contains(html, "optional-approval-cta hidden") {
-		t.Fatalf("CTA should be hidden once the optional approval is set:\n%s", html)
-	}
-	if strings.Contains(html, "optional-approval-widget hidden") {
-		t.Fatalf("approval widget should be visible once the optional approval is set:\n%s", html)
 	}
 }
 
@@ -487,7 +328,7 @@ intro
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/issue/with-tiers?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/issue/with-tiers")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,22 +337,15 @@ intro
 	html := string(body)
 
 	for _, want := range []string{
-		`class="data-table-wrap has-tier`,
-		`<th>Status / Tier</th>`,
-		`class="data-status-tier"`,
-		`class="data-tier"`,
-		`data-change="[&#34;dataSetTier&#34;,&#34;$this&#34;]"`,
+		`<th>Status</th><th>Tier</th>`,
+		`data-testid="station.data.tier.1"`,
 		`value="🔴 critical" selected`,
 		`value="🟢 nice"`,
-		`data-table-tier-filter`,
+		`data-testid="station.data.tier_filter"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("expected detail to contain %q\n---\n%s", want, html)
 		}
-	}
-	// The legacy two-column header must NOT appear when tiers merge into one column.
-	if strings.Contains(html, `<th>Tier</th>`) {
-		t.Errorf("expected merged 'Status / Tier' header, not separate Tier column")
 	}
 }
 
@@ -546,11 +380,11 @@ status: "in progress"
 	if strings.Contains(html, "<th>Tier</th>") {
 		t.Errorf("Tier column must be hidden when marker omits tiers=")
 	}
-	if strings.Contains(html, `class="data-table-tier-filter"`) {
-		t.Errorf("Tier filter <select> must be hidden when marker omits tiers=")
+	if !strings.Contains(html, `data-testid="station.data.row.1"`) {
+		t.Error("no data table")
 	}
-	if strings.Contains(html, `class="data-table-wrap has-tier`) {
-		t.Errorf("has-tier class must not be set when marker omits tiers=")
+	if strings.Contains(html, `data-testid="station.data.tier_filter"`) {
+		t.Errorf("Tier filter <select> must be hidden when marker omits tiers=")
 	}
 }
 
@@ -578,7 +412,7 @@ trailing text
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/issue/has-marker?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/issue/has-marker")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +422,7 @@ trailing text
 	}
 	body, _ := io.ReadAll(resp.Body)
 	html := string(body)
-	if !strings.Contains(html, `class="data-table"`) {
+	if !strings.Contains(html, `data-testid="station.data"`) {
 		t.Errorf("expected rendered data-table in response")
 	}
 	if !strings.Contains(html, "first row") {
@@ -597,14 +431,14 @@ trailing text
 	if !strings.Contains(html, `value="wontfix"`) {
 		t.Errorf("expected declared status 'wontfix' in dropdown")
 	}
-	// Marker comment itself should have been removed.
+	// Marker comment itself should have been removed (the editor keeps it, escaped).
 	if strings.Contains(html, "<!-- data statuses=open,resolved,wontfix -->") {
 		t.Errorf("data marker should be replaced, not preserved literally")
 	}
 }
 
-// approvals.json offers the same approvals as the detail page's Human Approval
-// box, and reflects a toggle made through the page's approve endpoint.
+// approvals.json offers the same approvals as the station's stamp,
+// and reflects a toggle made through the page's approve endpoint.
 func TestApprovalsJSON(t *testing.T) {
 	proj, _ := setupTestProject(t)
 	withMockTmuxSessions(t, nil)
@@ -641,9 +475,9 @@ func TestApprovalsJSON(t *testing.T) {
 	}
 }
 
-// The Issue tab leads with the band (brief, needs you, path), keeps the full
-// body in the page for folding, and moves the dependency rows into Relations.
-func TestHandleDetail_IssueTabBand(t *testing.T) {
+// The station leads with the brief, the owner's words and the path, offers the
+// gate, and lists a dependency once, in Relations.
+func TestHandleDetail_BriefGateAndRelations(t *testing.T) {
 	withMockTmuxSessions(t, nil)
 	proj, _ := setupTestProject(t)
 	body := `---
@@ -680,32 +514,31 @@ depends_on: "fix-typo"
 		}
 		return string(b)
 	}
-	page := get("/p/test-project/issue/queued-work?classic=1")
+	page := get("/p/test-project/issue/queued-work")
 	for _, want := range []string{
-		`data-testid="detail.brief.text">The band shows this sentence.`,
-		`"i want it now"`,
-		`data-testid="detail.needs" data-state="gate"`,
-		`data-testid="detail.needs.approve.in_progress"`,
-		`data-testid="approve_words.band"`,
+		`<p class="wb-st-brief">The band shows this sentence.`,
+		`i want it now`,
+		`data-testid="station.move"`,
+		`data-testid="station.stamp.option.in_progress"`,
+		`data-testid="approve_words.station"`,
 		`issue-cli approve queued-work --to &#34;in progress&#34;`,
-		`data-testid="detail.path.step.in_design"`,
-		`data-testid="detail.decision.d-1"`,
-		`data-testid="detail.criteria"`,
-		`data-testid="detail.relations"`,
-		`data-testid="detail.field.depends_on"`,
-		`data-fold="[{`,
-		`data-testid="detail.fold.expand_all"`,
+		`<span class="wb-ibelt-key">in design</span>`,
+		`<span class="wb-dec-id">D-1</span>`,
+		`data-testid="station.tests"`,
+		`data-testid="station.relations.depends_on"`,
+		`data-testid="station.fullbody.section.decisions"`,
+		`data-testid="station.fullbody.expand"`,
 	} {
 		if !strings.Contains(page, want) {
-			t.Errorf("Issue tab is missing %s", want)
+			t.Errorf("the station is missing %s", want)
 		}
 	}
-	if n := strings.Count(page, `data-testid="detail.field.depends_on"`); n != 1 {
+	if n := strings.Count(page, `<dt>Depends On</dt>`) + strings.Count(page, `data-testid="station.relations.depends_on"`); n != 1 {
 		t.Errorf("depends on renders %d times, want once (in Relations)", n)
 	}
 
 	timeline := get("/p/test-project/issue/queued-work?tab=timeline")
-	if strings.Contains(timeline, `data-testid="detail.brief"`) {
-		t.Error("the band belongs to the Issue tab only")
+	if strings.Contains(timeline, `data-testid="station.brief"`) {
+		t.Error("the brief belongs to the Station tab only")
 	}
 }

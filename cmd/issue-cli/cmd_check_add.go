@@ -39,12 +39,9 @@ func runCheckAdd(ctx *Context, args []string) error {
 	fs := newFlagSet("check-add", ctx)
 	sectionFlag := fs.String("section", "", `the "## " section to add the box to`)
 	textFlag := fs.String("text", "", "the box's text (one line)")
-	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
-		return err
-	}
 	example := fmt.Sprintf("\n\nExample:\n  issue-cli check-add %s --section \"Acceptance criteria\" --text \"new box text\"", slug)
-	if fs.NArg() != 0 {
-		return &usageError{msg: "check-add takes no words after the slug: the text goes in --text" + example}
+	if err := parseFlagsArgs(ctx, fs, rest, maxArgs(0, &usageError{msg: "check-add takes no words after the slug: the text goes in --text" + example})); err != nil {
+		return err
 	}
 	section := strings.TrimSpace(*sectionFlag)
 	text := strings.TrimSpace(normalizeEscapedText(*textFlag))

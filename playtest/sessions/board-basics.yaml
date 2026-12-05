@@ -1,55 +1,60 @@
 session: board-basics
-issue: workflow/playtest-sessions-an-issues-manual-checks-as-a-runnable-yaml-session-on-a-sandbox-scenario
-title: Board columns, search, and drag to transition
+issue: ui/remove-the-classic-issue-list-company-page-and-agents-canvas-classic1
+issue_was: workflow/playtest-sessions-an-issues-manual-checks-as-a-runnable-yaml-session-on-a-sandbox-scenario
+title: The crate store's shelves and search, and moving an issue from its station
 scenario: basic
 
 session_checks:
   viewports: [1440x900, 390x844]
   layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  # wb-stampcard is a hook class playtests select by (wbHookClasses); it has no rule of its own.
+  layout_ignore: [station.stamp]
   console: no_errors
 
 steps:
   - id: TP2
-    title: Every workflow status is a column with its cards and count
+    title: Every status with issues is a shelf with its crates
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/
     checks:
-      - visible: [board.column.idea, board.column.backlog, board.column.in_progress, board.column.testing, board.column.done]
-      - count: { pattern: board.card.*, within: board.column.backlog.cards, equals: 2 }
-      - text_equals: { target: board.column.backlog.count, text: "2" }
-      - text_equals: { target: board.column.testing.count, text: "0" }
-      - text_equals: { target: board.card.ui/card-titles-overflow-on-a-phone.title, text: Card titles overflow on a phone }
+      - visible: [issues.shelf.idea, issues.shelf.backlog, issues.shelf.in_progress]
+      - count: { pattern: issues.crate.*, within: issues.shelf.backlog, equals: 2 }
+      - absent: issues.shelf.testing
+      - text_equals: { target: issues.crate.ui/card-titles-overflow-on-a-phone.title, text: Card titles overflow on a phone }
 
   - id: TP3
-    title: Typing in search hides the cards that don't match
+    title: Searching hides the crates that don't match
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/
     act:
-      - type: { target: board.search, text: csv }
+      - type: { target: search.issues.input, text: csv, enter: true }
+      - wait_for: { visible: issues.crate.cli/export-issues-as-csv }
     checks:
-      - visible: board.card.cli/export-issues-as-csv
-      - absent: [board.card.ui/card-titles-overflow-on-a-phone, board.card.ui/dark-mode-toggle]
+      - visible: issues.crate.cli/export-issues-as-csv
+      - absent: [issues.crate.ui/card-titles-overflow-on-a-phone, issues.crate.ui/dark-mode-toggle]
 
   - id: TP4
-    title: Dragging a card past an approval gate asks first; cancel puts it back
+    title: Moving an issue past an approval gate says what it waits for and leaves it where it is
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/issue/cli/export-issues-as-csv
     act:
-      - drag: { target: board.card.cli/export-issues-as-csv, to: board.column.in_progress.cards }
-      - wait_for: board.transition_modal.confirm
-      - click: board.transition_modal.cancel
+      - select: { target: station.field.status, value: in progress }
+      - wait_for: { visible: station.move_preview, ms: 6000 }
     checks:
-      - hidden: board.transition_modal
-      - count: { pattern: board.card.cli/export-issues-as-csv, within: board.column.backlog.cards, equals: 1 }
+      - text_contains: { target: station.move_preview, text: not human-approved }
       - issue: { slug: cli/export-issues-as-csv, field: status, equals: backlog }
 
   - id: TP5
-    title: Dragging an idea to backlog moves the card and writes the status
+    title: Moving an idea to backlog puts its crate on that shelf and writes the status
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/issue/ui/dark-mode-toggle
     act:
-      - drag: { target: board.card.ui/dark-mode-toggle, to: board.column.backlog.cards }
+      - select: { target: station.field.status, value: backlog }
+      - wait_for: { visible: station.move_preview, ms: 6000 }
+      - click: station.move_preview.go
+      - wait_for: { text_contains: { target: station.move_preview, text: "Moved to backlog" }, ms: 8000 }
+      - open: /p/{project}/
     checks:
-      - count: { pattern: board.card.ui/dark-mode-toggle, within: board.column.backlog.cards, equals: 1 }
-      - text_equals: { target: board.column.backlog.count, text: "3" }
+      - count: { pattern: issues.crate.*, within: issues.shelf.backlog, equals: 3 }
+      - count: { pattern: issues.crate.ui/dark-mode-toggle, within: issues.shelf.backlog, equals: 1 }
       - issue: { slug: ui/dark-mode-toggle, field: status, equals: backlog }

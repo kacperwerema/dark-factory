@@ -33,14 +33,11 @@ steps:
       - click: floor.tab.yolo
       - wait_for: floor.after_yolo.row
       - check: { text_contains: { target: floor.after_yolo.panel, text: "1 owner check shop/barcode-scan" } }
-      - open: /p/{project}/company?classic=1
     checks:
-      - visible: company.yolo_queue
-      - text_contains: { target: company.yolo_queue, text: "1 owner check shop/barcode-scan" }
+      - visible: floor.after_yolo.row
     targets:
       - { id: station.yolo.owner_check, note: "The owner check under Passed in YOLO" }
       - { id: floor.after_yolo.panel, note: "The floor's After YOLO tab" }
-      - { id: company.yolo_queue, note: "To review after YOLO (classic company page)" }
     do: |
       1. Open the Barcode scan issue: under Passed in YOLO, read the owner check.
       2. On the company page, open the After YOLO tab and find the issue.

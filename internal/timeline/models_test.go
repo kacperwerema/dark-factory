@@ -76,3 +76,46 @@ func TestWorkerModelAndRedRounds(t *testing.T) {
 		t.Errorf("RedRoundCount = %d, want 3", got)
 	}
 }
+
+// An issue routing: stages: ran counts once in each stage model's row,
+// with the red rounds and tokens of the time that model ran.
+func TestModelRowsByStage(t *testing.T) {
+	done := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	start := done.Add(-10 * time.Hour)
+	build := done.Add(-6 * time.Hour)
+	plan := tracker.StagePart{Model: "claude-opus-5-5", Stage: tracker.StagePlan, RedRounds: 1, Spans: []tracker.TimeSpan{{To: build}}}
+	bld := tracker.StagePart{Model: "claude-sonnet-5-5", Stage: tracker.StageBuild, RedRounds: 3, Spans: []tracker.TimeSpan{{From: build}}}
+	rep := Report{Issues: []IssueStat{
+		{Slug: "a", Type: "feature", Model: tracker.ModelMixed, DoneAt: done, Cycle: 10 * time.Hour, RedRounds: 4,
+			Parts: []StageStat{{StagePart: plan}, {StagePart: bld}}},
+		{Slug: "b", Type: "feature", Model: "claude-opus-5-5", DoneAt: done, Cycle: time.Hour, RedRounds: 2},
+	}}
+	rep.summarize(nil)
+	since := done.AddDate(0, 0, -7)
+	rep = rep.WithTokens(map[string]int64{"a": 1100, "b": 50}, since)
+	rep = rep.WithTokenPoints(map[string][]tracker.TokenPoint{"a": {{At: start, Tokens: 100}, {At: build.Add(time.Hour), Tokens: 1000}}}, since)
+	row := func(model, stage string) ModelRow {
+		for _, m := range rep.Models {
+			if m.Type == "feature" && m.Model == model && m.Stage == stage {
+				return m
+			}
+		}
+		t.Fatalf("no row %s/%s in %+v", model, stage, rep.Models)
+		return ModelRow{}
+	}
+	if p := row("claude-opus-5-5", tracker.StagePlan); p.N != 1 || p.RedRounds != 1 || p.TokensKnown != 1 || p.Tokens != 100 {
+		t.Errorf("plan row %+v", p)
+	}
+	if b := row("claude-sonnet-5-5", tracker.StageBuild); b.N != 1 || b.RedRounds != 3 || b.TokensKnown != 1 || b.Tokens != 1000 {
+		t.Errorf("build row %+v", b)
+	}
+	// The one-model issue keeps its own row, apart from the stage rows.
+	if o := row("claude-opus-5-5", ""); o.N != 1 || o.RedRounds != 2 || o.Tokens != 50 {
+		t.Errorf("one-model row %+v", o)
+	}
+	for _, m := range rep.Models {
+		if m.Model == tracker.ModelMixed {
+			t.Errorf("a staged issue folded into mixed: %+v", m)
+		}
+	}
+}

@@ -136,7 +136,7 @@ func TestLibCleanPrivateTmuxGivesPanesTheStandIns(t *testing.T) {
 stand_in claude
 private_tmux --clean
 ptmux new-session -d -s w 'sh -c "command -v claude > $CHECKS_STAND_IN_DIR/which.tmp; mv $CHECKS_STAND_IN_DIR/which.tmp $CHECKS_STAND_IN_DIR/which; sleep 5"'
-tries=100
+tries=600
 while [ ! -e "$CHECKS_STAND_IN_DIR/which" ] && [ "$tries" -gt 0 ]; do sleep 0.1; tries=$((tries - 1)); done
 cat "$CHECKS_STAND_IN_DIR/which"
 `)

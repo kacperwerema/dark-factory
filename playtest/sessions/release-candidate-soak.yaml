@@ -1,6 +1,7 @@
 session: release-candidate-soak
-issue: workflow/pre-release-a-release-candidate-we-run-on-our-own-projects-before-the-release-is-published
-title: Status page - a release candidate soaking on the engine project
+issue: ui/remove-the-classic-status-page-classic1
+issue_was: workflow/pre-release-a-release-candidate-we-run-on-our-own-projects-before-the-release-is-published
+title: The Report - a release candidate soaking on the engine project
 scenario: release-rc
 
 session_checks:
@@ -11,9 +12,8 @@ session_checks:
 steps:
   - id: TP4
     title: The card shows v1.5.0-rc.1 folded to one summary line; opening it shows the builds running, Atlas's calls on it and the open report holding 1.5 back
-    proves: [AC4, AC5, AC6]
     setup:
-      - open: /p/{project}/status?classic=1
+      - open: /p/{project}/status
     act:
       # Silver on the card: something is soaking, and for how long.
       - check: { text_contains: { target: status.rc_badge, text: "v1.5.0-rc.1 · release candidate · soaking " } }
@@ -22,7 +22,6 @@ steps:
       - check: { hidden: status.release_wait.candidate.running }
       - check: { text_contains: { target: status.release_wait.candidate.summary, text: "v1.5.0-rc.1 · cut " } }
       - check: { text_contains: { target: status.release_wait.candidate.summary, text: "nothing merged since · ran by 1 of 1 · 1 open report · not the candidate" } }
-      - click: status.release_wait.fit
       - click: status.release_wait.candidate.summary
       - wait_for: { visible: status.release_wait.candidate.running }
     checks:
@@ -49,15 +48,13 @@ steps:
 
   - id: TP5
     title: Taking the report to done turns the card into rc.1 soaking, publish only on the owner's ok
-    proves: [AC8]
     setup:
-      - open: /p/{project}/status?classic=1
+      - open: /p/{project}/status
     act:
       - check: { absent: status.release_wait.publish }
       - cli: [transition, cli/route-export-drops-waypoints, --to, done]
       - reload: true
       - wait_for: { visible: status.release_wait.publish }
-      - click: status.release_wait.fit
       - click: status.release_wait.candidate.summary
       - wait_for: { visible: status.release_wait.candidate.fixed }
     checks:
@@ -73,7 +70,7 @@ steps:
   - id: TP6
     title: status.md carries the candidate lines and the verdict
     setup:
-      - open: /p/{project}/status?classic=1
+      - open: /p/{project}/status
     checks:
       - http: { path: "/p/{project}/status.md", contains: "- Milestone 1.5: 1/2 done; v1.5.0 not ready: 1 issue open; 1 report open: cli/route-export-drops-waypoints\n" }
       - http: { path: "/p/{project}/status.md", contains: "- Candidate v1.5.0-rc.1: cut " }
@@ -83,12 +80,10 @@ steps:
       - http: { path: "/p/{project}/status.md", contains: "- Open reports from candidates (1):\n  - cli/route-export-drops-waypoints (found in rc.1, shipping)\n" }
 
   - id: TP7
-    title: The candidate reads clearly in every theme, silver on the card
+    title: The candidate reads clearly, silver on the card
     setup:
-      - open: /p/{project}/status?classic=1
-      # The side card fits its row; Show all opens the rest.
-      - click: status.release_wait.fit
-    do: Read the Waiting for release card (opened with Show all). The Release candidate block is folded to one line; click it to open the details, then switch to the Dracula and light themes.
+      - open: /p/{project}/status
+    do: Read the Waiting for release card. The Release candidate block is folded to one line; click it to open the details.
     expect: |
       Right under the Waiting for release title, a silver badge reads
       "v1.5.0-rc.1 · release candidate · soaking …d". Folded, the Release
@@ -104,5 +99,5 @@ steps:
       Running (the scenario runs dev builds), Atlas with 3 calls, and the one
       open report. You can tell at a glance that the release waits for that
       bug, and that nothing tells the lead to publish. Crosses, ticks and
-      chips stay readable in every theme.
+      chips are readable.
     why: whether the card tells the lead the next step at a glance is the owner's call.

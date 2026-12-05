@@ -1,0 +1,87 @@
+session: report-epics
+issue: ui/report-the-epics-card-lists-every-open-epic-by-area-with-its-filters-and-close-hint-gap-g30
+title: The Report lists every open epic by area, with filters and the close hint
+scenario: report-epics
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP4
+    title: Every open epic by area on the first view; the finished one says close?
+    proves: [AC1, AC3]
+    setup:
+      - open: /p/{project}/status
+    checks:
+      - visible: [report.epics, report.epics.panel.all, report.epics.area.ui, report.epics.area.campaign, report.epics.area.data]
+      - selected: report.epics.tab.all
+      - value_equals: { target: report.epics.version, value: all }
+      - text_contains: { target: report.epics.tab.all, text: "All 14" }
+      - text_contains: { target: report.epics.tab.active, text: "Active 2" }
+      - count: { pattern: report.epics.area.*, within: report.epics.panel.all, equals: 3 }
+      - text_contains: { target: report.epic.ui/ui-finished-epic-1, text: 3/3 }
+      - visible: report.epic.close.ui/ui-finished-epic-1
+      - text_contains: { target: report.epics.area.ui, text: 5/7 }
+
+  - id: TP5
+    title: Tabs, the Version select and the text filter narrow the list
+    proves: [AC2]
+    setup:
+      - open: /p/{project}/status
+    act:
+      - click: report.epics.tab.active
+      # An area with nothing started stays as a folded row.
+      - check: { absent: report.epic.ui/ui-waiting-epic-1 }
+      - check: { visible: [report.epic.ui/ui-finished-epic-1, report.epics.area.campaign] }
+      - click: report.epics.tab.not_started
+      - check: { absent: report.epic.ui/ui-finished-epic-1 }
+      - check: { visible: report.epic.ui/ui-waiting-epic-1 }
+      - click: report.epics.tab.all
+      - select: { target: report.epics.version, value: "0.1" }
+      - check: { visible: report.epic.later.ui/ui-going-epic-1 }
+      - check: { count: { pattern: report.epic.close.*, within: report.epics.panel.0_1, equals: 1 } }
+      - select: { target: report.epics.version, value: all }
+      - type: { target: report.epics.filter, text: campaign epic 1 }
+    checks:
+      - count: { pattern: report.epics.area.*, within: report.epics.panel.all, equals: 1 }
+      - visible: report.epic.campaign/campaign-epic-10
+      - absent: report.epics.empty
+
+  - id: TP6
+    title: The tab, version, text and folds come back after a reload
+    proves: [AC2]
+    setup:
+      - open: /p/{project}/status
+    act:
+      - click: report.epics.tab.not_started
+      - click: report.epics.area.campaign
+      # The fold alone, before a filter opens it.
+      - reload: true
+      - wait_for: report.epics
+      - check: { visible: report.epic.campaign/campaign-epic-01 }
+      - type: { target: report.epics.filter, text: campaign }
+      - reload: true
+      - wait_for: report.epics
+    checks:
+      - selected: report.epics.tab.not_started
+      - value_equals: { target: report.epics.filter, value: campaign }
+      - visible: report.epic.campaign/campaign-epic-01
+      - text_contains: { target: report.epics.area.campaign.more, text: "+2 more in campaign" }
+      - absent: report.epics.empty
+
+  - id: TP7
+    title: The Epics card reads as part of the Report
+    setup:
+      - open: /p/{project}/status
+    checks:
+      - visible: report.epics
+    targets:
+      - { id: report.epics, note: The Epics card, under Where we are }
+    do: Look at the Epics card on the Report, then open the campaign area.
+    expect: |
+      Areas with progress are open, the rest folded. The finished epic has an
+      orange "close?" at the right; the others their status. Columns line up
+      from row to row; on the phone the bar and chips sit under the title.
+    why: only you can judge that the card reads as part of the Report.

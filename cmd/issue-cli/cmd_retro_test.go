@@ -221,3 +221,91 @@ func TestSweepFilingRuleIsWordedOnceInDocs(t *testing.T) {
 		}
 	}
 }
+
+// list --sections prints the two parts of each file and nothing else, and
+// says what a file lacks; list without it prints what it always did.
+func TestRetroListSections(t *testing.T) {
+	proj, _, _ := makeSimpleProject(t, "backlog")
+	const at = "2026-11-01T14:00:00Z"
+	if out, err := runRetroAt(t, proj, at, false, "list", "--sections"); err != nil || out != "none\n" {
+		t.Errorf("no files: %q, %v", out, err)
+	}
+	retroFile(t, proj, "20261101-090000-r1.md", "", "2026-11-01T09:00:00Z", "Base workflow: fine")
+	retroFile(t, proj, "20261101-100000-postmortem-p1.md", "postmortem", "2026-11-01T10:00:00Z",
+		"## Steps\nsecret steps\n\n## Did not work\nIt broke.\n\n### Why\nLoad.\n\n## Known\nsecret known\n\n"+pmOpenActions)
+	retroFile(t, proj, "20261101-110000-postmortem-p2.md", "postmortem", "2026-11-01T11:00:00Z", "## Worked\nx\n\n## Did not work\n\n## Known\ny\n")
+
+	out, err := runRetroAt(t, proj, at, false, "list", "--sections")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `== 20261101-090000-r1.md ==
+no Did not work or Proposed actions section
+
+== 20261101-100000-postmortem-p1.md ==
+## Did not work
+It broke.
+
+### Why
+Load.
+` + pmOpenActions + `
+== 20261101-110000-postmortem-p2.md ==
+no Proposed actions section
+## Did not work
+(empty)
+`
+	want = strings.Replace(want, "## Proposed actions\n\n- [ ]", "## Proposed actions\n- [ ]", 1)
+	if out != want {
+		t.Errorf("--sections:\n%s\nwant:\n%s", out, want)
+	}
+
+	// Without the flag: the list as before.
+	out, err = runRetroAt(t, proj, at, false, "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := func(s string) string {
+		d, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Local().Format(time.RFC3339)
+	}
+	plain := "== Retros: no sweep recorded yet, so every file in retros/ ==\n" +
+		"  " + stamp("2026-11-01T09:00:00Z") + "  retro       20261101-090000-r1.md\n" +
+		"  " + stamp("2026-11-01T10:00:00Z") + "  postmortem  20261101-100000-postmortem-p1.md  (1 action(s) wait for the owner: stays at archive)\n" +
+		"  " + stamp("2026-11-01T11:00:00Z") + "  postmortem  20261101-110000-postmortem-p2.md\n" +
+		"3 file(s) in " + filepath.Join(projectRoot(proj), "retros") + ": 1 retro(s), 2 post-mortem(s), 1 of them waiting for the owner.\n" +
+		"When the sweep is done: " + tracker.InjectProject(proj, "issue-cli retro archive --until "+at) + "\n" + retroWhoFiles + "\n"
+	if out != plain {
+		t.Errorf("list without --sections:\n%s\nwant:\n%s", out, plain)
+	}
+	out, err = runRetroAt(t, proj, at, true, "list")
+	if err != nil || strings.Contains(out, `"sections"`) || strings.Contains(out, `"missing"`) {
+		t.Errorf("--json without --sections: %s, %v", out, err)
+	}
+
+	out, err = runRetroAt(t, proj, at, true, "list", "--sections")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var js struct {
+		Retros []struct {
+			Sections map[string]string `json:"sections"`
+			Missing  []string          `json:"missing"`
+		} `json:"retros"`
+		Archive string `json:"archive"`
+	}
+	if err := json.Unmarshal([]byte(out), &js); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	if len(js.Retros) != 3 || js.Archive == "" ||
+		len(js.Retros[0].Sections) != 0 || len(js.Retros[0].Missing) != 2 ||
+		js.Retros[1].Sections["Did not work"] != "It broke.\n\n### Why\nLoad." || len(js.Retros[1].Sections) != 2 || len(js.Retros[1].Missing) != 0 ||
+		len(js.Retros[2].Sections) != 1 || len(js.Retros[2].Missing) != 1 || js.Retros[2].Missing[0] != "Proposed actions" {
+		t.Errorf("--json --sections: %s", out)
+	}
+	if _, err := os.Stat(retro.LogPath(filepath.Join(projectRoot(proj), "retros"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("list --sections wrote something: %v", err)
+	}
+}

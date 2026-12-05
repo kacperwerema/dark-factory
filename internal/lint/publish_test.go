@@ -101,7 +101,7 @@ func TestPublishLintNamesWhatIsMissing(t *testing.T) {
 		"connector instagram: publish: instagram-reels needs account: ig_user_id",
 		"connector instagram: a publish: connector posts outside the machine: give it sends: true and needs_approved_output: true",
 		"connector tiktok: TIKTOK_REFRESH_TOKEN needs TIKTOK_CLIENT_SECRET beside it",
-		`connector pin: publish: "pinterest-video" is not instagram-reels, facebook-reels, tiktok, pinterest`,
+		`connector pin: publish: "pinterest-video" is not instagram, facebook, tiktok, pinterest, instagram-reels, facebook-reels`,
 		`publish: pinterest: Video has no connector "nope"`,
 		`publish: x: Marketing has no connector "nothing"`,
 		`publish: Bad Name: channel "Bad Name" is not a lowercase word`,

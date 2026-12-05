@@ -11,7 +11,6 @@
         <h1 class="wb-fl-h1" data-testid="wb.title">{{.Lot.Name}}</h1>
         <span class="wb-fl-subtitle">{{.Departments}} departments · CEO <span class="wb-fl-mono">{{.Lot.CEO.Session}}</span>{{with .Lot.Kind}} · {{.}}{{end}}</span>
         <span class="wb-grow"></span>
-        <a class="wb-fl-classic" href="?classic=1" title="The company page as it was, every block stacked" data-testid="floor.classic">Classic page</a>
         {{template "wb/view-toggle" .Toggle}}
     </div>
     {{with .Added}}<p class="wb-flash wb-fl-flash" role="status" data-testid="company.added">{{.}}</p>{{end}}
@@ -25,15 +24,17 @@
     <div class="wb-fl-legend">
         <span><b>Click a room name</b> to inspect it →</span>
         <span>· <b>Chat with the CEO</b> (or a lead) is one click on its room</span>
-        <span>· roads: {{if .Plan.Roads}}what moves between the rooms (hover a road){{else}}no traffic yet (handoffs, requests and outputs will move on them){{end}}</span>
+        <span>· roads: {{if .Plan.Roads}}{{template "wb/parcel-key" "request"}} request {{template "wb/parcel-key" "handoff"}} handoff {{template "wb/parcel-key" "output"}} output {{template "wb/parcel-key" "dependency"}} dependency move between the rooms (hover a road){{else}}no traffic yet (handoffs, requests and outputs will move on them){{end}}{{with .Connections}} · <a href="{{.URL}}" data-testid="floor.connections">All connections</a>{{end}}</span>
         <span>· <b class="wb-fl-you-text">orange</b> = your decision · <b>stripes</b> = YOLO</span>
     </div>
 </section>
 {{template "wb/fl-rail" .}}
 </main>
 </div>
+{{if .HQ.Actions}}{{template "wb/action-dialog"}}{{end}}
 <script src="/static/workshop.js"></script>
 <script src="/static/workshop-yolo.js" defer></script>
 <script src="/static/company-floor.js"></script>
-</body>
+{{if .HQ.Actions}}<script src="/static/project-actions.js"></script>
+{{end}}</body>
 </html>

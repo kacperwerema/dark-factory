@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/memory"
 
@@ -169,6 +171,41 @@ func refuseMachineWrite(p *tracker.Project, id string) error {
 	return nil
 }
 
+// refuseUpdate is a refused --updates <id>: the message names the id and
+// why, and the clilog line carries why as its rule, memory/updates_<why>
+// (the 2026-11-29 sweep found such calls logged as exit 1, err_class other).
+// Errors.Is/As still see the cause.
+func refuseUpdate(ctx *Context, id, why string, err error) error {
+	return ctx.refuse("memory/updates_"+why, fmt.Errorf("refused: --updates %s: %w", id, err))
+}
+
+// checkUpdateTarget is why --updates id may not change that memory, with
+// its refuseUpdate reason: no such id, no longer valid, the lead scope for
+// a worker, or a scope the caller can't read. "" and nil when it may.
+func checkUpdateTarget(store memory.Store, who memCaller, id string, now time.Time) (string, error) {
+	set, err := store.Load()
+	if err != nil {
+		return "load", err
+	}
+	m := set.Get(id)
+	if m == nil {
+		return "unknown_id", memoryNotFound(fmt.Errorf("%w %q", memory.ErrNotFound, id))
+	}
+	switch state := m.State(now); {
+	case state == "superseded":
+		return "not_valid", fmt.Errorf("it is superseded by %s, so nothing was written; update that one instead: --updates %s", m.SupersededBy, m.SupersededBy)
+	case state != "valid":
+		return "not_valid", fmt.Errorf("it is %s, so nothing was written; add the fact as a new memory (--new)", state)
+	}
+	if m.Scope == memory.ScopeLead && !who.Lead && !who.Owner {
+		return "lead_scope", fmt.Errorf("it is in the lead scope, which only a lead or the owner changes; name it in a progress: comment and the lead tidies it")
+	}
+	if !m.VisibleTo(who.Viewer) {
+		return "scope", fmt.Errorf("it is in scope %s, which you can't read, so you can't change it either; add yours with --new", m.Scope)
+	}
+	return "", nil
+}
+
 // memCaller is who runs a memory command.
 type memCaller struct {
 	Name   string
@@ -246,168 +283,6 @@ func splitList(s string) []string {
 		}
 	}
 	return out
-}
-
-func runMemoryAdd(ctx *Context, args []string) error {
-	fs := newFlagSet("memory add", ctx)
-	kind := fs.String("kind", memory.KindFact, "fact, convention, pitfall, howto or who")
-	scope := fs.String("scope", "", "project, lead, department, agent or machine (default: your department, else the project)")
-	issueFlag := fs.String("issue", "", "the issue it was learned on (a worker's own by default)")
-	commit := fs.String("commit", "", "the commit it was learned from")
-	comment := fs.Int("comment", 0, "the issue comment (1-based) it was learned from")
-	tags := fs.String("tag", "", "tags, comma-separated")
-	system := fs.String("system", "", "the system it is about (default: the source issue's)")
-	expires := fs.String("expires", "", "the last day it is true (YYYY-MM-DD)")
-	at := fs.String("at", "", "the status it matters at: transition prints it on entering that status")
-	links := fs.String("links", "", "related memory ids, comma-separated")
-	suggest := fs.Bool("suggest-pin", false, "ask a lead or the owner to pin it")
-	updates := fs.String("updates", "", "UPDATE: replace this memory's text (the same fact, better worded)")
-	supersedes := fs.String("supersedes", "", "SUPERSEDE: these memories (id or id,id) are no longer true or are merged; yours replaces them")
-	isNew := fs.Bool("new", false, "ADD even though similar memories exist")
-	force := fs.Bool("force", false, "the same as --new: ADD even though a near-duplicate exists")
-	yes := fs.Bool("yes", false, "with --updates: replace the text even when it shares under a third of its words with yours")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
-		return err
-	}
-	text := strings.TrimSpace(strings.Join(fs.Args(), " "))
-	if text == "" {
-		return &usageError{msg: `usage: issue-cli memory add "<fact>" [--kind K] [--scope S] [--issue <slug>] [--commit <sha>] [--updates <id> [--yes] | --supersedes <id> | --new|--force]`}
-	}
-	opt := memory.AddOptions{}
-	decisions := 0
-	if *updates != "" {
-		opt, decisions = memory.AddOptions{Mode: memory.ModeUpdates, Target: *updates, Yes: *yes}, decisions+1
-	}
-	if *supersedes != "" {
-		ids := splitList(*supersedes)
-		if len(ids) == 0 {
-			return &usageError{msg: "--supersedes needs a memory id (or id,id to merge several)"}
-		}
-		opt, decisions = memory.AddOptions{Mode: memory.ModeSupersedes, Target: ids[0], Targets: ids[1:]}, decisions+1
-	}
-	if *isNew || *force {
-		opt, decisions = memory.AddOptions{Mode: memory.ModeNew}, decisions+1
-	}
-	if decisions > 1 {
-		return &usageError{msg: "pick one of --updates, --supersedes and --new (--force)"}
-	}
-	if *yes && *updates == "" {
-		return &usageError{msg: "--yes goes with --updates <id>: it replaces a text that shares under a third of its words with yours"}
-	}
-
-	p := ctx.Project
-	atStatus, err := memoryAtStatus(p, *at)
-	if err != nil {
-		return err
-	}
-	issues, _ := tracker.LoadIssues(p.IssueDir)
-	who := memoryCaller(p, issues)
-	d := memory.Draft{Text: text, Kind: *kind, Project: projectKey(p), Author: who.Name, Tags: splitList(*tags),
-		Links: splitList(*links), Expires: strings.TrimSpace(*expires), At: atStatus, SuggestPin: *suggest,
-		Source: memory.Source{Commit: strings.TrimSpace(*commit), Comment: *comment}}
-	issue := who.Issue
-	if slug := strings.TrimSpace(*issueFlag); slug != "" {
-		found, _, err := findIssueOrErr(ctx, slug)
-		if err != nil {
-			return err
-		}
-		issue = found
-	}
-	dept := who.Department
-	if issue != nil {
-		d.Source.Issue, d.System = issue.Slug, issue.System
-		dept = p.DepartmentOf(issue)
-	}
-	if s := strings.TrimSpace(*system); s != "" {
-		d.System = s
-	}
-	d.Department = dept
-
-	store := memory.ProjectStore(p.IssueDir)
-	switch strings.TrimSpace(*scope) {
-	case "":
-		if dept != "" {
-			d.Scope = memory.DepartmentScope(deptKey(dept))
-		}
-	case memory.ScopeProject:
-		d.Scope = memory.ScopeProject
-	case memory.ScopeLead:
-		d.Scope = memory.ScopeLead
-	case "department":
-		if dept == "" {
-			return fmt.Errorf("no department to scope it to: the issue is Product's and you are not a department's agent; use --scope project")
-		}
-		d.Scope = memory.DepartmentScope(deptKey(dept))
-	case "agent":
-		d.Scope = memory.AgentScope(who.Name)
-	case memory.ScopeMachine:
-		if projectIsPrivate(p) {
-			return fmt.Errorf("refused: %s keeps its work private (privacy: in workflow.yaml), so its memories stay in the project; add it without --scope machine", projectKey(p))
-		}
-		store = memory.MachineStore()
-	default:
-		d.Scope = strings.TrimSpace(*scope)
-	}
-	if opt.Target != "" && memory.StoreOfID(opt.Target) == "machine" {
-		if err := refuseMachineWrite(p, opt.Target); err != nil {
-			return err
-		}
-		store = memory.MachineStore()
-	}
-	for _, id := range opt.Targets {
-		if memory.StoreOfID(id) != memory.StoreOfID(opt.Target) {
-			return fmt.Errorf("--supersedes %s: every id must be in the same store (m- the project's, s- the machine's)", *supersedes)
-		}
-	}
-
-	if opt.Target != "" {
-		if err := refuseLeadChange(store, who, append([]string{opt.Target}, opt.Targets...)...); err != nil {
-			return err
-		}
-	}
-	if err := checkDurable(ctx, who, issue, issues, text); err != nil {
-		return err
-	}
-	res, err := store.Add(d, opt, ctx.now())
-	if err != nil {
-		return err
-	}
-	if ctx.JSONOutput {
-		return writeJSON(ctx.Stdout, map[string]any{"op": res.Op, "memory": res.Memory})
-	}
-	m := res.Memory
-	w := ctx.Stdout
-	switch res.Op {
-	case memory.OpNoop:
-		if atStatus != "" {
-			fmt.Fprintf(w, "Already remembered as %s; its text stands, and it matters at %s.\n", m.ID, m.At)
-			return nil
-		}
-		fmt.Fprintf(w, "Already remembered as %s; nothing written.\n", m.ID)
-		return nil
-	case memory.OpUpdate:
-		fmt.Fprintf(w, "✓ Updated %s (history kept: issue-cli memory show %s)\n", m.ID, m.ID)
-		return nil
-	}
-	line := fmt.Sprintf("✓ Added %s (%s, %s)", m.ID, m.Kind, m.Scope)
-	if s := m.Source.String(); s != "" {
-		line += " · " + s
-	}
-	if res.Op == memory.OpSupersede {
-		line += " · supersedes " + strings.Join(m.Links, ", ")
-	}
-	fmt.Fprintln(w, line)
-	printEntityHint(w, m)
-	switch {
-	case m.Scope == memory.ScopeLead && !m.Pinned:
-		fmt.Fprintf(w, "Every lead's brief lists it, and no worker reads it but the lead flush; a lead pins it for the whole text: issue-cli memory pin %s.", m.ID)
-	case m.At != "":
-		fmt.Fprintf(w, "Agents see it on entering %s, whatever their issue is about.", m.At)
-	default:
-		fmt.Fprintf(w, "Agents see it at start when it matches their issue; a fact about a step, not a subject, takes --at <status>.")
-	}
-	fmt.Fprintf(w, " Fix it: issue-cli memory edit %s --text \"...\"; no longer true: issue-cli memory forget %s --reason \"...\"\n", m.ID, m.ID)
-	return nil
 }
 
 // memFilter narrows what search and list show.
@@ -629,14 +504,9 @@ func storeOfID(ctx *Context, id string) (memory.Store, error) {
 	return memory.Store{}, &usageError{msg: fmt.Sprintf("%q is not a memory id: ids look like m-3fa2c1 (the project's) or s-3fa2c1 (the machine's); issue-cli memory list shows them", id)}
 }
 
-// oneID parses a subcommand that takes one id and no flags but fs's.
-func oneID(ctx *Context, fs interface {
-	NArg() int
-	Arg(int) string
-}, usage string) (memory.Store, string, error) {
-	if fs.NArg() != 1 {
-		return memory.Store{}, "", &usageError{msg: usage}
-	}
+// oneID is the one id a subcommand takes (its parse refused any other count)
+// and the store it is in.
+func oneID(ctx *Context, fs *flag.FlagSet) (memory.Store, string, error) {
 	id := fs.Arg(0)
 	s, err := storeOfID(ctx, id)
 	return s, id, err
@@ -644,10 +514,10 @@ func oneID(ctx *Context, fs interface {
 
 func runMemoryShow(ctx *Context, args []string) error {
 	fs := newFlagSet("memory show", ctx)
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli memory show <id>"})); err != nil {
 		return err
 	}
-	store, id, err := oneID(ctx, fs, "usage: issue-cli memory show <id>")
+	store, id, err := oneID(ctx, fs)
 	if err != nil {
 		return err
 	}
@@ -734,10 +604,10 @@ func runMemoryEdit(ctx *Context, args []string) error {
 	fs := newFlagSet("memory edit", ctx)
 	text := fs.String("text", "", "the new text")
 	at := fs.String("at", "", "the status it matters at; none unties it")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: memoryEditUsage})); err != nil {
 		return err
 	}
-	store, id, err := oneID(ctx, fs, memoryEditUsage)
+	store, id, err := oneID(ctx, fs)
 	if err != nil {
 		return err
 	}
@@ -790,10 +660,10 @@ func runMemoryEdit(ctx *Context, args []string) error {
 func runMemoryForget(ctx *Context, args []string) error {
 	fs := newFlagSet("memory forget", ctx)
 	reason := fs.String("reason", "", "why it is no longer true")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: `usage: issue-cli memory forget <id> --reason "<why>"`})); err != nil {
 		return err
 	}
-	store, id, err := oneID(ctx, fs, `usage: issue-cli memory forget <id> --reason "<why>"`)
+	store, id, err := oneID(ctx, fs)
 	if err != nil {
 		return err
 	}
@@ -811,10 +681,10 @@ func runMemoryForget(ctx *Context, args []string) error {
 
 func runMemoryPin(ctx *Context, verb string, args []string) error {
 	fs := newFlagSet("memory "+verb, ctx)
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli memory " + verb + " <id>"})); err != nil {
 		return err
 	}
-	store, id, err := oneID(ctx, fs, "usage: issue-cli memory "+verb+" <id>")
+	store, id, err := oneID(ctx, fs)
 	if err != nil {
 		return err
 	}

@@ -15,11 +15,8 @@ import (
 func runDepartmentWeek(ctx *Context, args []string) error {
 	fs := newFlagSet("department week", ctx)
 	write := fs.Bool("write", false, "write the week report to <issues>/.reports/<department>/<week>.md (replaces this week's)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli department week <group|department> [--write] [--json]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli department week <group|department> [--write] [--json]"}
 	}
 	proj := ctx.Project
 	if proj == nil {

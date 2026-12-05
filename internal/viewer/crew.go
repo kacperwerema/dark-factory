@@ -15,21 +15,20 @@ import (
 // org chart — the CEO, a column per department (Product first) with its lead
 // and its workers — then the stopped jobs and the sessions not bound to an
 // issue. ?agent=<session> opens the side panel: how to reach the agent, its
-// issue and gate, its branch. The classic canvas stays at ?classic=1. No
-// owner mockup: drafted from the design system (factory/agents-screen D-1).
+// issue and gate, its branch. No owner mockup: drafted from the design
+// system (factory/agents-screen D-1).
 
 // crewAsked is a worker's state words while its question waits.
 const crewAsked = "asked a question"
 
 // CrewData is the whole Crew page.
 type CrewData struct {
-	Header     WbHeader
-	Project    string
-	Count      WbStat
-	Summary    WbSummaryBox
-	ClassicURL string
-	CEO        WbCrewCard
-	Columns    []WbCrewColumn
+	Header  WbHeader
+	Project string
+	Count   WbStat
+	Summary WbSummaryBox
+	CEO     WbCrewCard
+	Columns []WbCrewColumn
 	// NoWorkers: no live worker anywhere; the page says how to dispatch one.
 	NoWorkers bool
 	Stopped   WbCrewRow
@@ -160,7 +159,7 @@ func (s *Server) handleCrew(w http.ResponseWriter, r *http.Request, proj *tracke
 // project's departments in projects.yaml order; selected is the ?agent=
 // session (already validated), "" for none.
 func buildCrew(m *AgentsModel, depts []tracker.Department, prefix, selected string, now time.Time) CrewData {
-	d := CrewData{Project: m.Project, ClassicURL: prefix + "/agents?classic=1", Checked: now.UnixMilli()}
+	d := CrewData{Project: m.Project, Checked: now.UnixMilli()}
 	epics := map[string]string{}
 	for _, e := range m.Epics {
 		epics[e.Issue.Slug] = e.Issue.Title

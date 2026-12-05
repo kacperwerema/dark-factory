@@ -1,0 +1,5 @@
+go test fuzz v1
+string("two\nlines")
+string("a\nb")
+string("l\nm")
+string("note\n---\nkey: v")

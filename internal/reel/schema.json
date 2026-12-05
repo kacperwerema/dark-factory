@@ -138,7 +138,7 @@
     "qa": {
       "type": "object",
       "additionalProperties": false,
-      "description": "QA bound overrides, laid over the kit's defaults and the template's reel.json qa:",
+      "description": "QA bound overrides, laid over the kit's defaults, the project's reels/qa.json and the template's reel.json qa:",
       "properties": {
         "min_seconds": {"type": "number", "minimum": 0},
         "max_seconds": {"type": "number", "minimum": 0},
@@ -146,8 +146,31 @@
         "lufs": {"type": "number"},
         "lufs_slack": {"type": "number", "minimum": 0},
         "black_seconds": {"type": "number", "minimum": 0},
+        "still_seconds": {"type": "number", "exclusiveMinimum": 0, "description": "how long the picture may stand still outside the stills the storyboard asks for (the cta scene, a scene with no clips, an image clip); default 2"},
         "cue_slack_seconds": {"type": "number", "minimum": 0},
         "speech_slack_seconds": {"type": "number", "minimum": 0},
+        "pace_min_wps": {"type": "number", "minimum": 0, "description": "the fewest words per second a narrated scene of 3 words or more may have; default 1"},
+        "pace_max_wps": {"type": "number", "minimum": 0, "description": "the most words per second; default 6"},
+        "pace_step_wps": {"type": "number", "minimum": 0, "description": "the most two neighbouring narrated scenes' paces may differ; 0 (the default) checks no step"},
+        "still_noise": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "freezedetect's noise: how much two frames may differ and still count as the same; default 0.001"},
+        "still_end": {"type": "boolean", "description": "the last scene may stand still as a card (the default); false holds all of it to still_seconds"},
+        "repeat_difference": {"type": "number", "exclusiveMaximum": 1, "description": "two clips in different scenes whose sampled frames differ by this much or less (mean pixel difference, 0 to 1) are one shot twice; default 0.03; below 0 compares files only"},
+        "end_tail_seconds": {"type": "number", "minimum": 0, "description": "the least time after the last word; default 0.3"},
+        "end_text": {"type": "boolean", "description": "the last scene shows text of its own (its title, a stamp or the cta card), not only captions; default false"},
+        "fade_drop_lu": {"type": "number", "minimum": 0, "description": "how far the sound of a reel with music falls at its end (LU); default 10; 0 checks no fade"},
+        "ai_label": {"type": "boolean", "description": "every reel has the label, not only one with AI clips; default false"},
+        "ai_watermark": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y", "w", "h"],
+          "description": "where the AI tool's watermark sits on its clips, as fractions of the clip's frame; default Kling's bottom right (0.7, 0.88, 0.3, 0.12)",
+          "properties": {
+            "x": {"type": "number", "minimum": 0, "maximum": 1},
+            "y": {"type": "number", "minimum": 0, "maximum": 1},
+            "w": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+            "h": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+          }
+        },
         "safe_zone": {
           "type": "object",
           "additionalProperties": false,

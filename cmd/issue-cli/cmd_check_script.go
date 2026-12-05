@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/checks"
 	"github.com/kacperwerema/dark-factory/internal/gitdir"
@@ -74,21 +76,20 @@ func runCheckScript(ctx *Context, args []string) error {
 	listFlag := fs.Bool("list", false, "list the issue's scripts")
 	newFlag := fs.String("new", "", "write a starting script with this name")
 	cliFlag := fs.String("cli", "", "the issue-cli the scripts check ($ISSUE_CLI), e.g. a branch build")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		switch {
+		case *libFlag:
+			return maxArgs(0)(fs)
+		case fs.NArg() == 0 && ownSlugEnv() == "":
+			return &usageError{msg: "check-script requires <slug>\n\nExample:\n  issue-cli check-script <slug>\n  issue-cli check-script --lib"}
+		}
+		return maxArgs(2)(fs)
+	}); err != nil {
 		return err
 	}
 	if *libFlag {
-		if fs.NArg() > 0 {
-			return unexpectedArgError(fs, fs.Arg(0))
-		}
 		_, err := ctx.Stdout.Write(checks.Lib)
 		return err
-	}
-	if fs.NArg() == 0 && ownSlugEnv() == "" {
-		return &usageError{msg: "check-script requires <slug>\n\nExample:\n  issue-cli check-script <slug>\n  issue-cli check-script --lib"}
-	}
-	if fs.NArg() > 2 {
-		return unexpectedArgError(fs, fs.Arg(2))
 	}
 	slug := fs.Arg(0)
 	if slug == "" {
@@ -151,6 +152,12 @@ func runCheckScript(ctx *Context, args []string) error {
 	}
 	if rootErr != nil {
 		return rootErr
+	}
+	if len(found) == 0 && fs.NArg() < 2 && len(manualBoxes(issue.BodyRaw)) == 0 {
+		// Every Manual box is ticked or N/A'd: no script is owed, so the
+		// run has nothing to do and that is not a failure.
+		fmt.Fprintf(ctx.Stdout, "✓ No check scripts for %s, and none owed: no Manual box in its Test Plan is open. Nothing to run.\n", issue.Slug)
+		return nil
 	}
 	if len(found) == 0 {
 		return noCheckScripts(ctx.Project, issue, root, fs.Arg(1))
@@ -463,6 +470,7 @@ func runCheckScripts(ctx *Context, issue *tracker.Issue, found []checks.Script, 
 		if yes {
 			cmd.Env = append(cmd.Env, "CHECKS_YES=1")
 		}
+		start := time.Now()
 		err := cmd.Run()
 		var exitErr *exec.ExitError
 		switch {
@@ -473,6 +481,19 @@ func runCheckScripts(ctx *Context, issue *tracker.Issue, found []checks.Script, 
 			failed = append(failed, s.Name)
 		default:
 			return fmt.Errorf("running %s: %w", s.Path, err)
+		}
+		// The gate reads the newest machine record: make it this run's.
+		if yes {
+			code := 0
+			if exitErr != nil {
+				code = exitErr.ExitCode()
+			}
+			if why := checks.SettleMachineRun(s.Root, s.Name, start, code); why != "" {
+				fmt.Fprintf(ctx.Stderr, "%s: %s; recorded a failing machine run\n", s.Name, why)
+				if !slices.Contains(failed, s.Name) {
+					failed = append(failed, s.Name)
+				}
+			}
 		}
 	}
 	if len(failed) > 0 {

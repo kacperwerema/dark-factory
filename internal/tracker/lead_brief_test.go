@@ -31,7 +31,7 @@ func TestNewestHandoffNote(t *testing.T) {
 }
 
 func TestLeadsSurviveCloneAndSchema(t *testing.T) {
-	wf := &WorkflowConfig{Leads: LeadsConfig{Project: "P", ProjectAddendum: "A", Epic: "E", GreenBranchMinutes: 45, IdleMinutes: 90, Tools: []string{"Artifact"}, Setup: "lean"}}
+	wf := &WorkflowConfig{Leads: LeadsConfig{Project: "P", ProjectAddendum: "A", Epic: "E", GreenBranchMinutes: 45, IdleMinutes: 90, RotateContextTokens: 200_000, Tools: []string{"Artifact"}, Setup: "lean"}}
 	c := wf.Clone()
 	if got := c.Leads; !reflect.DeepEqual(got, wf.Leads) {
 		t.Fatalf("Clone dropped leads: %+v", got)
@@ -42,12 +42,12 @@ func TestLeadsSurviveCloneAndSchema(t *testing.T) {
 	}
 	var found bool
 	for _, sec := range WorkflowSchemaSections() {
-		if sec.Path == "leads" && len(sec.Fields) == 7 {
+		if sec.Path == "leads" && len(sec.Fields) == 8 {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("help schema has no leads section with project_addendum/green_branch_minutes/idle_minutes/tools/setup/project/epic")
+		t.Fatal("help schema has no leads section with project_addendum/green_branch_minutes/idle_minutes/rotate_context_tokens/tools/setup/project/epic")
 	}
 }
 

@@ -73,9 +73,9 @@ func TestOwnerStepShowsOnWaitingOnYou(t *testing.T) {
 	assertContains(t, html, `data-kind="step" data-slug="st-0a0a0a" id="st-0a0a0a" data-due="`+due+`"`,
 		`data-testid="needs_you.step.body">Search Console → URL inspection → Request indexing:`+"\n  https://example.test/a",
 		`data-testid="needs_you.step.done"`, `due `+due, `data-section="steps"`)
-	// The Status page lists it with the rest of the waiting rows.
-	_, status := getBody(t, ts.URL+"/p/"+proj.Slug+"/status?classic=1")
-	assertContains(t, status, `data-testid="status.waiting.other.step.`)
+	// The Report counts it with the rest of the waiting rows.
+	_, status := getBody(t, ts.URL+"/p/"+proj.Slug+"/status")
+	assertContains(t, status, `<b>1</b> <span>`+r.Label+`</span>`)
 }
 
 // Proves: AC2 — Done without the owner's sign-in is 403, names the CLI way

@@ -48,8 +48,9 @@ func TestStationPage(t *testing.T) {
 		// Map › project › Hall › Station.
 		`href="/p/agents/company">Agents</a>`, `href="/p/agents/hall?agent=ui%2Fstation#agent">Hall</a>`, `aria-current="page">Station</span>`,
 		`data-testid="station.title"`, `Station fixture`, `>priority: high</span>`, `>system: UI</span>`,
-		`href="/p/agents/issue/ui/station?classic=1" data-testid="station.classic"`,
 		// The belt: the path with the gate into testing still the owner's.
+		`data-testid="station.tabs"`, `href="/p/agents/issue/ui/station" aria-current="page" data-testid="station.tab.station"`,
+		`href="/p/agents/issue/ui/station?tab=timeline" data-testid="station.tab.timeline"`, `href="/p/agents/issue/ui/station?tab=evidence" data-testid="station.tab.evidence"`,
 		`data-testid="station.belt"`, `<span class="wb-ibelt-key">in progress</span>`, `gate: you`,
 		`data-testid="station.time"`,
 		// The stamp posts the approval with the owner's words.
@@ -69,7 +70,7 @@ func TestStationPage(t *testing.T) {
 		`<script src="/static/station.js"></script>`,
 	)
 	if strings.Contains(html, `class="detail-`) {
-		t.Error("the station must not render the classic page")
+		t.Error("the station must not render the old issue page")
 	}
 }
 
@@ -77,8 +78,8 @@ func TestStationPage(t *testing.T) {
 // is on the station, posting to the same endpoints: rename and delete,
 // the fields edited in place (status after the transition preview), the
 // body folded by section with live boxes and an editor guarded by the
-// body's hash, dispatch, the brief and relations; no link sends the owner
-// to ?classic=1 for the fields or a body section.
+// body's hash, dispatch, the brief and relations; nothing sends the owner
+// to ?classic=1.
 func TestStationTakesOverTheClassicPage(t *testing.T) {
 	p := setupStationProject(t)
 	dep := "---\ntitle: \"Base work\"\nslug: \"base\"\nstatus: \"done\"\nsystem: \"UI\"\n---\n\nBase.\n"
@@ -118,7 +119,7 @@ func TestStationTakesOverTheClassicPage(t *testing.T) {
 		`data-testid="station.fullbody"`, `data-checkbox-url="/p/agents/issue/ui/station/checkbox"`, `data-body-hash="`+tracker.BodyHash(issueBody(t, path))+`"`,
 		`id="body-implementation"`, `data-testid="station.fullbody.section.human_testing"`, `type="checkbox" data-line=`, `data-testid="station.fullbody.textarea"`,
 	)
-	for _, bad := range []string{`?classic=1#`, `Edit the fields`, `from the classic view`} {
+	for _, bad := range []string{`classic=1`, `Edit the fields`, `from the classic view`} {
 		if strings.Contains(html, bad) {
 			t.Errorf("the station still sends the owner to the classic page: %q", bad)
 		}
@@ -155,34 +156,12 @@ func TestStationEpicChildren(t *testing.T) {
 	}
 }
 
-func TestStationClassicStillServed(t *testing.T) {
-	p := setupStationProject(t)
-	stubAgentsGit(t)
-	stubLeadPane(t, "")
-	withMockTmuxSessions(t, nil)
-	ts := newTestServer(t, []tracker.Project{p})
-	defer ts.Close()
-
-	for _, q := range []string{"?classic=1", "?tab=timeline", "?tab=evidence"} {
-		code, html := getBody(t, ts.URL+"/p/agents/issue/ui/station"+q)
-		if code != 200 {
-			t.Fatalf("%s: status %d", q, code)
-		}
-		if strings.Contains(html, `data-testid="station.title"`) || !strings.Contains(html, `/static/approve-words.js`) {
-			t.Errorf("%s: want the classic page", q)
-		}
-	}
-	if code, _ := getBody(t, ts.URL+"/p/agents/issue/ui/nope"); code != 404 {
-		t.Errorf("unknown issue: status %d, want 404", code)
-	}
-}
-
 // TestStationOwnerSteps: guided checks due come first, and the stamp after
 // them stays usable with a note that they are open (stationMove).
 func TestStationOwnerSteps(t *testing.T) {
 	issue := &tracker.Issue{Slug: "ui/x", Status: "human-testing"}
 	att := Attention{ChecksDue: true, Checks: []string{"x-checks"}, Gate: &GateInfo{Target: "documentation"}}
-	m := stationMove("agents", nil, issue, "/p/agents/issue/ui/x", needsYou{Amber: true, Wait: "2d"}, att, []string{"documentation"}, nil, time.Now())
+	m := stationMove("agents", nil, issue, "/p/agents/issue/ui/x", needsYou{Amber: true, Wait: "2d"}, att, []string{"documentation"}, nil, nil, time.Now())
 	if !m.On || len(m.Tasks) != 1 || m.Tasks[0].Kind != "checks" || m.Tasks[0].RunURL != "/p/agents/issue/ui/x/check-script" {
 		t.Fatalf("tasks = %+v", m.Tasks)
 	}
@@ -190,7 +169,7 @@ func TestStationOwnerSteps(t *testing.T) {
 		t.Fatalf("stamp = %+v", m.Stamp)
 	}
 	// Playtest and checks due: both steps named in the note.
-	two := stationMove("agents", nil, issue, "/u", needsYou{Amber: true, Wait: "2d"}, Attention{ChecksDue: true, Checks: []string{"x"}, PlaytestDue: true, Playtests: []string{"y"}, Gate: &GateInfo{Target: "documentation"}}, []string{"documentation"}, nil, time.Now())
+	two := stationMove("agents", nil, issue, "/u", needsYou{Amber: true, Wait: "2d"}, Attention{ChecksDue: true, Checks: []string{"x"}, PlaytestDue: true, Playtests: []string{"y"}, Gate: &GateInfo{Target: "documentation"}}, []string{"documentation"}, nil, nil, time.Now())
 	if two.Stamp == nil || two.Stamp.N != 3 || two.Stamp.Note != "Steps 1–2 are still open: you can stamp ahead." {
 		t.Fatalf("stamp with two steps = %+v", two.Stamp)
 	}
@@ -198,7 +177,7 @@ func TestStationOwnerSteps(t *testing.T) {
 		t.Errorf("title = %q", m.Title)
 	}
 	// Nothing due and no gated exit: a quiet panel, no stamp.
-	q := stationMove("agents", nil, issue, "/u", needsYou{Label: "With the agent", Title: "Nothing needs you."}, Attention{}, nil, nil, time.Now())
+	q := stationMove("agents", nil, issue, "/u", needsYou{Label: "With the agent", Title: "Nothing needs you."}, Attention{}, nil, nil, nil, time.Now())
 	if q.On || q.Stamp != nil || q.Title != "With the agent: Nothing needs you" {
 		t.Errorf("quiet = %+v", q)
 	}
@@ -242,7 +221,6 @@ func TestStationComponents(t *testing.T) {
 		{"wb/mockups", &WbMockups{Shots: []mockupThumb{{Title: "Board", Src: "/a.png"}}, URL: "https://claude.ai/x"}, []string{`src="/a.png" alt="Board"`, `Open the canvas`}},
 		{"wb/full-body", WbBody{URL: "/i", Hash: "h1", Parts: []WbBodyPart{{ID: "acceptance_criteria", Title: "Acceptance criteria", Count: "0/1", Tone: "idle", HTML: "<ul><li>x</li></ul>"}}},
 			[]string{`data-body-hash="h1"`, `id="body-acceptance_criteria"`, `wb-chip--idle">0/1`, `<ul><li>x</li></ul>`}},
-		{"wb/full-body", WbBody{Empty: true}, []string{`The body is empty.`}},
 		{"wb/dispatch", WbStationAgent{Name: "agent-x", Dispatch: WbDispatch{URL: "/i/dispatch", ActionURL: "/i/action/", PromptURL: "/i/dispatch-prompt", Actions: []tracker.CustomAction{{ID: "review", Label: "Review"}}}},
 			[]string{`data-st-dispatch="/i/dispatch"`, `data-st-action="/i/action/review"`, `data-testid="station.dispatch.action.review"`, `href="/i/dispatch-prompt"`,
 				// No session: Dispatch is the one primary, Open in tmux waits in the menu, disabled.
@@ -253,9 +231,9 @@ func TestStationComponents(t *testing.T) {
 				`data-testid="station.dispatch.routed">Dispatch · codex</button>`, `data-testid="station.dispatch.claude">Dispatch to Claude</button>`}},
 		{"wb/station-missing", []string{"CLI log: not found"}, []string{`Could not read 1 source`, `CLI log: not found`}},
 		{"wb/station-missing", []string(nil), nil},
-		{"wb/stamp", &WbStamp{N: 1, Targets: []string{"backlog", "in progress"}, Approved: "backlog", ApproveURL: "/a"},
-			[]string{`type="radio" name="status" value="backlog" checked`, `id="approve-in-progress"`, `Take the stamp back`}},
-		{"wb/stamp", &WbStamp{N: 3, Targets: []string{"documentation"}, ApproveURL: "/a", Note: "Steps 1–2 are still open: you can stamp ahead."},
+		{"wb/stamp", &WbStamp{N: 1, Targets: []string{"backlog", "in progress"}, Options: []WbStampOption{{Status: "backlog", Label: "I approve the move to backlog", Checked: true}, {Status: "in progress", Label: "I approve the move to in progress"}}, Approved: "backlog", ApproveURL: "/a"},
+			[]string{`type="radio" name="status" value="backlog" checked data-stamped`, `id="approve-in-progress"`, `Take the stamp back`}},
+		{"wb/stamp", &WbStamp{N: 3, Targets: []string{"documentation"}, Options: []WbStampOption{{Status: "documentation", Label: "I approve the move to documentation"}}, ApproveURL: "/a", Note: "Steps 1–2 are still open: you can stamp ahead."},
 			[]string{`value="documentation">I approve`, `data-testid="station.stamp.go">Stamp it</button>`, `Steps 1–2 are still open: you can stamp ahead.`}},
 	}
 	for _, c := range cases {

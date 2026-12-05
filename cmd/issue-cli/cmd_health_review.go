@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,11 +61,10 @@ func runHealthReview(ctx *Context, args []string) error {
 	schema := fs.Bool("schema", false, "print the JSON schema of the file review record takes")
 	quoteFlag := fs.String("quote", "", "with --spawn: the human's words that ask for the review (required)")
 	howFlag := fs.String("how", "", "with --spawn: how the words reached you")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		return maxArgs(0, &usageError{msg: fmt.Sprintf("unknown health review subcommand %q\n\n%s", fs.Arg(0), healthReviewUsage)})(fs)
+	}); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return &usageError{msg: fmt.Sprintf("unknown health review subcommand %q\n\n%s", fs.Arg(0), healthReviewUsage)}
 	}
 	quote := strings.TrimSpace(normalizeEscapedText(*quoteFlag))
 	how := strings.TrimSpace(*howFlag)
@@ -152,11 +152,8 @@ func retrosDir(ctx *Context) string {
 func runReviewRecord(ctx *Context, args []string) error {
 	fs := newFlagSet("health review record", ctx)
 	reviewer := fs.String("reviewer", "", "who reviewed (default: $AGENT_NAME)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "health review record needs the review file\n\n" + healthReviewUsage})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "health review record needs the review file\n\n" + healthReviewUsage}
 	}
 	data, err := os.ReadFile(fs.Arg(0))
 	if err != nil {
@@ -283,11 +280,8 @@ func runReviewFile(ctx *Context, args []string) error {
 	fs := newFlagSet("health review file", ctx)
 	quote := fs.String("quote", "", "the owner's words approving it (required)")
 	how := fs.String("how", "CEO chat", "how the owner decided")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "health review file needs a recommendation id (R1)\n\n" + healthReviewUsage})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "health review file needs a recommendation id (R1)\n\n" + healthReviewUsage}
 	}
 	env, err := health.NewEnv(ctx.Project, projectRoot(ctx.Project), ctx.now())
 	if err != nil {
@@ -308,11 +302,8 @@ func runReviewDismiss(ctx *Context, args []string) error {
 	fs := newFlagSet("health review dismiss", ctx)
 	quote := fs.String("quote", "", "the owner's words (required)")
 	reason := fs.String("reason", "", "why it is dismissed")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "health review dismiss needs a recommendation id (R1)\n\n" + healthReviewUsage})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "health review dismiss needs a recommendation id (R1)\n\n" + healthReviewUsage}
 	}
 	env, err := health.NewEnv(ctx.Project, projectRoot(ctx.Project), ctx.now())
 	if err != nil {
@@ -328,11 +319,8 @@ func runReviewDismiss(ctx *Context, args []string) error {
 
 func runReviewLink(ctx *Context, args []string) error {
 	fs := newFlagSet("health review link", ctx)
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(2, &usageError{msg: "health review link needs a recommendation id and an issue slug (R1 <slug>)\n\n" + healthReviewUsage})); err != nil {
 		return err
-	}
-	if fs.NArg() != 2 {
-		return &usageError{msg: "health review link needs a recommendation id and an issue slug (R1 <slug>)\n\n" + healthReviewUsage}
 	}
 	issues, err := tracker.LoadIssues(ctx.Project.IssueDir)
 	if err != nil {

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -65,7 +64,7 @@ func worktreeList(root string) []worktree {
 	if common == "" && gitdir.Outside(root) {
 		return nil
 	}
-	out, err := exec.Command("git", "-C", root, "worktree", "list", "--porcelain").Output()
+	out, err := boundedOutput("git", "-C", root, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil
 	}

@@ -90,9 +90,11 @@ type ContextBox struct {
 	Top []ContextSession `json:"top,omitempty"`
 }
 
-// ContextReport is a project's context numbers over Days calendar days.
+// ContextReport is a project's context numbers over Days calendar days,
+// or (Days 0) the window Since to Until.
 type ContextReport struct {
 	Since time.Time     `json:"since"`
+	Until time.Time     `json:"until"`
 	Days  int           `json:"days"`
 	Boxes []*ContextBox `json:"boxes"`
 	// Unattributed is the owner's own sessions in the project folder.
@@ -122,9 +124,16 @@ func LoadContext(p *tracker.Project, issues []*tracker.Issue, now time.Time, day
 	if days < 1 {
 		days = ContextDays
 	}
-	since := period.DaysBack(now, days)
-	rep := &ContextReport{Since: since, Days: days}
-	sessions := ContextSessions(p, issues, since, now, opt)
+	rep := LoadContextWindow(p, issues, period.DaysBack(now, days), now, opt)
+	rep.Days = days
+	return rep
+}
+
+// LoadContextWindow reads p's sessions with a turn in [since, until] and
+// sums them per box (spend --context --since/--until).
+func LoadContextWindow(p *tracker.Project, issues []*tracker.Issue, since, until time.Time, opt Options) *ContextReport {
+	rep := &ContextReport{Since: since, Until: until}
+	sessions := ContextSessions(p, issues, since, until, opt)
 
 	at := attributionOf(p, issues)
 	keys, rolled := members(at.boxes)

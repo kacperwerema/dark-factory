@@ -16,9 +16,8 @@ import (
 // Connections on the company page: what passes between HQ, Product and the
 // departments (internal/connections), marked against the connections
 // projects.yaml declares (declared, not declared, declared with no
-// traffic), as a list under the floor that
-// static/connections.js also draws as lines between the rooms, a "⇄ in · out"
-// line in each room's foot, and the drill-in page /p/<project>/connections.
+// traffic), as the floor's roads (company_floor.go), a "⇄ in · out" line in
+// each room's foot, and the drill-in page /p/<project>/connections.
 
 // connEmptyHint is what the empty block and page say makes a line.
 const connEmptyHint = "Lines appear when an issue in one department depends on (depends_on, blocked_on), cites a decision of, or was requested by another (issue-cli handoff <department>, requested_by:, issue-cli create --requested-by), or when an output is used (issue-cli output use <id> --by <department>)."
@@ -31,11 +30,11 @@ type WbConnections struct {
 	Declared bool
 	// URL is the drill-in page; Hint what makes a line, for the empty state.
 	URL, Hint string
-	// Dense: the floor has too many lines to draw them all in full
-	// (connDense); connections.js fades them until a room is picked.
+	// Dense: the floor has too many roads to fill them with parcels
+	// (connDense); each kind of traffic gets one.
 	Dense bool
 	// Roads are the rows folded into one road per pair (roads_view.go),
-	// what connections.js draws.
+	// what the floor draws.
 	Roads []WbRoad
 }
 
@@ -145,8 +144,8 @@ const (
 	connDenseRows  = 8
 )
 
-// connDense reports whether the company floor fades its lines until a room
-// is hovered, focused or tapped (D-2 of
+// connDense reports whether the company floor draws one parcel per kind of
+// traffic instead of one per open item (up to 3; after D-2 of
 // ui/the-map-at-scale-10-lots-and-nested-groups-stay-readable-and-fast).
 func connDense(depts, rows int) bool {
 	return depts > connDenseDepts && rows >= connDenseRows

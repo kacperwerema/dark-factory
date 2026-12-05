@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/standin"
 )
@@ -294,5 +295,66 @@ func TestBesideNamesTheScriptsOwnFiles(t *testing.T) {
 		if got := Beside("lead-tab", rel); got != want {
 			t.Errorf("Beside(lead-tab, %q) = %v, want %v", rel, got, want)
 		}
+	}
+}
+
+// A record's result: line is its verdict; an older record with no step lines
+// checked nothing and is not passed.
+func TestMachineRunPassedNeedsStepsOrAPassingResult(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, RecordDir, "a")
+	os.MkdirAll(dir, 0o755)
+	for _, c := range []struct {
+		rec  string
+		pass bool
+	}{
+		{"script: a\nlib: 6\n\nboxes passed: \n", false},
+		{"script: a\nstep S1 pass boxes=\nresult: fail\nnote: the script ended before summary\n", false},
+		{"script: a\nresult: pass\n", false},
+		{"script: a\nstep S1 eyes boxes=\nresult: pass\n", true},
+		{"script: a\nstep S1 fail boxes=\nresult: pass\n", false},
+	} {
+		os.WriteFile(filepath.Join(dir, "20261030T100000Z-machine.txt"), []byte(c.rec), 0o644)
+		if ok, ran := MachineRunPassed(root, "a"); ok != c.pass || !ran {
+			t.Errorf("%q: ok=%v ran=%v, want ok=%v", c.rec, ok, ran, c.pass)
+		}
+	}
+}
+
+// F6: a run that left no record of its own, or exited non-zero over a
+// passing one, gets a failing record: an older pass is never the gate's.
+func TestSettleMachineRunFailsARunWithoutItsOwnRecord(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, RecordDir, "a")
+	os.MkdirAll(dir, 0o755)
+	old := filepath.Join(dir, "20261030T100000Z-machine.txt")
+	os.WriteFile(old, []byte("script: a\nstep S1 pass boxes=\nresult: pass\n"), 0o644)
+	past := time.Now().Add(-time.Hour)
+	os.Chtimes(old, past, past)
+	if ok, _ := MachineRunPassed(root, "a"); !ok {
+		t.Fatal("setup: the old record should pass")
+	}
+	if why := SettleMachineRun(root, "a", time.Now(), 130); why != "" {
+		t.Fatalf("a stop settled: %s", why)
+	}
+	why := SettleMachineRun(root, "a", time.Now(), 0)
+	if !strings.Contains(why, "no run record") {
+		t.Fatalf("why = %q", why)
+	}
+	if ok, ran := MachineRunPassed(root, "a"); ok || !ran {
+		t.Fatalf("after a run without a record: ok=%v ran=%v", ok, ran)
+	}
+
+	// A fresh passing record and exit 0 stand; exit 1 over it fails.
+	fresh := t.TempDir()
+	fdir := filepath.Join(fresh, RecordDir, "a")
+	os.MkdirAll(fdir, 0o755)
+	start := time.Now()
+	os.WriteFile(filepath.Join(fdir, "20991030T100000Z-machine.txt"), []byte("script: a\nstep S1 pass boxes=\nresult: pass\n"), 0o644)
+	if why := SettleMachineRun(fresh, "a", start, 0); why != "" {
+		t.Fatalf("a passing run settled: %s", why)
+	}
+	if why := SettleMachineRun(fresh, "a", start, 1); !strings.Contains(why, "exited 1") {
+		t.Fatalf("why = %q", why)
 	}
 }

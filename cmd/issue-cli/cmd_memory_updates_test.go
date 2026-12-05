@@ -2,9 +2,12 @@ package main
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kacperwerema/dark-factory/internal/clilog"
 	"github.com/kacperwerema/dark-factory/internal/memory"
 )
 
@@ -92,5 +95,70 @@ func TestNearDuplicateRefusalNamesTheRightFlag(t *testing.T) {
 	assertContains(t, lineWith("--supersedes "+first.ID), "no longer true")
 	if strings.Contains(lineWith("--updates "+first.ID), "different") {
 		t.Errorf("--updates offered for a different fact: %q", lineWith("--updates "+first.ID))
+	}
+}
+
+// Sweep o-20261129-b3fe: a refused --updates left the clilog with exit 1
+// and err_class other, no reason, and a superseded or out-of-scope id was
+// not refused at all. Each refusal names why on stderr and as the clilog
+// line's rule, and writes nothing.
+func TestMemoryAddUpdatesNamesWhyItRefuses(t *testing.T) {
+	f := newCallLogFixture(t, "in progress", "agent-cli-sample", "")
+	memoryAs(t, "worker:cli/sample")
+	store := memory.ProjectStore(filepath.Join(f.root, "issues"))
+	now := time.Now()
+	add := func(text, scope string, opt memory.AddOptions) memory.Memory {
+		t.Helper()
+		res, err := store.Add(memory.Draft{Text: text, Kind: "fact", Project: "demo", Author: "owner", Scope: scope}, opt, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Memory
+	}
+	old := add("The sample runner reads its port from the demo config file", "", memory.AddOptions{})
+	newer := add("The sample runner reads its port from the demo environment instead", "", memory.AddOptions{Mode: memory.ModeSupersedes, Target: old.ID})
+	lead := add("Leads keep the demo queue short before the weekly review", memory.ScopeLead, memory.AddOptions{Mode: memory.ModeNew})
+	other := add("Another agent keeps its demo scratch notes in its own scope", memory.AgentScope("agent-someone-else"), memory.AddOptions{Mode: memory.ModeNew})
+
+	cases := []struct {
+		name, id, text, rule string
+		want                 []string
+	}{
+		{"unknown id", "m-000000", "The sample runner reads its port from the demo config file again", "memory/updates_unknown_id", []string{"no such memory", "memory list --all"}},
+		{"superseded", old.ID, "The sample runner reads its port from the demo config file now", "memory/updates_not_valid", []string{"superseded by " + newer.ID, "--updates " + newer.ID}},
+		{"lead scope", lead.ID, "Leads keep the demo queue short before each weekly review", "memory/updates_lead_scope", []string{"lead scope"}},
+		{"other agent's scope", other.ID, "Another agent keeps its demo scratch notes in its own private scope", "memory/updates_scope", []string{"can't read"}},
+		{"unrelated text", newer.ID, "Workers merge main before shipping and never rebase a shared branch", "memory/updates_unrelated", []string{"nothing was written"}},
+	}
+	log := clilog.ProjectPath(f.root)
+	for _, c := range cases {
+		before := len(readRecords(t, log))
+		_, err := runLogged(t, "--project", "demo", "memory", "add", c.text, "--updates", c.id)
+		if err == nil {
+			t.Fatalf("%s: --updates %s accepted", c.name, c.id)
+		}
+		if code := processExitCode(err); code == 0 {
+			t.Errorf("%s: exit 0", c.name)
+		}
+		assertContains(t, err.Error(), "refused: --updates "+c.id+": ")
+		for _, w := range c.want {
+			assertContains(t, err.Error(), w)
+		}
+		recs := readRecords(t, log)
+		if len(recs) != before+1 {
+			t.Fatalf("%s: %d new clilog records, want 1", c.name, len(recs)-before)
+		}
+		if r := recs[len(recs)-1]; r.Rule != c.rule || r.Exit == nil || *r.Exit == 0 {
+			t.Errorf("%s: clilog record %+v, want rule %s and a non-zero exit", c.name, r, c.rule)
+		}
+	}
+	set, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []memory.Memory{old, newer, lead, other} {
+		if got := set.Get(m.ID); got == nil || got.Text != m.Text {
+			t.Errorf("refused --updates still wrote %s: %+v", m.ID, got)
+		}
 	}
 }

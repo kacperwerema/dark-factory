@@ -1,0 +1,20 @@
+session: queue-states
+issue: ui/the-status-pages-queue-line-names-a-started-item-as-next-and-counts-parked-items-as-active
+title: Status - the Queue line and card count open, started and parked items and name only an open one as next
+scenario: queue-states
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP2
+    title: A started item first and parked ones are counted apart; the open item is next
+    setup:
+      - open: /p/{project}/status
+    checks:
+      - visible: [status.queue, status.queue.counts, status.queue.item.1, status.queue.item.2, status.queue.item.3, status.queue.item.4]
+      - text_equals: { target: status.queue.counts, text: "1 open · 1 started (0 live, 1 no live worker) · 2 parked" }
+      - http: { path: "/p/{project}/status.md", contains: "Queue: 1 open · 1 started (0 live, 1 no live worker) · 2 parked · 0 done today · next ui/search-box · now: " }
+      - cli: { args: [--project, "{project}", queue, list], contains: "Queue: 1 open · 1 started (0 live, 1 no live worker) · 2 parked · 0 done today" }

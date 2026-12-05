@@ -180,3 +180,60 @@ func TestAppendReplaceEmptyBodyNamesReplaceSectionOfTheLine(t *testing.T) {
 		t.Fatalf("the refused call changed the issue:\n%s", got)
 	}
 }
+
+// A multi-line old or new text is refused before anything else, with the
+// replace --section command filled in, and changes nothing.
+func TestAppendReplaceMultiLineNamesReplaceSection(t *testing.T) {
+	proj, slug, issuePath := makeSimpleProject(t, "in progress")
+	data := readFile(t, issuePath) + "\n## Must not\n- a\n- b\n"
+	if err := os.WriteFile(issuePath, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "lines.md")
+	if err := os.WriteFile(file, []byte("- c\n- d\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{slug, "--section", "Must not", "--replace", "- a", "--body", "- c\n- d"},
+		{slug, "--section", "Must not", "--replace", "- a", "--body", `- c\n- d`},
+		{slug, "--section", "Must not", "--replace", "- a", "--body-file", file},
+		{slug, "--replace", "- a", "--body", "- c\n- d"},
+		{slug, "--section", "Must not", "--replace", "- a\n- b", "--body", "- c"},
+		{slug, "--section", "Must not", "--replace", `- a\n- b`, "--body", "- c"},
+		{slug, "--replace", "- a\n- b", "--body", "- c"},
+		{slug, "--replace", `- a\n- b`, "--body", "- c"},
+	} {
+		ctx, _, _ := newTestContext(proj, false)
+		err := runAppend(ctx, args)
+		if err == nil {
+			t.Fatalf("%q: no refusal", args[1:])
+		}
+		var ue *usageError
+		if !errors.As(err, &ue) {
+			t.Errorf("%q: %T, want a usage error (exit 2)", args[1:], err)
+		}
+		if want := "issue-cli replace " + slug + " --section 'Must not' --body-file <file>"; !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: refusal lacks %q:\n%s", args[1:], want, err)
+		}
+	}
+	if got := readFile(t, issuePath); got != data {
+		t.Fatalf("a refused call changed the issue:\n%s", got)
+	}
+}
+
+// A one-line body file ends in a newline: that is one line, not several.
+func TestAppendReplaceOneLineBodyFile(t *testing.T) {
+	proj, slug, issuePath := makeSimpleProject(t, "in progress")
+	if err := os.WriteFile(issuePath, []byte(readFile(t, issuePath)+"\n## Must not\n- a\n- b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "line.md")
+	if err := os.WriteFile(file, []byte("- c\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, _, _ := newTestContext(proj, false)
+	if err := runAppend(ctx, []string{slug, "--section", "Must not", "--replace", "- a", "--body-file", file}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, issueBody(t, issuePath), "## Must not\n- c\n- b\n")
+}

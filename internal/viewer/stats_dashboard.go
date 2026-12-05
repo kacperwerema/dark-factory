@@ -20,7 +20,7 @@ import (
 // The stats page's dashboard (docs/workflow-stats.md, "Stats page"): gauges
 // for now, trend lines from the health snapshots, and where the time goes,
 // from the same timeline.Aggregate the issue Timeline tab uses. Options are
-// query parameters, so every view is a link; static/stats.js remembers the
+// query parameters, so every view is a link; static/workshop-stats.js remembers the
 // last one per project.
 
 // statsRange is one range option.
@@ -45,8 +45,6 @@ type statsOpts struct {
 	// Days is the old ?days=N: a custom range that also opens the time
 	// tables, as /stats?days=N did before the dashboard.
 	Days int
-	// Classic keeps the classic page (?classic=1) across its own links.
-	Classic bool
 }
 
 func parseStatsOpts(q url.Values) statsOpts {
@@ -73,7 +71,6 @@ func parseStatsOpts(q url.Values) statsOpts {
 		}
 	}
 	o.Drill = q.Get("drill")
-	o.Classic = q.Get("classic") == "1"
 	if n, err := strconv.Atoi(q.Get("days")); err == nil && n >= 1 && n <= 3650 {
 		o.Days = n
 	}
@@ -105,9 +102,6 @@ func (o statsOpts) hidden(name string) bool {
 // query is the options as a query string; drill only when keepDrill.
 func (o statsOpts) query(keepDrill bool) string {
 	q := url.Values{}
-	if o.Classic {
-		q.Set("classic", "1")
-	}
 	if o.Days > 0 {
 		q.Set("days", strconv.Itoa(o.Days))
 	} else {
@@ -127,13 +121,6 @@ func (o statsOpts) query(keepDrill bool) string {
 		q.Set("drill", o.Drill)
 	}
 	return q.Encode()
-}
-
-// statsCardData is a chart card and its dashboard, for the statsChart
-// template.
-type statsCardData struct {
-	Dash *Dashboard
-	Card ChartCard
 }
 
 // statsRangeLabel names the range: "30 days", "all time", "45 days".
@@ -348,14 +335,6 @@ func buildDashboard(in dashIn) *Dashboard {
 	return d
 }
 
-// WorkshopURL is the page with the same options and without classic, for
-// the classic page's link to the Workshop Board page.
-func (d *Dashboard) WorkshopURL() string {
-	o := d.Opts
-	o.Classic, o.Drill = false, ""
-	return d.Base + "?" + o.query(false)
-}
-
 // href is the page with the options, one changed by change.
 func (d *Dashboard) href(change func(*statsOpts)) string {
 	o := d.Opts
@@ -393,6 +372,13 @@ func gauges(in dashIn, rep timeline.Report, latest *health.Snapshot) []GaugeCard
 		limit, hasLimit := cfg.Limit("waiting_share")
 		gg := chart.Gauge{Label: "Waiting on you: " + chart.Format(chart.Share, share) + " of issue time", Value: share, Max: 1, Class: chart.ClassWaiting}
 		g.Value, g.Context = chart.Format(chart.Share, share), "of issue time"
+		// A few long visits can hold most of the waiting (report
+		// o-20261129-20a1: 3 were 42.7%), so the share without them sits
+		// beside it when it reads differently.
+		if without, dropped := rep.WaitingWithout(timeline.LongestWaits); len(dropped) > 0 && chart.Format(chart.Share, without) != g.Value {
+			g.Context += fmt.Sprintf(" · %s without the %d longest waits", chart.Format(chart.Share, without), len(dropped))
+			gg.Label += fmt.Sprintf(", %s without the %d longest waits", chart.Format(chart.Share, without), len(dropped))
+		}
 		if hasLimit {
 			gg.Limit = limit
 			gg.Label += ", limit " + chart.Format(chart.Share, limit)

@@ -26,6 +26,7 @@ type routeAtom struct{ kind, lit string }
 type routeCase struct {
 	atoms []routeAtom
 	pos   string
+	body  []ast.Stmt // the clause's statements (json_routes_test.go reads what they call)
 }
 
 // invRow is one route of the inventory, as a sample path with each
@@ -106,7 +107,7 @@ func routerFromSource(t *testing.T, src string) (mux []string, cases []routeCase
 				cc := c.(*ast.CaseClause)
 				for _, e := range cc.List {
 					for _, conj := range routeDNF(e) {
-						cases = append(cases, routeCase{atoms: conj, pos: fset.Position(e.Pos()).String()})
+						cases = append(cases, routeCase{atoms: conj, pos: fset.Position(e.Pos()).String(), body: cc.Body})
 					}
 				}
 			}

@@ -44,7 +44,6 @@ func TestPagesLoadTheBoardOnce(t *testing.T) {
 		"/p/gitcalls/company",
 		"/p/gitcalls/status",
 		"/p/gitcalls/status.json",
-		"/p/gitcalls/workboard?classic=1",
 		"/p/gitcalls/agents",
 		"/p/gitcalls/stats",
 		"/p/gitcalls/health",
@@ -111,7 +110,7 @@ func TestPagesLoadTheBoardOnce(t *testing.T) {
 	}
 }
 
-// The issue pages are the ones that show a body: once, and one board load.
+// The issue page is the one that shows a body: once, and one board load.
 func TestIssuePageRendersTheBodyOnce(t *testing.T) {
 	b := newGitBoard(t, 3)
 	settle(t, b.proj)
@@ -120,7 +119,7 @@ func TestIssuePageRendersTheBodyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := srv.Routes()
-	for _, page := range []string{"/p/gitcalls/issue/cli/ht-01", "/p/gitcalls/issue/cli/ht-01?classic=1"} {
+	for _, page := range []string{"/p/gitcalls/issue/cli/ht-01"} {
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://127.0.0.1:8080"+page, nil))
 		before := tracker.ReadLoadCounts()
 		rec := httptest.NewRecorder()

@@ -1,0 +1,21 @@
+{
+  "command": "decisions",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].cited_by_closed": "number",
+    "[].cited_by_open": "array",
+    "[].cited_by_open[]": "string",
+    "[].date": "string",
+    "[].how": "string",
+    "[].id": "string",
+    "[].issue_status": "string",
+    "[].line": "string",
+    "[].ref": "string",
+    "[].scope": "string",
+    "[].slug": "string",
+    "[].state": "string",
+    "[].system": "string",
+    "[].text": "string"
+  }
+}

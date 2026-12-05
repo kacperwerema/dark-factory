@@ -85,9 +85,10 @@ func TestHealthTestRunsAreTheNewestN(t *testing.T) {
 // AC1: a CI run reads the load before and after the command that writes
 // results, keeps the higher with the cores on the summary, says it in the
 // results: line, and the snapshot taken from that run has tests.load and
-// tests.cores beside tests.wall_seconds.
+// tests.cores beside tests.wall_seconds; the 5-minute load of the same
+// reading comes along as load5 and tests.load5.
 func TestSnapshotRecordsLoadWithUnitWall(t *testing.T) {
-	readings := []Load{{Avg: 9.2, Cores: 14}, {Avg: 16.4, Cores: 14}}
+	readings := []Load{{Avg: 9.2, Avg5: 11.5, Cores: 14}, {Avg: 16.4, Avg5: 7.3, Cores: 14}}
 	old := readLoad
 	readLoad = func() Load { r := readings[0]; readings = readings[1:]; return r }
 	t.Cleanup(func() { readLoad = old })
@@ -104,8 +105,8 @@ func TestSnapshotRecordsLoadWithUnitWall(t *testing.T) {
 		t.Errorf("want exactly two readings (before and after the results command, none for a command without results), %d left", len(readings))
 	}
 	u := runs[0].Results["unit"]
-	if u.Load != 16.4 || u.Cores != 14 || !u.Loaded() {
-		t.Errorf("unit summary load = %v on %d, want the higher reading 16.4 on 14", u.Load, u.Cores)
+	if u.Load != 16.4 || u.Load5 != 7.3 || u.Cores != 14 || !u.Loaded() {
+		t.Errorf("unit summary load = %v (5-minute %v) on %d, want the higher reading 16.4 (5-minute 7.3) on 14", u.Load, u.Load5, u.Cores)
 	}
 	if !strings.Contains(out.String(), "2.0 s wall, load 16.4 on 14 cores (unit.json)") {
 		t.Errorf("results line lacks the load: %q", out.String())
@@ -121,7 +122,7 @@ func TestSnapshotRecordsLoadWithUnitWall(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := map[string]string{"kind": "unit"}
-	for name, want := range map[string]float64{"tests.wall_seconds": 2, "tests.load": 16.4, "tests.cores": 14} {
+	for name, want := range map[string]float64{"tests.wall_seconds": 2, "tests.load": 16.4, "tests.load5": 7.3, "tests.cores": 14} {
 		if got, ok := snap.Value(name, k); !ok || got != want {
 			t.Errorf("%s{kind=unit} = %v (present %v), want %v", name, got, ok, want)
 		}
@@ -175,5 +176,32 @@ func TestHealthE2ERunsReadsCheckoutAndCIWorktree(t *testing.T) {
 	}
 	if _, _, _, ok := healthE2ERuns(t.TempDir(), now.AddDate(0, 0, -14), now); ok {
 		t.Error("no runs on disk must be no data")
+	}
+}
+
+// A CI run's skipped Go tests reach the snapshot by the reason their skip
+// message names (tests.skipped{kind,reason}), through the stored summary.
+func TestSnapshotCountsSkippedTestsByReason(t *testing.T) {
+	old := readLoad
+	readLoad = func() Load { return Load{} }
+	t.Cleanup(func() { readLoad = old })
+	root := newRepo(t)
+	write := `printf '%s\n' '{"Action":"output","Package":"m","Test":"TestA","Output":"    a_test.go:9: no git\n"}' '{"Action":"skip","Package":"m","Test":"TestA","Elapsed":0}' '{"Action":"output","Package":"m","Test":"TestB","Output":"    b_test.go:4: -short: builds issue-cli\n"}' '{"Action":"skip","Package":"m","Test":"TestB","Elapsed":0}' '{"Action":"pass","Package":"m","Test":"TestC","Elapsed":0.1}' > "$CI_RESULTS_DIR/unit.json"`
+	unit := tracker.CICommand{Cmd: write, Results: []tracker.CIResult{{Kind: "unit", Format: "go-test-json", File: "unit.json"}}}
+	if runs, _, err := Execute(Options{Root: root, Config: cfg(unit), Out: &strings.Builder{}}); err != nil || len(runs) != 1 {
+		t.Fatalf("runs=%d err=%v", len(runs), err)
+	}
+	env, err := health.NewEnv(&tracker.Project{Slug: "ci", WorkDir: root}, root, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _, err := health.Take(context.Background(), env, health.TriggerManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for reason, want := range map[string]float64{"tool:git": 1, "short": 1} {
+		if got, ok := snap.Value("tests.skipped", map[string]string{"kind": "unit", "reason": reason}); !ok || got != want {
+			t.Errorf("tests.skipped{kind=unit,reason=%s} = %v (present %v), want %v", reason, got, ok, want)
+		}
 	}
 }

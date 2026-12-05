@@ -3,6 +3,7 @@ package tracker
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -246,6 +247,10 @@ func AddCommentBy(filePath string, block int, text, source, author string) error
 	})
 }
 
+// ErrCommentNotFound is ToggleComment's and DeleteComment's answer for an id
+// the file has no comment under: the file is left as it was.
+var ErrCommentNotFound = errors.New("no such comment")
+
 func ToggleComment(filePath string, commentID int) error {
 	return withIssueLock(filePath, func() error {
 		data, err := os.ReadFile(filePath)
@@ -254,6 +259,7 @@ func ToggleComment(filePath string, commentID int) error {
 		}
 
 		_, comments := ParseComments(string(data))
+		found := false
 		for i := range comments {
 			if comments[i].ID == commentID {
 				if comments[i].Status == "done" {
@@ -261,8 +267,12 @@ func ToggleComment(filePath string, commentID int) error {
 				} else {
 					comments[i].Status = "done"
 				}
+				found = true
 				break
 			}
+		}
+		if !found {
+			return fmt.Errorf("comment %d: %w", commentID, ErrCommentNotFound)
 		}
 
 		return saveCommentsLocked(filePath, comments)
@@ -282,6 +292,9 @@ func DeleteComment(filePath string, commentID int) error {
 			if c.ID != commentID {
 				filtered = append(filtered, c)
 			}
+		}
+		if len(filtered) == len(comments) {
+			return fmt.Errorf("comment %d: %w", commentID, ErrCommentNotFound)
 		}
 
 		return saveCommentsLocked(filePath, filtered)

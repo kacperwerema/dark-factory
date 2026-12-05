@@ -110,13 +110,13 @@ scenario: basic
 steps:
   - id: TP1
     title: machine pass
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
   - id: TP2
     title: machine fail
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
   - id: TP3
     title: judged pass, machine pass
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
     do: look
     expect: fine
   - id: TP4
@@ -125,7 +125,7 @@ steps:
     expect: fine
   - id: TP5
     title: judged pass but ux-test failed
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
     do: look
     expect: fine
   - id: TP6
@@ -138,7 +138,7 @@ steps:
 		t.Fatal(errs)
 	}
 	s.Name = "plan"
-	fail := &ViewportResult{Viewport: "390x844", Status: StatusFail, Checks: []CheckResult{{Check: "visible board.search", Line: 9, Actual: "hidden"}}}
+	fail := &ViewportResult{Viewport: "390x844", Status: StatusFail, Checks: []CheckResult{{Check: "visible issues.page", Line: 9, Actual: "hidden"}}}
 	writeRun(t, root, "plan", "20260101-100000.000-auto", &Results{Session: "plan", Mode: "auto", Build: "b", Steps: []*StepResult{
 		{ID: "TP1", Status: StatusPass},
 		{ID: "TP2", Status: StatusFail, Viewports: []*ViewportResult{fail}},
@@ -148,7 +148,7 @@ steps:
 		{ID: "TP6", Status: StatusPending},
 	}})
 	writeRun(t, root, "plan", "20260101-110000.000-judge", &Results{Session: "plan", Mode: "judge", Build: "b", Steps: []*StepResult{
-		{ID: "TP3", Status: StatusPass, Judge: &JudgeResult{Status: StatusPass, Opinions: []Opinion{{Target: "board.search", Note: "too small"}}}},
+		{ID: "TP3", Status: StatusPass, Judge: &JudgeResult{Status: StatusPass, Opinions: []Opinion{{Target: "issues.page", Note: "too small"}}}},
 		{ID: "TP4", Status: StatusFail, Judge: &JudgeResult{Status: StatusFail, Note: "cards overlap"}},
 		{ID: "TP5", Status: StatusPass, Judge: &JudgeResult{Status: StatusPass}},
 		{ID: "TP6", Status: StatusPending},
@@ -159,8 +159,8 @@ steps:
 	}
 	comments := strings.Join(plan.Comments, "\n")
 	for _, want := range []string{
-		"playtest: TP2 FAIL in ux-test (plan, b): 390x844: visible board.search (line 9), actual \"hidden\"",
-		"playtest: TP3 opinion on board.search (plan): too small",
+		"playtest: TP2 FAIL in ux-test (plan, b): 390x844: visible issues.page (line 9), actual \"hidden\"",
+		"playtest: TP3 opinion on issues.page (plan): too small",
 		"playtest: TP4 FAIL (owner, plan): cards overlap",
 	} {
 		if !strings.Contains(comments, want) {
@@ -230,5 +230,104 @@ func TestApplyPlanTicksJudgementStepsApart(t *testing.T) {
 	out.Reset()
 	if code := applyPlan(p, "x/y", nil, func(args ...string) error { calls = append(calls, args[2]); return nil }, nil, &out, &errw); code != 0 || !strings.Contains(out.String(), "✓ ticked 2") {
 		t.Fatalf("owner: code %d, out %s", code, out.String())
+	}
+}
+
+// TestBuildIDSeesUntrackedContent: an edit to a file not yet added to git is
+// a new build. The id hashed an untracked file's name only, so a worker who
+// fixed a bug in a new template kept the build id, and the fixed step's fail
+// and pass counted as flaky (evidence-files/TP2, evidence-stills/TP2,
+// evidence-tab-phone/TP7 on 2026-11-24).
+func TestBuildIDSeesUntrackedContent(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+			"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "a.txt")
+	git("commit", "-q", "--no-verify", "-m", "init")
+	clean := BuildID(repo)
+	if strings.Contains(clean, "+") {
+		t.Fatalf("clean tree: BuildID = %q, want no +hash", clean)
+	}
+	newFile := filepath.Join(repo, "new.html")
+	if err := os.WriteFile(newFile, []byte("link.href = src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := BuildID(repo)
+	if before == clean {
+		t.Fatalf("an untracked file left BuildID at %q", clean)
+	}
+	if err := os.WriteFile(newFile, []byte("if (link) link.href = src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if after := BuildID(repo); after == before {
+		t.Errorf("editing an untracked file left BuildID at %q: its content is part of the build", before)
+	}
+}
+
+// TestSettleBuildMarksAnEditDuringTheBuild: the build id is read before go
+// build runs, so a fix saved during the build reached the binaries under the
+// old id, and the step's fail before it and pass after it counted as flaky
+// (radio-comments/TP4 on 2026-11-17, both on 3806a43d). A tree that changed
+// while building is build "unknown"; one that did not keeps its id, and no
+// run reuses an unknown one.
+func TestSettleBuildMarksAnEditDuringTheBuild(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+			"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	file := filepath.Join(repo, "scenario_run.go")
+	if err := os.WriteFile(file, []byte("keep ISSUE_VIEWER_PROJECT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "scenario_run.go")
+	git("commit", "-q", "--no-verify", "-m", "init")
+
+	var out strings.Builder
+	r := &Runner{Repo: repo, Build: BuildID(repo), Out: &out}
+	still := r.Build
+	r.settleBuild()
+	if r.Build != still {
+		t.Fatalf("an unchanged tree: build %q became %q", still, r.Build)
+	}
+	if err := os.WriteFile(file, []byte("drop ISSUE_VIEWER_PROJECT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.settleBuild()
+	if r.Build != "unknown" {
+		t.Errorf("a file edited while building: build = %q, want unknown", r.Build)
+	}
+	if !strings.Contains(out.String(), "changed while building") {
+		t.Errorf("no note on the run's output: %q", out.String())
+	}
+
+	runs := t.TempDir()
+	dir := filepath.Join(runs, "radio-comments", "20261117-073704.723-auto")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "results.yaml"), []byte("session: radio-comments\nmode: auto\nbuild: unknown\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := LatestRun(runs, "radio-comments", "auto", "unknown"); d != "" {
+		t.Errorf("LatestRun for build unknown = %s, want none: unknown names no code", d)
+	}
+	if d, _ := LatestRun(runs, "radio-comments", "auto", ""); d != dir {
+		t.Errorf("LatestRun for any build = %q, want %s", d, dir)
 	}
 }

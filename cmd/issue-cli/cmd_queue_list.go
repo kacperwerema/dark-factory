@@ -27,6 +27,7 @@ func runQueueList(ctx *Context, args []string) error {
 	if err := parseFlags(ctx, fs, args); err != nil {
 		return err
 	}
+	defer agentrun.KeepReadings()() // one read of tmux and of git answers every item
 	issues, err := tracker.LoadIssues(ctx.Project.IssueDir)
 	if err != nil {
 		return err
@@ -51,7 +52,7 @@ func runQueueList(ctx *Context, args []string) error {
 		return writeJSON(ctx.Stdout, out)
 	}
 	w := ctx.Stdout
-	fmt.Fprintf(w, "Queue (%d active, %d done today)\n", len(v.Items), len(done))
+	fmt.Fprintf(w, "Queue: %s · %d done today\n", v.Counts, len(done))
 	for _, it := range v.Items {
 		fmt.Fprintln(w, "  "+queueItemLine(it))
 	}

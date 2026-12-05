@@ -130,6 +130,20 @@ func TestCheckBranchPassesABumpOrATrailer(t *testing.T) {
 		t.Errorf("bumped: %s", got)
 	}
 
+	// The base has the version already: an earlier change bumped it, this
+	// branch didn't.
+	next := strings.Replace(checkCatalog, "version: v0.53.0", "version: v0.54.0", 1)
+	for base, want := range map[string]string{next: "ahead", checkCatalog: "bumped"} {
+		b := fakeBranch([]string{"internal/tracker/health.go"}, map[string]string{catalogList: base}, map[string]string{catalogList: next})
+		rep, err := CheckBranch(b, "v0.53.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := entryStates(rep); got != "health-tuning="+want || !rep.OK() {
+			t.Errorf("want %s: %s, ok = %v", want, got, rep.OK())
+		}
+	}
+
 	marked := fakeBranch([]string{"internal/tracker/health.go"}, map[string]string{}, map[string]string{}, "n/a health-tuning,checklist-gates rename only", "")
 	rep, err = CheckBranch(marked, "v0.53.0")
 	if err != nil {

@@ -44,7 +44,7 @@ func TestEvidenceTabShowsStills(t *testing.T) {
 	src := "/p/test-project/files/issues/_evidence/bug-in-login/TP1-after.png"
 	for _, want := range []string{
 		`data-testid="evidence.stills"`, "Stills · 1", `data-testid="evidence.still.0"`,
-		`src="` + src + `"`, `<span class="chip ev-mono">TP1</span>`, ">issues/_evidence/bug-in-login/</span>",
+		`src="` + src + `"`, `<span class="wb-chip wb-stt-chip--gray wb-ste-mono">TP1</span>`, ">issues/_evidence/bug-in-login/</span>",
 	} {
 		if !strings.Contains(ev, want) {
 			t.Errorf("evidence tab: missing %s", want)

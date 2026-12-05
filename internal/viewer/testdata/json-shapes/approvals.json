@@ -1,0 +1,14 @@
+{
+  "command": "GET issue/<slug>/approvals.json",
+  "keys": {
+    ".": "object",
+    "approvals": "array",
+    "approvals[]": "object",
+    "approvals[].approved": "bool",
+    "approvals[].status": "string",
+    "human_approval": "string",
+    "slug": "string",
+    "status": "string",
+    "title": "string"
+  }
+}

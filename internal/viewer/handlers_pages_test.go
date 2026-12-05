@@ -70,8 +70,8 @@ func TestProjectPages_NoConfigLeavesStatusUnchanged(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	html := pageGet(t, ts.URL+"/p/atlas/status?classic=1")
-	if !strings.Contains(html, `data-testid="status.milestone"`) {
+	html := pageGet(t, ts.URL+"/p/atlas/status")
+	if !strings.Contains(html, `data-testid="report.page"`) {
 		t.Fatal("built-in status page did not render")
 	}
 	for _, id := range []string{"status.tabs", "page.frame", "nav.page."} {
@@ -114,23 +114,23 @@ func TestProjectPages_StatusShowsProjectPageWithTabs(t *testing.T) {
 	if strings.Contains(html, "allow-same-origin") {
 		t.Error("iframe sandbox must not allow same origin")
 	}
-	if strings.Contains(html, `data-testid="status.milestone"`) {
+	if strings.Contains(html, `data-testid="report.page"`) {
 		t.Error("/status with status_page rendered the built-in page")
 	}
 
 	builtin := pageGet(t, ts.URL+"/p/atlas/status?view=builtin")
 	// The Built-in tab is the Report, with Project page | Report on top.
-	for _, want := range []string{`data-testid="report.page"`, `href="/p/atlas/status" data-testid="view.project"`, `aria-current="page" data-testid="view.builtin">Report</span>`,
-		`href="/p/atlas/status?view=builtin&amp;classic=1" data-testid="report.classic"`} {
+	for _, want := range []string{`data-testid="report.page"`, `href="/p/atlas/status" data-testid="view.project"`, `aria-current="page" data-testid="view.builtin">Report</span>`} {
 		if !strings.Contains(builtin, want) {
 			t.Errorf("/status?view=builtin missing %s", want)
 		}
 	}
-	classic := pageGet(t, ts.URL+"/p/atlas/status?view=builtin&classic=1")
-	for _, want := range []string{`data-testid="status.milestone"`, `class="status-tab active" data-testid="status.tab.builtin"`} {
-		if !strings.Contains(classic, want) {
-			t.Errorf("/status?view=builtin&classic=1 missing %s", want)
-		}
+	// The removed classic page's flag opens the same pages.
+	if old := pageGet(t, ts.URL+"/p/atlas/status?view=builtin&classic=1"); !strings.Contains(old, `data-testid="report.page"`) || strings.Contains(old, `data-testid="nav.sidebar"`) {
+		t.Error("/status?view=builtin&classic=1 is not the Report")
+	}
+	if old := pageGet(t, ts.URL+"/p/atlas/status?classic=1"); !strings.Contains(old, `data-testid="page.frame"`) {
+		t.Error("/status?classic=1 with status_page is not the project's page")
 	}
 	if md := pageGet(t, ts.URL+"/p/atlas/status.md"); !strings.HasPrefix(md, "#") || strings.Contains(md, "<iframe") {
 		t.Errorf("/status.md is not the built-in markdown: %.80q", md)
@@ -164,8 +164,8 @@ func TestProjectPages_PagesEntry(t *testing.T) {
 		}
 	}
 	// The entry shows on other views too.
-	if board := pageGet(t, ts.URL+"/p/atlas/workboard?classic=1"); !strings.Contains(board, `data-testid="nav.page.0"`) {
-		t.Error("workboard sidebar lacks the pages: entry")
+	if graph := pageGet(t, ts.URL+"/p/atlas/graph"); !strings.Contains(graph, `data-testid="nav.page.0"`) {
+		t.Error("the sidebar lacks the pages: entry")
 	}
 }
 

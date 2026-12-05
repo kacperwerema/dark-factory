@@ -121,3 +121,68 @@ func TestRecordMemKeepsOnlyADay(t *testing.T) {
 		t.Fatalf("%d readings kept, want at most %d", n, int(MemKeep/(20*time.Minute))+1)
 	}
 }
+
+// TestGrowthLineSaysHeapOrFragmentation: with the live heap read at both
+// ends, a doubled RSS beside a flat heap is fragmentation and beside a
+// grown heap is live data; with no heap reading (a lead, a file from
+// before) the line is RSS alone, as it was.
+func TestGrowthLineSaysHeapOrFragmentation(t *testing.T) {
+	now := time.Date(2026, 11, 26, 22, 0, 0, 0, time.Local)
+	r := func(ago time.Duration, rss, heap float64) MemReading {
+		return MemReading{At: now.Add(-ago), Key: "issue-viewer@1", Name: "issue-viewer", RSSMB: rss, HeapMB: heap}
+	}
+	cases := []struct {
+		name      string
+		rs        []MemReading
+		want, not string
+	}{
+		{"flat heap", []MemReading{r(25*time.Hour, 248, 61), r(5*time.Minute, 511, 64)},
+			"issue-viewer grew 248 → 511 MB since 11-25 21:00, live heap 61 → 64 MB: fragmentation or the GC's heap goal, not live data: restart it: issue-cli viewer restart", "leak"},
+		{"grown heap", []MemReading{r(25*time.Hour, 248, 61), r(5*time.Minute, 511, 180)},
+			"issue-viewer grew 248 → 511 MB since 11-25 21:00, live heap 61 → 180 MB: live data grew (a leak; a heap profile names its holder): restart it", "fragmentation"},
+		{"no heap reading", []MemReading{r(25*time.Hour, 248, 0), r(5*time.Minute, 511, 64)},
+			"issue-viewer grew 248 → 511 MB since 11-25 21:00: restart it: issue-cli viewer restart", "heap"},
+	}
+	for _, c := range cases {
+		got := Grown(c.rs, now)
+		if len(got) != 1 {
+			t.Fatalf("%s: grown = %+v", c.name, got)
+		}
+		line := got[0].Line()
+		if !strings.Contains(line, c.want) || strings.Contains(line, c.not) {
+			t.Errorf("%s: line %q, want %q without %q", c.name, line, c.want, c.not)
+		}
+	}
+}
+
+// TestLongLivedReadsItsOwnHeap: the reading of the process itself carries
+// its live heap (the stand-in's), every other process's none.
+func TestLongLivedReadsItsOwnHeap(t *testing.T) {
+	origRead, origPanes, origPID, origHeap := readMems, leadPanes, selfPID, selfHeapMB
+	t.Cleanup(func() { readMems, leadPanes, selfPID, selfHeapMB = origRead, origPanes, origPID, origHeap })
+	now := time.Date(2026, 11, 26, 22, 0, 0, 0, time.Local)
+	leadPanes = func() map[int]string { return nil }
+	readMems = func(time.Time) ([]procs.Mem, error) {
+		return []procs.Mem{
+			{PID: 10, Started: now.Add(-time.Hour), RSSKB: 511 * 1024, Command: "issue-viewer -config p.yaml"},
+			{PID: 11, Started: now.Add(-time.Hour), RSSKB: 300 * 1024, Command: "/tmp/sandbox/issue-viewer -port 18391"},
+		}, nil
+	}
+	selfPID = func() int { return 10 }
+	selfHeapMB = func() float64 { return 64 }
+	rs, err := LongLived(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heap := map[int]float64{}
+	for _, r := range rs {
+		heap[r.PID] = r.HeapMB
+	}
+	if heap[10] != 64 || heap[11] != 0 {
+		t.Errorf("heap readings by pid = %v, want only the own pid's (10: 64)", heap)
+	}
+	// The real reading: this test process has a live heap.
+	if mb := origHeap(); mb <= 0 {
+		t.Errorf("selfHeapMB() = %v, want the live heap above 0", mb)
+	}
+}

@@ -13,7 +13,7 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// The Timeline tab (?tab=timeline on the detail page): where an issue's time
+// The Timeline tab (?tab=timeline on the station): where an issue's time
 // went, split into agent working, waiting on you and idle, and its life by
 // status with commits, decisions, comments, tests and CI inline. It replaces
 // the Agent Timeline list; every call that list showed is under the CLI calls
@@ -313,25 +313,33 @@ func hasArg(args []string, a string) bool {
 	return false
 }
 
+// tlCollector gathers the timeline's rows: tag adds one with the filters
+// that show it, marked InLoop when an event falls inside a rework loop.
+type tlCollector struct {
+	evs   []tlEvent
+	loops []reworkLoop
+}
+
+func (k *tlCollector) tag(e tlEvent, filters ...string) {
+	e.show = map[string]bool{}
+	for _, f := range filters {
+		e.show[f] = true
+	}
+	for _, l := range k.loops {
+		if !e.At.Before(l.From) && !e.At.After(l.To) && e.Row == "event" {
+			e.InLoop = true
+		}
+	}
+	k.evs = append(k.evs, e)
+}
+
 // timelineEvents builds every row the bands can show, tagged with the
 // filters that show it.
 func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []reworkLoop, end time.Time) []tlEvent {
-	var evs []tlEvent
-	tag := func(e tlEvent, filters ...string) {
-		e.show = map[string]bool{}
-		for _, f := range filters {
-			e.show[f] = true
-		}
-		for _, l := range loops {
-			if !e.At.Before(l.From) && !e.At.After(l.To) && e.Row == "event" {
-				e.InLoop = true
-			}
-		}
-		evs = append(evs, e)
-	}
+	k := &tlCollector{loops: loops}
 	start := timeline.LifeStart(src.core())
 
-	tag(tlEvent{At: start, Row: "event", Chip: "dispatch", Tone: "gray", Text: "Agent started", Detail: src.Prompt}, showAll, showCLI)
+	k.tag(tlEvent{At: start, Row: "event", Chip: "dispatch", Tone: "gray", Text: "Agent started", Detail: src.Prompt}, showAll, showCLI)
 
 	// Each call as the old Agent Timeline showed it: comment text the clilog
 	// redacted is filled from the issue's comments, and transitions carry
@@ -343,18 +351,32 @@ func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []r
 	tes = FillRedactedComments(tes, src.Comments)
 	tes = EnrichTimelineWithWorkflow(tes, in.WF, "")
 
-	// Agent's work, grouped: same-kind writes in a row become one line.
+	before := k.workEvents(src, tes, start, end)
+	k.foldEvents(before, src.Calls, end)
+	k.approvalEvents(src, in, end)
+	k.commitEvents(src)
+	k.runEvents(src, end)
+	k.ciEvent(src)
+	k.gapEvents(src, segs, end)
+	k.cliEvents(src, tes)
+	sortTimelineEvents(k.evs)
+	return k.evs
+}
+
+// workEvents is the agent's work, grouped: same-kind writes in a row become
+// one line. It returns the calls made before the agent started.
+func (k *tlCollector) workEvents(src timelineSources, tes []TimelineEvent, start, end time.Time) []cliCall {
 	var group []int
 	flush := func() {
 		if len(group) == 0 {
 			return
 		}
 		calls := make([]cliCall, len(group))
-		for k, i := range group {
-			calls[k] = src.Calls[i]
+		for j, i := range group {
+			calls[j] = src.Calls[i]
 		}
 		if e, ok := groupEvent(calls, tes[group[0]], src); ok {
-			tag(e, eventFilters(calls[0], tes[group[0]])...)
+			k.tag(e, eventFilters(calls[0], tes[group[0]])...)
 		}
 		group = nil
 	}
@@ -377,26 +399,35 @@ func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []r
 		group = append(group, i)
 	}
 	flush()
+	return before
+}
 
+// foldEvents folds the calls before the agent started into one line, and
+// every call after done into another.
+func (k *tlCollector) foldEvents(before, calls []cliCall, end time.Time) {
 	if len(before) > 0 {
-		tag(tlEvent{At: before[0].At, Row: "fold", Chip: "folded", Tone: "gray", Muted: true,
+		k.tag(tlEvent{At: before[0].At, Row: "fold", Chip: "folded", Tone: "gray", Muted: true,
 			Text:   fmt.Sprintf("%s on the issue before the agent started (%s)", plural(len(before), "call", "calls"), callNames(before)),
 			Folded: callLines(before)}, showAll)
 	}
 
 	// After done: every call folds into one line.
 	var after []cliCall
-	for _, c := range src.Calls {
+	for _, c := range calls {
 		if c.At.After(end) {
 			after = append(after, c)
 		}
 	}
 	if len(after) > 0 {
-		tag(tlEvent{At: after[0].At, Row: "fold", Chip: "folded", Tone: "gray", Muted: true,
+		k.tag(tlEvent{At: after[0].At, Row: "fold", Chip: "folded", Tone: "gray", Muted: true,
 			Text:   fmt.Sprintf("%s (%s) until %s", plural(len(after), "call", "calls"), callNames(after), clock(after[len(after)-1].At, end)),
 			Folded: callLines(after)}, showAll)
 	}
+}
 
+// approvalEvents is each owner approval, with their words, and the move
+// into the last status.
+func (k *tlCollector) approvalEvents(src timelineSources, in timelineInput, end time.Time) {
 	said := approvalWords(src)
 	for i, r := range src.Transitions {
 		if r.ApprovedAt != nil {
@@ -404,21 +435,27 @@ func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []r
 			if a, ok := said[i]; ok {
 				e.Note, e.Quote = "", a.Words
 			}
-			tag(e, showAll, showYou)
+			k.tag(e, showAll, showYou)
 		}
 		if in.WF.IsLastStatus(r.To) && !r.TS.After(end) {
-			tag(tlEvent{At: r.TS, Row: "event", Chip: "done", Tone: "green", Text: r.From + " → done"}, showAll)
+			k.tag(tlEvent{At: r.TS, Row: "event", Chip: "done", Tone: "green", Text: r.From + " → done"}, showAll)
 		}
 	}
+}
 
+// commitEvents is the branch's commits and merges of main.
+func (k *tlCollector) commitEvents(src timelineSources) {
 	for _, c := range src.Commits {
 		if c.Merge {
-			tag(tlEvent{At: c.At, Row: "event", Chip: "merge", Tone: "gray", Mono: gitdir.ShortSHA(c.SHA), Text: "main merged into the branch", Muted: true}, showAll, showCommits)
+			k.tag(tlEvent{At: c.At, Row: "event", Chip: "merge", Tone: "gray", Mono: gitdir.ShortSHA(c.SHA), Text: "main merged into the branch", Muted: true}, showAll, showCommits)
 			continue
 		}
-		tag(tlEvent{At: c.At, Row: "event", Chip: "commit", Tone: "purple", Mono: gitdir.ShortSHA(c.SHA), Text: c.Subject}, showAll, showCommits)
+		k.tag(tlEvent{At: c.At, Row: "event", Chip: "commit", Tone: "purple", Mono: gitdir.ShortSHA(c.SHA), Text: c.Subject}, showAll, showCommits)
 	}
+}
 
+// runEvents is the playtest runs: the owner's judge runs and ux-test runs.
+func (k *tlCollector) runEvents(src timelineSources, end time.Time) {
 	for i, r := range src.Runs {
 		if r.Started.After(end) {
 			continue
@@ -429,7 +466,7 @@ func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []r
 			if len(failed) > 0 {
 				tone = "red"
 			}
-			tag(tlEvent{At: r.Started, Row: "event", Chip: "playtest", Tone: tone, Text: text}, showAll, showYou, showTests)
+			k.tag(tlEvent{At: r.Started, Row: "event", Chip: "playtest", Tone: tone, Text: text}, showAll, showYou, showTests)
 			continue
 		}
 		text := fmt.Sprintf("ux-test %s: all %d steps pass", r.Session, len(r.Steps))
@@ -445,36 +482,46 @@ func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []r
 		if len(failed) > 0 {
 			tone = "gray"
 		}
-		tag(tlEvent{At: r.Started, Row: "event", Chip: "ux-test", Tone: tone, Text: text}, filters...)
+		k.tag(tlEvent{At: r.Started, Row: "event", Chip: "ux-test", Tone: tone, Text: text}, filters...)
 	}
+}
 
-	if len(src.CI) > 0 {
-		r := src.CI[0]
-		tone := "green"
-		if r.State != "green" {
-			tone = "red"
-		}
-		tag(tlEvent{At: r.Started, Row: "event", Chip: "CI", Tone: tone, Mono: gitdir.ShortSHA(r.SHA),
-			Text: fmt.Sprintf("Local CI on main: %s, %s, %s", r.State, strings.Join(r.Commands, ", "), fmtDur(r.Duration))}, showAll, showTests)
+// ciEvent is the newest Local CI run on main.
+func (k *tlCollector) ciEvent(src timelineSources) {
+	if len(src.CI) == 0 {
+		return
 	}
+	r := src.CI[0]
+	tone := "green"
+	if r.State != "green" {
+		tone = "red"
+	}
+	k.tag(tlEvent{At: r.Started, Row: "event", Chip: "CI", Tone: tone, Mono: gitdir.ShortSHA(r.SHA),
+		Text: fmt.Sprintf("Local CI on main: %s, %s, %s", r.State, strings.Join(r.Commands, ", "), fmtDur(r.Duration))}, showAll, showTests)
+}
 
+// gapEvents is the waits on the owner, the idle gaps and the rework loops.
+func (k *tlCollector) gapEvents(src timelineSources, segs []seg, end time.Time) {
 	for _, s := range segs {
 		switch s.Kind {
 		case segWaiting:
-			tag(tlEvent{At: s.From, Row: "wait", Text: "Waiting on you · " + fmtDur(s.To.Sub(s.From)), Note: waitLabel(s, src.Transitions)}, showAll, showYou, showCLI)
+			k.tag(tlEvent{At: s.From, Row: "wait", Text: "Waiting on you · " + fmtDur(s.To.Sub(s.From)), Note: waitLabel(s, src.Transitions)}, showAll, showYou, showCLI)
 		case segIdle:
-			tag(tlEvent{At: s.From, Row: "idle", Text: "Idle · " + fmtDur(s.To.Sub(s.From)), Note: "no CLI call or commit"}, showAll, showCLI)
+			k.tag(tlEvent{At: s.From, Row: "idle", Text: "Idle · " + fmtDur(s.To.Sub(s.From)), Note: "no CLI call or commit"}, showAll, showCLI)
 		}
 	}
-	for _, l := range loops {
+	for _, l := range k.loops {
 		note := "until " + clock(l.To, end)
 		if len(src.Calls) > 0 {
 			note = fmtDur(l.Agent) + " of agent time, " + note
 		}
-		tag(tlEvent{At: l.From, Row: "loop", Text: l.Label, Note: note}, showAll, showCLI)
+		k.tag(tlEvent{At: l.From, Row: "loop", Text: l.Label, Note: note}, showAll, showCLI)
 	}
+}
 
-	// CLI calls: the old Agent Timeline's rows.
+// cliEvents is the CLI calls: the old Agent Timeline's rows, reads in a row
+// folded into one.
+func (k *tlCollector) cliEvents(src timelineSources, tes []TimelineEvent) {
 	var reads []cliCall
 	var readIdx []int
 	flushReads := func() {
@@ -482,9 +529,9 @@ func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []r
 		case 0:
 		case 1:
 			c := reads[0]
-			tag(tlEvent{At: c.At, Row: "event", Chip: c.Cmd(), Tone: "gray", Text: cliSummary(tes[readIdx[0]], c, src), Muted: true, Mono: c.At.Local().Format("15:04:05")}, showCLI)
+			k.tag(tlEvent{At: c.At, Row: "event", Chip: c.Cmd(), Tone: "gray", Text: cliSummary(tes[readIdx[0]], c, src), Muted: true, Mono: c.At.Local().Format("15:04:05")}, showCLI)
 		default:
-			tag(tlEvent{At: reads[0].At, Row: "fold", Chip: "folded", Tone: "gray", Muted: true, Mono: reads[0].At.Local().Format("15:04:05"),
+			k.tag(tlEvent{At: reads[0].At, Row: "fold", Chip: "folded", Tone: "gray", Muted: true, Mono: reads[0].At.Local().Format("15:04:05"),
 				Text: fmt.Sprintf("%d reads: %s", len(reads), callNames(reads)), Folded: callLines(reads)}, showCLI)
 		}
 		reads, readIdx = nil, nil
@@ -496,29 +543,38 @@ func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []r
 			continue
 		}
 		flushReads()
-		te := tes[i]
-		e := tlEvent{At: c.At, Row: "event", Chip: te.Kind, Tone: "gray", Text: cliSummary(te, c, src), Detail: resolveText(te.Detail, src), Actions: te.Actions, Mono: c.At.Local().Format("15:04:05")}
-		if len(e.Text) > 160 {
-			// update --body, decide --text …: the line stays short, the
-			// call opens in full.
-			if e.Detail == "" {
-				e.Detail = resolveText(strings.Join(c.Args, " "), src)
-			}
-			e.Text = truncRunes(e.Text, 157) + "..."
-		}
-		switch {
-		case refusedCall(c):
-			e.Chip, e.Tone = "refused", "red"
-		case te.Kind == "transition":
-			e.Tone = "blue"
-		case te.Kind == "decide":
-			e.Tone = "green"
-		}
-		tag(e, showCLI)
+		k.tag(cliEvent(c, tes[i], src), showCLI)
 	}
 	flushReads()
-	// At the same second a loop opens before its events, and a wait or an
-	// idle gap starts after the calls that led into it.
+}
+
+// cliEvent is one write call's row: long text clipped (the call opens in
+// full), refused calls red, transitions blue, decisions green.
+func cliEvent(c cliCall, te TimelineEvent, src timelineSources) tlEvent {
+	e := tlEvent{At: c.At, Row: "event", Chip: te.Kind, Tone: "gray", Text: cliSummary(te, c, src), Detail: resolveText(te.Detail, src), Actions: te.Actions, Mono: c.At.Local().Format("15:04:05")}
+	if len(e.Text) > 160 {
+		// update --body, decide --text …: the line stays short, the
+		// call opens in full.
+		if e.Detail == "" {
+			e.Detail = resolveText(strings.Join(c.Args, " "), src)
+		}
+		e.Text = truncRunes(e.Text, 157) + "..."
+	}
+	switch {
+	case refusedCall(c):
+		e.Chip, e.Tone = "refused", "red"
+	case te.Kind == "transition":
+		e.Tone = "blue"
+	case te.Kind == "decide":
+		e.Tone = "green"
+	}
+	return e
+}
+
+// sortTimelineEvents orders the rows by time. At the same second a loop
+// opens before its events, and a wait or an idle gap starts after the calls
+// that led into it.
+func sortTimelineEvents(evs []tlEvent) {
 	rank := map[string]int{"loop": 0, "event": 1, "fold": 1, "wait": 2, "idle": 2}
 	sort.SliceStable(evs, func(i, j int) bool {
 		if evs[i].At.Equal(evs[j].At) {
@@ -526,7 +582,6 @@ func timelineEvents(src timelineSources, in timelineInput, segs []seg, loops []r
 		}
 		return evs[i].At.Before(evs[j].At)
 	})
-	return evs
 }
 
 func nextPassingRun(later []playtestRun, r playtestRun) *playtestRun {

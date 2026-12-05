@@ -79,7 +79,6 @@ func TestDocsWbFirstDocSelected(t *testing.T) {
 		`data-testid="docs.item.guide/rules"`,
 		`<h1 class="wb-doc-title" data-testid="wb.title">Getting Started</h1>`,
 		`Welcome to the project.`,
-		`href="/p/test-project/docs?classic=1" data-testid="docs.classic"`,
 		`data-testid="tile.new_document"`,
 		`Product hall`,
 		`data-testid="docs.edit"`,
@@ -128,7 +127,6 @@ func TestDocsWbSelectedDoc(t *testing.T) {
 		`Fix the energy step`,
 		`href="/p/test-project/decisions?system=Macro" data-testid="docs.system_decisions">Decisions of system Macro · 0</a>`,
 		`value="About docs/guide/rules.md: "`,
-		`href="/p/test-project/docs/guide/rules?classic=1" data-testid="docs.classic"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("selected doc missing %q", want)
@@ -150,28 +148,6 @@ func TestDocsWbUnknownDoc(t *testing.T) {
 	defer ts.Close()
 	if code, _ := getBody(t, ts.URL+"/p/test-project/docs/nope"); code != http.StatusNotFound {
 		t.Errorf("unknown doc = %d, want 404", code)
-	}
-}
-
-func TestDocsWbClassic(t *testing.T) {
-	proj, _ := setupDocsProject(t)
-	withMockTmuxSessions(t, nil)
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	// /docs?classic=1 redirects to the first doc, still classic.
-	page := pageGet(t, ts.URL+"/p/test-project/docs?classic=1")
-	for _, want := range []string{`data-testid="nav.sidebar"`, `class="docs-title">Getting Started</h1>`, `href="/p/test-project/docs/guide/rules?classic=1"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("classic docs missing %q", want)
-		}
-	}
-	if strings.Contains(page, "docs.binder") {
-		t.Error("classic docs renders the new binder")
-	}
-	page = pageGet(t, ts.URL+"/p/test-project/docs/guide/rules?classic=1")
-	if !strings.Contains(page, `class="docs-title">Macro Rules</h1>`) {
-		t.Error("classic doc page not rendered")
 	}
 }
 

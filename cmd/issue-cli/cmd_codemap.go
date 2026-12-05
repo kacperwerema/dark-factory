@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -49,23 +51,33 @@ import up a layer (Watch). In the dark-factory repo it ends with the
 catalog impact: the catalog entries whose sources: the changed files and
 the files the issue's body names match (the ones catalog-check will name),
 with the catalog-bump command and the Catalog: n/a line to write, so a
-design names them before the build.
+design names them before the build, and each bundled template whose stamp
+needs a bump. It holds for those files only: a file added to the plan
+later needs another look.
 
 With <slug> the files are the issue's work branch's changes since it left
 main (the diff decisions_respected reads); a dispatched worker may leave
 its own slug out (ISSUE_VIEWER_ISSUE_SLUG) when it gives no --files.
+<slug> with --files is both: the branch's files and the ones you still mean
+to change. The slug may come before --files or among its words.
+--project may come after the command here too.
 Before the branch has changes (in design), the paths the body names are
-the files. --files takes a comma or space
-separated list, or - for one file per line on stdin (git diff --name-only).
+the files. --files takes several files as words (--files a b), comma
+separated (--files a,b) or with --files repeated, or - for one file per
+line on stdin (git diff --name-only);
+./, absolute, file:line and file#Symbol forms are read as the file, and a
+name that is no path in the checkout is listed as such.
 The map is built from the project's checkout (main); --root <dir> reads
 another one (--root . in a worktree, to count imports the branch added).
 
 Examples:
   issue-cli affected <slug>
-  issue-cli affected --files internal/tracker/issue.go,docs/workflow.md
+  issue-cli affected --files internal/tracker/issue.go docs/workflow.md
+  issue-cli affected <slug> --files internal/tracker/issue.go
   git diff --name-only main... | issue-cli affected --files -
   issue-cli affected <slug> --json`,
-	Run: runAffected,
+	Run:         runAffected,
+	LateProject: true,
 }
 
 func init() {
@@ -228,10 +240,30 @@ type affectedOut struct {
 	// Both only in the dark-factory repo, where the catalog is.
 	Planned []string                       `json:"planned,omitempty"`
 	Catalog []workflowupgrade.PlannedEntry `json:"catalog,omitempty"`
-	catalog bool
+	// CatalogTemplates are the bundled templates among them (their stamps
+	// need a bump), NotInCheckout the --files that are no file there.
+	CatalogTemplates []string `json:"catalog_templates,omitempty"`
+	NotInCheckout    []string `json:"not_in_checkout,omitempty"`
 }
 
-const affectedExamples = "\n\nExamples:\n  issue-cli affected <slug>\n  issue-cli affected --files internal/tracker/issue.go"
+const affectedExamples = "\n\nExamples:\n  issue-cli affected <slug>\n  issue-cli affected --files internal/tracker/issue.go docs/workflow.md\n  issue-cli affected <slug> --files internal/tracker/issue.go"
+
+// splitSlugs parts words into issues' slugs and files: after --files a word
+// is a file, so only a whole slug is taken for an issue.
+func splitSlugs(ctx *Context, words []string) (slugs, files []string, err error) {
+	issues, err := tracker.LoadIssues(ctx.Project.IssueDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot load issues: %w", err)
+	}
+	for _, w := range words {
+		if slices.ContainsFunc(issues, func(i *tracker.Issue) bool { return strings.EqualFold(i.Slug, w) }) {
+			slugs = append(slugs, w)
+		} else {
+			files = append(files, w)
+		}
+	}
+	return slugs, files, nil
+}
 
 func runAffected(ctx *Context, args []string) error {
 	slug := ""
@@ -239,28 +271,57 @@ func runAffected(ctx *Context, args []string) error {
 		slug, args = args[0], args[1:]
 	}
 	fs := newFlagSet("affected", ctx)
-	filesFlag := fs.String("files", "", "changed files, comma or space separated, or - for stdin (one per line)")
+	var filesFlag multiFlag
+	fs.Var(&filesFlag, "files", "changed files, comma or space separated (words after it are more files; repeatable), or - for stdin (one per line)")
 	root := fs.String("root", "", "read this checkout's map instead of the project's (a worktree: --root .)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		for _, v := range filesFlag {
+			if v != "" {
+				return nil // the words are files
+			}
+		}
+		if slug != "" && fs.NArg() > 0 || fs.NArg() > 1 {
+			return unexpectedArgError(fs, fs.Arg(fs.NArg()-1))
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	if rest := fs.Args(); len(rest) > 0 {
-		if slug != "" || len(rest) > 1 {
-			return unexpectedArgError(fs, rest[len(rest)-1])
+	var given []string // the files, as --files values and the words after them
+	for _, v := range filesFlag {
+		if v != "" {
+			given = append(given, v)
 		}
-		slug = rest[0]
 	}
-	if slug == "" && *filesFlag == "" {
+	if rest := fs.Args(); len(rest) > 0 {
+		if len(given) > 0 {
+			// --files a b: the shell made a word of each file.
+			slugs, files, err := splitSlugs(ctx, rest)
+			if err != nil {
+				return err
+			}
+			if slug != "" {
+				slugs = append([]string{slug}, slugs...)
+			}
+			if len(slugs) > 1 {
+				return errors.New("affected takes one <slug>: " + strings.Join(slugs, ", ") + " are issues" + affectedExamples)
+			}
+			if len(slugs) == 1 {
+				slug = slugs[0]
+			}
+			given = append(given, files...)
+		} else {
+			slug = rest[0]
+		}
+	}
+	if slug == "" && len(given) == 0 {
 		// A dispatched worker leaves its own slug out, as with show or check.
 		if own := ownSlugEnv(); own != "" {
 			noteOwnSlug(ctx, own)
 			slug = own
 		}
 	}
-	if slug != "" && *filesFlag != "" {
-		return errors.New("affected needs <slug> or --files <list>, not both" + affectedExamples)
-	}
-	if slug == "" && *filesFlag == "" {
+	if slug == "" && len(given) == 0 {
 		return errors.New("affected needs <slug> or --files <list>: none given" + affectedExamples)
 	}
 	out := affectedOut{Slug: slug}
@@ -280,7 +341,7 @@ func runAffected(ctx *Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if d.Warn != "" && len(d.Files) == 0 && len(out.Planned) == 0 {
+		if d.Warn != "" && len(d.Files) == 0 && len(out.Planned) == 0 && len(given) == 0 {
 			return errors.New(strings.Replace(d.Warn, "decisions_respected: ", "affected: ", 1) + "; pass --files instead")
 		}
 		files, out.Base, out.Head = d.Files, d.Base, d.Head
@@ -288,8 +349,16 @@ func runAffected(ctx *Context, args []string) error {
 			// In design nothing is changed yet: the planned files are the footprint.
 			files = out.Planned
 		}
-	} else {
-		files = splitFiles(*filesFlag, ctx.Stdin)
+	}
+	if len(given) > 0 {
+		roots := affectedRoots(catRoot)
+		var listed []string
+		for _, v := range given {
+			listed = append(listed, splitFiles(v, ctx.Stdin)...)
+		}
+		listed = repoPaths(listed, roots)
+		out.NotInCheckout = notInCheckout(listed, roots)
+		files = unionFiles(files, listed)
 	}
 	m, sha, err := codemapFor(ctx, *root)
 	if err != nil {
@@ -297,7 +366,9 @@ func runAffected(ctx *Context, args []string) error {
 	}
 	out.Main = sha
 	out.Footprint = m.Affected(files)
-	out.Catalog, out.catalog = affectedCatalog(catRoot, unionFiles(files, out.Planned))
+	impact, hasCatalog := affectedCatalog(catRoot, unionFiles(files, out.Planned))
+	impact.planned, impact.unknown, impact.slug = out.Planned, out.NotInCheckout, out.Slug
+	out.Catalog, out.CatalogTemplates = impact.entries, impact.templates
 	out.Names = map[string]string{}
 	for _, c := range m.Contexts {
 		out.Names[c.Key] = c.Name
@@ -306,8 +377,8 @@ func runAffected(ctx *Context, args []string) error {
 		return writeJSON(ctx.Stdout, out)
 	}
 	printAffected(ctx.Stdout, m, out)
-	if out.catalog {
-		printAffectedCatalog(ctx.Stdout, out.Catalog, out.Planned)
+	if hasCatalog {
+		printAffectedCatalog(ctx.Stdout, impact)
 	}
 	return nil
 }

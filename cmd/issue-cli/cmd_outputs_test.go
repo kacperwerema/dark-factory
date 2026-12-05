@@ -336,7 +336,8 @@ func TestOutputAddHintsReviseOnTheSameTitle(t *testing.T) {
 	assertNotContains(t, out.String(), "Hint:")
 }
 
-// revise refuses a link and a published output, so neither is hinted at.
+// revise refuses a link and a published output, so neither is hinted at;
+// a --path output is.
 func TestOutputSameTitleSkipsWhatReviseRefuses(t *testing.T) {
 	list := []*outputs.Output{
 		{ID: "o-3", Issue: "a", Title: "T", URL: "https://a.example"},
@@ -351,6 +352,11 @@ func TestOutputSameTitleSkipsWhatReviseRefuses(t *testing.T) {
 	}
 	if got := outputs.SameTitle(list, "", "T"); got != nil {
 		t.Fatalf("no issue: got %+v", got)
+	}
+	// A --path output takes a revise: it is hinted.
+	path := &outputs.Output{ID: "o-4", Issue: "a", Title: "T", Path: "docs/t.md"}
+	if got := outputs.SameTitle(append([]*outputs.Output{path}, list...), "a", "T"); got != path {
+		t.Fatalf("a --path output: got %+v, want o-4", got)
 	}
 }
 

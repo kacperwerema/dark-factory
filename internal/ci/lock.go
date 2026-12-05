@@ -87,3 +87,40 @@ func releaseLock(root string, pid int) {
 		os.Remove(LockPath(root))
 	}
 }
+
+// ReleaseTier is the tier a release check's lock carries. A release check
+// (issue-cli release check) runs the full suite in the release worktree; it
+// takes this project's .ci/lock so it and a local CI run on main never run
+// at once: each waits for the other (Wait, and Execute on a release lock).
+const ReleaseTier = "release-check"
+
+// DeployTier is the tier a deploy's lock carries: a project's deploy script
+// (a deploy script such as deploy/run.sh) writes .ci/lock with it while it checks out
+// and installs a commit in the main checkout. issue-cli ship waits for it
+// before fast-forwarding that checkout.
+const DeployTier = "deploy"
+
+// LockPoll is how often a waiter looks at the lock again. A var so tests
+// don't wait seconds.
+var LockPoll = 5 * time.Second
+
+// Wait takes .ci/lock for l, waiting while a live holder has it. waiting is
+// called once, with the holder, when the first try finds it held. The
+// returned func gives the lock back.
+func Wait(root string, l Lock, waiting func(held *Lock)) (func(), error) {
+	said := false
+	for {
+		held, err := acquireLock(root, l)
+		if err == nil {
+			return func() { releaseLock(root, l.PID) }, nil
+		}
+		if !errors.Is(err, ErrBusy) || held == nil {
+			return nil, err
+		}
+		if !said && waiting != nil {
+			waiting(held)
+		}
+		said = true
+		time.Sleep(LockPoll)
+	}
+}

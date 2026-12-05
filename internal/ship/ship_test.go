@@ -2,10 +2,17 @@ package ship
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/kacperwerema/dark-factory/internal/ci"
 )
 
 // fixture is a repository with a main checkout on main and a linked
@@ -150,7 +157,7 @@ func TestShipLandedButRedAfterLandingExitsThree(t *testing.T) {
 	if !res.Landed || res.ExitCode() != ExitLandedButRed {
 		t.Fatalf("exit %d, verdict %s", res.ExitCode(), res.Verdict())
 	}
-	if !strings.HasSuffix(res.Verdict(), ", check after landing FAIL (test)") {
+	if !strings.Contains(res.Verdict(), ", check after landing FAIL (test) [") {
 		t.Errorf("verdict %q", res.Verdict())
 	}
 }
@@ -246,6 +253,59 @@ func TestShipWithoutAVerdictLineReadsTheExitCode(t *testing.T) {
 	}
 }
 
+// A process the check leaves running holds the check's output (a test's
+// leftover sleep): ship goes on once the check itself has ended, with the
+// verdict and exit code the check gave. The leftover is still running when
+// Run returns, so Run did not wait for it.
+func TestShipDoesNotWaitForAProcessTheCheckLeftHoldingItsOutput(t *testing.T) {
+	orig := outputGrace
+	outputGrace = 200 * time.Millisecond
+	t.Cleanup(func() { outputGrace = orig })
+	for _, c := range []struct {
+		name, end string
+		landed    bool
+	}{
+		{"green", "echo 'validate: PASS'", true},
+		{"red", "echo 'validate: FAIL (vet)'; exit 2", false},
+		{"no verdict", "true", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			pidFile := filepath.Join(filepath.Dir(f.log), "pid")
+			t.Cleanup(func() { _ = syscall.Kill(readPID(t, pidFile), syscall.SIGKILL) })
+			var out bytes.Buffer
+			o := f.opts(&out)
+			o.Check = []string{"sleep 60 & echo $! > '" + pidFile + "'; " + c.end}
+			res := Run(o)
+			if err := syscall.Kill(readPID(t, pidFile), 0); err != nil {
+				t.Fatalf("ship waited until the leftover ended: %v\n%s", err, out.String())
+			}
+			if res.Landed != c.landed {
+				t.Errorf("landed %v, want %v: %s\n%s", res.Landed, c.landed, res.Verdict(), out.String())
+			}
+			if c.name == "red" && !strings.HasPrefix(res.Reason, "check FAIL (vet) at ") {
+				t.Errorf("reason %q", res.Reason)
+			}
+			if c.landed && !strings.Contains(out.String(), "a process it left running still holds its output") {
+				t.Errorf("output does not name the leftover:\n%s", out.String())
+			}
+		})
+	}
+}
+
+func readPID(t *testing.T, file string) int {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
 func TestShipRefusedFastForwardIsNotRetried(t *testing.T) {
 	f := newFixture(t)
 	// The main checkout has an uncommitted b.txt, which the branch adds.
@@ -254,6 +314,9 @@ func TestShipRefusedFastForwardIsNotRetried(t *testing.T) {
 	}
 	git(t, f.main, "add", "b.txt")
 	before := f.mainHead()
+	orig := lockSleep
+	lockSleep = func(time.Duration) { t.Error("ship waited on a refusal that is no lock") }
+	t.Cleanup(func() { lockSleep = orig })
 	res := Run(f.opts(&bytes.Buffer{}))
 	if res.ExitCode() != ExitNotLanded || !strings.HasPrefix(res.Reason, "ff refused: ") {
 		t.Fatalf("exit %d, reason %q", res.ExitCode(), res.Reason)
@@ -277,6 +340,93 @@ func TestShipRefusedFastForwardIsNotRetried(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "check already passed at ") {
 		t.Errorf("no remembered-PASS line:\n%s", out.String())
+	}
+}
+
+// holdIndexLock makes the main checkout's index.lock just before the first
+// fast-forward, as another git would, and replaces ship's wait between tries
+// with sleep. It returns the lock's path.
+func holdIndexLock(t *testing.T, f *fixture, o *Options, sleep func(lock string)) string {
+	t.Helper()
+	lock := filepath.Join(f.main, ".git", "index.lock")
+	held := false
+	o.BeforeFF = func() {
+		if held {
+			return
+		}
+		held = true
+		if err := os.WriteFile(lock, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orig := lockSleep
+	lockSleep = func(time.Duration) { sleep(lock) }
+	t.Cleanup(func() { lockSleep = orig })
+	return lock
+}
+
+func TestShipTriesAgainWhileAnotherGitHoldsTheIndexLock(t *testing.T) {
+	f := newFixture(t)
+	var out bytes.Buffer
+	o := f.opts(&out)
+	sleeps := 0
+	holdIndexLock(t, f, &o, func(lock string) {
+		if sleeps++; sleeps == 2 {
+			_ = os.Remove(lock)
+		}
+	})
+	res := Run(o)
+	if !res.Landed || res.ExitCode() != ExitLanded {
+		t.Fatalf("not landed: %s\n%s", res.Verdict(), out.String())
+	}
+	if got := strings.Join(f.runs(), ","); got != "full" {
+		t.Errorf("checks run %s, want the one full check", got)
+	}
+	if n := strings.Count(out.String(), "another git holds the index.lock"); n != 1 {
+		t.Errorf("the wait is said %d times, want once:\n%s", n, out.String())
+	}
+}
+
+// The lock's holder is another issue's landing: main has not moved yet at the
+// refusal and has when the lock is gone. The re-check runs, not a second full
+// check before the fast-forward.
+func TestShipReMergesWhenTheLocksHolderMovedMain(t *testing.T) {
+	f := newFixture(t)
+	var out bytes.Buffer
+	o := f.opts(&out)
+	holdIndexLock(t, f, &o, func(lock string) {
+		_ = os.Remove(lock)
+		f.commit(f.main, "m.txt", "m\n", "feat: main moved")
+	})
+	res := Run(o)
+	if !res.Landed {
+		t.Fatalf("not landed: %s\n%s", res.Verdict(), out.String())
+	}
+	if got := strings.Join(f.runs(), ","); got != "full,recheck,full" {
+		t.Errorf("checks run %s, want full,recheck,full", got)
+	}
+}
+
+func TestShipGivesUpOnAnIndexLockNobodyReleasesAndLeavesIt(t *testing.T) {
+	f := newFixture(t)
+	before := f.mainHead()
+	var out bytes.Buffer
+	o := f.opts(&out)
+	sleeps := 0
+	lock := holdIndexLock(t, f, &o, func(string) { sleeps++ })
+	res := Run(o)
+	if res.ExitCode() != ExitNotLanded || !strings.HasPrefix(res.Reason, "ff refused: ") ||
+		!strings.Contains(res.Reason, "index.lock") || !strings.Contains(res.Reason, "still held after 30s") {
+		t.Fatalf("exit %d, reason %q", res.ExitCode(), res.Reason)
+	}
+	if sleeps == 0 {
+		t.Error("ship did not try again")
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("ship removed another git's lock: %v", err)
+	}
+	if f.mainHead() != before {
+		t.Error("main moved")
 	}
 }
 
@@ -316,7 +466,7 @@ func TestShipGivesUpWhenMainKeepsMoving(t *testing.T) {
 	if res.Landed || res.Reason != "main moved 2 times" {
 		t.Fatalf("verdict %s", res.Verdict())
 	}
-	if res.Verdict() != "ship: NOT LANDED (main moved 2 times)" {
+	if !strings.HasPrefix(res.Verdict(), "ship: NOT LANDED (main moved 2 times) [") {
 		t.Errorf("verdict %q", res.Verdict())
 	}
 }
@@ -371,6 +521,198 @@ func TestShipNeverForcesPushesOrSkipsHooks(t *testing.T) {
 	for _, bad := range []string{`"--force"`, `"-f"`, `"push"`, `"reset"`, `"--hard"`, `"--no-verify"`, `"-X"`, `"-s", "ours"`} {
 		if strings.Contains(string(b), bad) {
 			t.Errorf("ship.go passes %s to git", bad)
+		}
+	}
+}
+
+// validateFixture is newFixture with a make validate target on the branch
+// that logs "full", and opts whose check is make validate.
+func validateFixture(t *testing.T) (*fixture, func(out *bytes.Buffer) Options) {
+	t.Helper()
+	f := newFixture(t)
+	f.commit(f.wt, "Makefile", "validate:\n\t@echo full >> '"+f.log+"'; echo 'validate: PASS'\n", "build: validate")
+	return f, func(out *bytes.Buffer) Options {
+		o := f.opts(out)
+		o.Check = []string{ValidateCheck}
+		return o
+	}
+}
+
+// recordValidate writes the line make validate leaves for a PASS at sha.
+func (f *fixture) recordValidate(sha string) {
+	f.t.Helper()
+	p := validatedPath(f.wt)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("junk\n"+sha+" 2026-11-25T01:02:03Z 173s\n"), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestShipReusesMakeValidatesRecordedPass(t *testing.T) {
+	f, opts := validateFixture(t)
+	head := git(t, f.wt, "rev-parse", "HEAD")
+	f.recordValidate(head)
+	want := "check skipped: make validate passed at " + head[:7] + " at 2026-11-25T01:02:03Z (173s, " + validatedPath(f.wt) + ")"
+	if plan := strings.Join(Plan(opts(&bytes.Buffer{})), "\n"); !strings.Contains(plan, want) {
+		t.Errorf("the plan doesn't name the record:\n%s", plan)
+	}
+	var out bytes.Buffer
+	res := Run(opts(&out))
+	if !res.Landed || f.mainHead() != head {
+		t.Fatalf("not landed: %s\n%s", res.Verdict(), out.String())
+	}
+	if got := f.runs(); len(got) != 0 {
+		t.Errorf("checks run %v, want none", got)
+	}
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("the output doesn't name the record:\n%s", out.String())
+	}
+	if rec := strings.Join(res.Records, "; "); !strings.Contains(rec, "check PASS at "+head[:7]+" (make validate's own run at 2026-11-25T01:02:03Z, 173s)") {
+		t.Errorf("records: %s", rec)
+	}
+}
+
+func TestShipRunsTheCheckWhenTheRecordDoesNotHold(t *testing.T) {
+	for name, breakIt := range map[string]func(f *fixture, o *Options){
+		"main ahead": func(f *fixture, o *Options) {
+			f.recordValidate(git(f.t, f.wt, "rev-parse", "HEAD"))
+			f.commit(f.main, "c.txt", "c\n", "feat: c on main")
+		},
+		"an untracked file": func(f *fixture, o *Options) {
+			f.recordValidate(git(f.t, f.wt, "rev-parse", "HEAD"))
+			if err := os.WriteFile(filepath.Join(f.wt, "new.txt"), []byte("n\n"), 0o644); err != nil {
+				f.t.Fatal(err)
+			}
+		},
+		"another check": func(f *fixture, o *Options) {
+			f.recordValidate(git(f.t, f.wt, "rev-parse", "HEAD"))
+			o.Check = []string{f.pass("full")}
+		},
+		"a record at another commit": func(f *fixture, o *Options) {
+			f.recordValidate(git(f.t, f.wt, "rev-parse", "HEAD~1"))
+		},
+		"no record": func(f *fixture, o *Options) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, opts := validateFixture(t)
+			var out bytes.Buffer
+			o := opts(&out)
+			breakIt(f, &o)
+			if plan := strings.Join(Plan(o), "\n"); strings.Contains(plan, "check skipped") {
+				t.Errorf("the plan skips the check:\n%s", plan)
+			}
+			res := Run(o)
+			if !res.Landed {
+				t.Fatalf("not landed: %s\n%s", res.Verdict(), out.String())
+			}
+			if got := strings.Join(f.runs(), ","); got != "full" {
+				t.Errorf("checks run %q, want one full check:\n%s", got, out.String())
+			}
+		})
+	}
+}
+
+// A deploy (a deploy script checking out a SHA) that starts while the check runs
+// leaves the main checkout on a detached HEAD after the preflight looked:
+// ship looks again before the fast-forward and leaves the tree alone.
+func TestShipRefusesWhenTheMainCheckoutDetachesDuringTheCheck(t *testing.T) {
+	f := newFixture(t)
+	before := f.mainHead()
+	o := f.opts(&bytes.Buffer{})
+	o.BeforeFF = func() { git(t, f.main, "checkout", "-q", "--detach", "main") }
+	res := Run(o)
+	if res.ExitCode() != ExitNotLanded || !strings.Contains(res.Reason, "has a detached HEAD checked out, not main") {
+		t.Fatalf("exit %d, reason %q", res.ExitCode(), res.Reason)
+	}
+	if got := git(t, f.main, "rev-parse", "HEAD"); got != before {
+		t.Errorf("the detached HEAD moved to %s, want %s", got, before)
+	}
+	if _, err := os.Stat(filepath.Join(f.main, "b.txt")); err == nil {
+		t.Error("the fast-forward wrote the branch's file into the main checkout")
+	}
+	if f.mainHead() != before {
+		t.Error("main moved")
+	}
+}
+
+// holdDeployLock writes .ci/lock in the main checkout with this test's own
+// (live) pid and tier deploy, as a deploy script does, and replaces ship's wait
+// between looks with sleep. It returns the lock's path.
+func holdDeployLock(t *testing.T, f *fixture, sleep func(lock string)) string {
+	t.Helper()
+	lock := ci.LockPath(f.main)
+	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(ci.Lock{PID: os.Getpid(), Tier: ci.DeployTier, Started: time.Now()})
+	if err := os.WriteFile(lock, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := deploySleep
+	deploySleep = func(time.Duration) { sleep(lock) }
+	t.Cleanup(func() { deploySleep = orig })
+	return lock
+}
+
+func TestShipWaitsForADeployLockBeforeTheFastForward(t *testing.T) {
+	f := newFixture(t)
+	before := f.mainHead()
+	var out bytes.Buffer
+	sleeps := 0
+	holdDeployLock(t, f, func(lock string) {
+		if f.mainHead() != before {
+			t.Error("main moved while the deploy held its lock")
+		}
+		if sleeps++; sleeps == 2 {
+			_ = os.Remove(lock)
+		}
+	})
+	res := Run(f.opts(&out))
+	if !res.Landed {
+		t.Fatalf("not landed: %s\n%s", res.Verdict(), out.String())
+	}
+	if sleeps != 2 {
+		t.Errorf("waited %d times, want 2", sleeps)
+	}
+	if n := strings.Count(out.String(), "a deploy holds "); n != 1 {
+		t.Errorf("the wait is said %d times, want once:\n%s", n, out.String())
+	}
+}
+
+func TestShipRefusesWhenADeployLockStaysHeld(t *testing.T) {
+	f := newFixture(t)
+	before := f.mainHead()
+	sleeps := 0
+	lock := holdDeployLock(t, f, func(string) { sleeps++ })
+	res := Run(f.opts(&bytes.Buffer{}))
+	want := fmt.Sprintf("a deploy (pid %d) still holds %s after %s", os.Getpid(), lock, deployWait)
+	if res.ExitCode() != ExitNotLanded || !strings.Contains(res.Reason, want) {
+		t.Fatalf("exit %d, reason %q, want it to hold %q", res.ExitCode(), res.Reason, want)
+	}
+	if sleeps == 0 {
+		t.Error("ship did not wait")
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("ship removed the deploy's lock: %v", err)
+	}
+	if f.mainHead() != before {
+		t.Error("main moved")
+	}
+}
+
+// A lock of another tier (local CI's own run) or of a dead pid is no deploy.
+func TestShipDoesNotWaitForANonDeployOrDeadLock(t *testing.T) {
+	for _, l := range []ci.Lock{{PID: os.Getpid(), Tier: "default"}, {PID: 0, Tier: ci.DeployTier}} {
+		f := newFixture(t)
+		holdDeployLock(t, f, func(string) { t.Errorf("waited on %+v", l) })
+		data, _ := json.Marshal(l)
+		if err := os.WriteFile(ci.LockPath(f.main), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if res := Run(f.opts(&bytes.Buffer{})); !res.Landed {
+			t.Errorf("%+v: %s", l, res.Verdict())
 		}
 	}
 }

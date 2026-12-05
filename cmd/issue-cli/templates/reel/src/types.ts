@@ -45,7 +45,7 @@ export type Scene = {
 	frames: number;
 	text?: string;
 	clips?: Clip[];
-	narration?: {text: string; voice: string; start: number; seconds: number; words: Word[]};
+	narration?: {text: string; voice: string; file: string; start: number; seconds: number; words: Word[]};
 	stamps?: Stamp[];
 };
 
@@ -54,6 +54,9 @@ export type Plan = {
 	shape: 'hook-list' | 'before-after' | 'app-demo';
 	composition?: string;
 	title: string;
+	// language is the voice's (BCP 47, e.g. 'pl'); text drawn on screen
+	// follows captions.language, which may differ.
+	language?: string;
 	// format is the storyboard's frame: '9:16' (1080x1920), '4:5'
 	// (1080x1350) or '1:1' (1080x1080); width and height are its size.
 	format?: '9:16' | '4:5' | '1:1';
@@ -78,6 +81,8 @@ export type Plan = {
 	captions: {style: 'words' | 'lines'; position: string; font_size: number; language?: string};
 	scenes: Scene[];
 	cues: Cue[] | null;
+	// music is the bed the kit mixes in after the render; the template plays none.
+	music?: {file: string; volume_db: number; duck: boolean};
 };
 
 // samplePlan is what Remotion Studio shows before a real plan is passed:

@@ -2,63 +2,14 @@ package viewer
 
 import (
 	"encoding/json"
-	"html"
 	"html/template"
 	"net/http"
-	"net/url"
-	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
-	"github.com/kacperwerema/dark-factory/internal/timeline"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
-
-type DetailData struct {
-	Issue             *IssueView
-	BackURL           string
-	Prefix            string
-	ProjectName       string
-	Statuses          []string
-	SlugMap           map[string]string
-	NeedsApprovals    []string
-	OptionalApprovals []OptionalApproval
-	// ApproveThen maps a required approval to the follow-up approval that
-	// "Approve <status> and <then>" queues in one click (queued_approval).
-	ApproveThen   map[string]string
-	RenderedBody  template.HTML
-	CustomActions []tracker.CustomAction
-	WorkTypes     []WorkTypeOption
-	// TypeWarning flags an undefined type: value or an off-path status.
-	TypeWarning string
-	// CanvasURL opens the issues canvas with this epic highlighted; "" when
-	// the issue is not an epic.
-	CanvasURL string
-	Lead      DetailLead
-	// Deps are the depends-on / depended-on-by / decided-by links; Shared
-	// is the issue branch's overlap with other open branches (nil: none).
-	Deps   []tracker.IssueDep
-	Shared *tracker.SharedFiles
-
-	// Tab is the page tab: issue, timeline or evidence (?tab=).
-	Tab string
-	// TimelineTotal is the Timeline tab's label ("5h 0m", "1h 50m so far").
-	TimelineTotal string
-	// Timeline is built only on the Timeline tab.
-	Timeline        *Timeline
-	TimelineFilters []timelineFilterLink
-	// IssueTab is built only on the Issue tab.
-	IssueTab *IssueTab
-	// EvidenceLabel is the Evidence tab's count, on every tab; Evidence is
-	// built only on the Evidence tab.
-	EvidenceLabel EvidenceLabel
-	Evidence      *EvidenceTab
-	// Epic is set when the issue is an epic: its children, for the Epic tab.
-	Epic *EpicTab
-}
 
 // EpicTab is an epic's children, by version, for the first tab (named Epic).
 type EpicTab struct {
@@ -128,23 +79,7 @@ func buildEpicTab(wf *tracker.WorkflowConfig, epic *tracker.Issue, issues []*tra
 	return tab
 }
 
-type timelineFilterLink struct {
-	Key, Label, URL string
-	On              bool
-	Count           int
-}
-
-// detailTab normalizes ?tab=: unknown or missing is the Issue tab.
-func detailTab(q string) string {
-	switch q {
-	case "timeline", "evidence":
-		return q
-	}
-	return "issue"
-}
-
-// DetailLead is the detail page's Lead section: the project lead the issue
-// reports to.
+// DetailLead is the project lead the issue reports to: the station's CEO row.
 type DetailLead struct {
 	Route tracker.LeadRoute
 }
@@ -154,7 +89,7 @@ func detailLead(proj *tracker.Project, issue *tracker.Issue, issues []*tracker.I
 }
 
 // OptionalApproval describes a transition to an Optional status that requires
-// human approval. The detail view renders these behind a CTA button so they
+// human approval. The station folds these behind their CTA so they
 // don't compete with the required-path approval as the default next step.
 type OptionalApproval struct {
 	Status      string
@@ -173,8 +108,8 @@ var launchIssueBodyEditor = startIssueBodyEditor
 
 // issueApprovals lists the human approvals the issue's current status offers:
 // the targets of its outgoing approval-gated transitions, split into the
-// required path and optional side statuses (shown behind a CTA). The detail
-// page and approvals.json both read it, so they always offer the same gates.
+// required path and optional side statuses (shown behind a CTA). The station
+// and approvals.json both read it, so they always offer the same gates.
 func issueApprovals(wf *tracker.WorkflowConfig, issue *tracker.Issue) (needs []string, optional []OptionalApproval) {
 	for _, t := range wf.Transitions {
 		if t.From != issue.Status {
@@ -205,9 +140,9 @@ func issueApprovals(wf *tracker.WorkflowConfig, issue *tracker.Issue) (needs []s
 }
 
 // ApprovalsJSON is GET /p/<project>/issue/<slug>/approvals.json: the approvals
-// the detail page's Human Approval box offers, for clients outside the
+// the station's stamp offers, for clients outside the
 // browser (the issue-approve Claude Code mod's buttons). Approving goes
-// through the same POST .../approve the page's checkboxes call.
+// through the same POST .../approve the stamp calls.
 type ApprovalsJSON struct {
 	Slug          string         `json:"slug"`
 	Title         string         `json:"title"`
@@ -267,173 +202,18 @@ func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request, proj *trac
 		http.NotFound(w, r)
 		return
 	}
-	// The station (L3) is the issue page; ?classic=1 and the classic tabs
-	// keep this one.
-	if stationPage(r) {
-		s.handleStation(w, r, proj, prefix, found, issues)
+	// The station (L3) is the issue page, its Timeline and Evidence tabs
+	// (?tab=) with it.
+	if tab := stationTabKey(r); tab != "" {
+		s.handleStationTab(w, r, proj, prefix, found, issues, tab)
 		return
 	}
-
-	backURL := prefix + "/"
-	if from := r.URL.Query().Get("from"); from != "" {
-		if strings.HasPrefix(from, "board") || strings.HasPrefix(from, "docs") {
-			backURL = prefix + "/" + from
-		}
-	}
-
-	slugMap := map[string]string{}
-	for _, issue := range issues {
-		fname := strings.TrimSuffix(filepath.Base(issue.FilePath), ".md")
-		slugMap[fname] = issue.Slug
-		slugMap[issue.Slug] = issue.Slug
-		slugMap[filepath.Base(issue.Slug)] = issue.Slug
-	}
-
-	sessionMap, _ := sessionsByIssueSlug(proj, issues)
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	wf := proj.LoadWorkflowForIssue(found)
-	statuses := orderedStatusesForIssue(wf, found.Status)
-	detailView := issueView(found, sessionMap)
-	if detailView != nil {
-		detailView.WorkType = wf.ActiveType
-	}
-	if wf.Scoring.Enabled && detailView != nil {
-		detailView.Score = tracker.ComputeScore(found, &wf.Scoring, time.Now())
-	}
-
-	needsApprovals, optionalApprovals := issueApprovals(wf, found)
-	approveThen := approveThenFor(wf, needsApprovals)
-
-	tab := detailTab(r.URL.Query().Get("tab"))
-	cache := timeline.NewCache()
-	var tl *Timeline
-	var filters []timelineFilterLink
-	if tab == "timeline" {
-		src := loadTimelineSources(cache, proj, found, wf)
-		if src.Prompt == "" && len(src.Calls) > 0 {
-			// Dispatched before the prompt was saved: rebuild it as the
-			// agent saw it, at the status it started from.
-			issueCopy := *found
-			if len(src.Transitions) > 0 {
-				issueCopy.Status = src.Transitions[0].From
-			}
-			src.Prompt = buildAgentPrompt(proj, &issueCopy, wf, "", "") + "\n\n(reconstructed: no dispatch-prompt.txt was saved)"
-		}
-		built := buildTimeline(src, timelineInput{
-			Status:    found.Status,
-			Now:       time.Now(),
-			Show:      r.URL.Query().Get("show"),
-			OpenGated: len(needsApprovals) > 0,
-			WF:        wf,
-		})
-		fillStages(&built, proj, found, src, time.Now())
-		tl = &built
-		base := prefix + "/issue/" + found.Slug + "?tab=timeline"
-		for _, f := range timelineFilters {
-			u := base
-			if f.Key != showAll {
-				u += "&show=" + f.Key
-			}
-			link := timelineFilterLink{Key: f.Key, Label: f.Label, URL: u, On: f.Key == tl.Show}
-			if f.Key == showCLI {
-				link.Count = tl.Calls
-			}
-			filters = append(filters, link)
-		}
-	}
-
-	var issueTab *IssueTab
-	if tab == "issue" {
-		issueTab = loadIssueTab(proj, prefix, found, issues, wf, needsApprovals)
-	}
-
-	comments := found.Comments()
-	report := evidenceReportWith(cache, proj, found, comments)
-	var evidence *EvidenceTab
-	if tab == "evidence" {
-		evidence = loadEvidenceTab(cache, proj, prefix, found, wf, report)
-	}
-
-	renderedBody := renderBodyWithDataTable(found, prefix, projectRoot(proj), slugMap)
-
-	closed := tracker.ClosedIssueFunc(proj)
-	var canvasURL string
-	if isCanvasEpic(found, issues) {
-		canvasURL = prefix + "/canvas?hl=" + url.QueryEscape(found.Slug)
-	}
-
-	if err := s.tmpl.ExecuteTemplate(w, "detail.html", DetailData{
-		Issue:             detailView,
-		BackURL:           backURL,
-		Prefix:            prefix,
-		ProjectName:       proj.Name,
-		Statuses:          statuses,
-		SlugMap:           slugMap,
-		NeedsApprovals:    needsApprovals,
-		OptionalApprovals: optionalApprovals,
-		ApproveThen:       approveThen,
-		RenderedBody:      template.HTML(renderedBody),
-		CustomActions:     wf.IssueActionList(),
-		WorkTypes:         workTypeOptions(wf),
-		TypeWarning:       strings.TrimSpace(wf.UnknownTypeWarning(found.Slug, found.Type) + " " + wf.OffPathWarning()),
-		CanvasURL:         canvasURL,
-		Lead:              detailLead(proj, found, issues),
-		Deps:              tracker.IssueDeps(found, issues, tracker.BuildDecisionIndex(issues, closed), closed),
-		Shared:            tracker.IssueSharedFiles(projectRoot(proj), found, issues),
-		Tab:               tab,
-		TimelineTotal:     timelineTotalLabel(proj, found),
-		Timeline:          tl,
-		TimelineFilters:   filters,
-		IssueTab:          issueTab,
-		EvidenceLabel:     evidenceLabel(report, wf.ProofRequired(found)),
-		Evidence:          evidence,
-		Epic:              buildEpicTab(wf, found, issues),
-	}); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
-// loadIssueTab gathers what the Issue tab reads, the same sources as the
-// Timeline tab plus the owner's attention and the agent's last call, and
-// builds it.
-func loadIssueTab(proj *tracker.Project, prefix string, issue *tracker.Issue, issues []*tracker.Issue, wf *tracker.WorkflowConfig, targets []string) *IssueTab {
-	now := time.Now()
-	src := loadTimelineSources(nil, proj, issue, wf)
-	tl := buildTimeline(src, timelineInput{Status: issue.Status, Now: now, WF: wf, OpenGated: len(targets) > 0})
-	att := ownerAttention(proj, issue)
-	ca := newCardAgents(proj, prefix, now)
-	wt, _, _ := resolveWorktree(ca.workDir, issue.Slug, wf)
-	call, known := lastCliCall(proj.Slug, agentLogPaths(ca.workDir, wt, tracker.AgentSessionName(issue.Slug), issue.Assignee)...)
-	root, mdDir := projectRoot(proj), filepath.Dir(issue.FilePath)
-	t := buildIssueTab(issueTabInput{
-		Project: proj.Slug,
-		Issue:   issue,
-		WF:      wf,
-		Src:     src,
-		TL:      tl,
-		Att:     att,
-		Targets: targets,
-		Parent:  tracker.FindIssue(issues, tracker.ParentSlug(issue)),
-		Epic:    epicProgress(proj, prefix, issue, issues),
-		Footer:  ca.footer(wf, issue, att),
-		Call:    call,
-		Known:   known,
-		Now:     now,
-		Prefix:  prefix,
-		ImgSrc: func(path string) string {
-			if m := imgSrcRe.FindStringSubmatch(rewriteRelativeImages(`<img src="`+template.HTMLEscapeString(path)+`">`, prefix, mdDir, root)); m != nil {
-				return html.UnescapeString(m[2])
-			}
-			return path
-		},
-	})
-	return &t
+	s.handleStation(w, r, proj, prefix, found, issues)
 }
 
 // approveThenFor finds, for each required approval that lands on a handoff
 // status (backlog, human-testing), the approval its own next step needs, so
-// the detail page can approve both at once ("approve backlog and in progress").
+// the station can approve both at once ("approve backlog and in progress").
 func approveThenFor(wf *tracker.WorkflowConfig, approvals []string) map[string]string {
 	out := map[string]string{}
 	for _, status := range approvals {
@@ -449,123 +229,6 @@ func approveThenFor(wf *tracker.WorkflowConfig, approvals []string) map[string]s
 		}
 	}
 	return out
-}
-
-// renderBodyWithDataTable substitutes the first <!-- data --> marker in the
-// rendered body HTML with the data table, or appends the table after the
-// body if no marker is present. Relative image paths are resolved against
-// the issue file's directory, and issue refs are linked afterwards so the
-// table itself is not rewritten.
-func renderBodyWithDataTable(issue *tracker.Issue, prefix, root string, slugMap map[string]string) string {
-	bodyHTML := issue.BodyHTML()
-	store, err := tracker.LoadData(issue.FilePath)
-	if err != nil {
-		store = tracker.DataStore{}
-	}
-	marker := tracker.ParseDataMarker(bodyHTML)
-	statuses := tracker.ResolveDataStatuses(marker.Statuses, store.Entries)
-	tiers := tracker.ResolveDataTiers(marker.Tiers, store.Entries)
-	tableHTML := renderDataTable(prefix, issue.Slug, statuses, tiers, store.Entries)
-
-	var body string
-	if marker.Found {
-		body = bodyHTML[:marker.Start] + tableHTML + bodyHTML[marker.Start+len(marker.Raw):]
-	} else if len(store.Entries) == 0 && !marker.Found {
-		body = bodyHTML
-	} else {
-		body = bodyHTML + tableHTML
-	}
-	body = rewriteRelativeImages(body, prefix, filepath.Dir(issue.FilePath), root)
-	return linkIssueRefs(body, prefix, slugMap)
-}
-
-// renderDataTable produces the inline data-table HTML that replaces a
-// <!-- data --> marker in an issue body. statuses is the status dropdown
-// menu; tiers is the optional second-axis dropdown.
-//
-// When tiers is non-empty the Status and Tier selects share a single
-// "Status / Tier" column with the two selects stacked vertically, freeing
-// horizontal space for description/comment. When tiers is empty the layout
-// reverts to a plain Status column so workflows without a tiers= marker
-// render exactly as before.
-func renderDataTable(prefix, slug string, statuses, tiers []string, entries []tracker.DataEntry) string {
-	hasTier := len(tiers) > 0
-
-	var b strings.Builder
-	b.WriteString(`<div class="data-table-wrap`)
-	if hasTier {
-		b.WriteString(` has-tier`)
-	}
-	b.WriteString(`" data-issue-slug="`)
-	b.WriteString(template.HTMLEscapeString(slug))
-	b.WriteString(`" data-prefix="`)
-	b.WriteString(template.HTMLEscapeString(prefix))
-	b.WriteString(`">`)
-	b.WriteString(`<div class="data-table-toolbar">`)
-	b.WriteString(`<select class="data-table-filter" data-change="[&#34;dataTableFilter&#34;,&#34;$this&#34;]" title="Filter by status"><option value="">All statuses</option></select>`)
-	if hasTier {
-		b.WriteString(`<select class="data-table-tier-filter" data-change="[&#34;dataTableTierFilter&#34;,&#34;$this&#34;]" title="Filter by tier"><option value="">All tiers</option></select>`)
-	}
-	b.WriteString(`<button type="button" class="data-table-tb-btn data-table-wide-btn" data-click="[&#34;dataTableToggleWide&#34;]" title="Expand / shrink the table (spill under sidebar)">↔ Expand</button>`)
-	b.WriteString(`</div>`)
-	// Explicit colgroup pins the small fixed-width columns so browsers don't
-	// redistribute leftover space into them under table-layout: fixed.
-	// Description and Comment share the remaining width via percentages.
-	b.WriteString(`<table class="data-table">`)
-	b.WriteString(`<colgroup>`)
-	b.WriteString(`<col class="col-id">`)
-	b.WriteString(`<col class="col-desc">`)
-	if hasTier {
-		b.WriteString(`<col class="col-status-tier">`)
-	} else {
-		b.WriteString(`<col class="col-status">`)
-	}
-	b.WriteString(`<col class="col-comment">`)
-	b.WriteString(`<col class="col-actions">`)
-	b.WriteString(`</colgroup>`)
-	b.WriteString(`<thead><tr><th>#</th><th>Description</th>`)
-	if hasTier {
-		b.WriteString(`<th>Status / Tier</th>`)
-	} else {
-		b.WriteString(`<th>Status</th>`)
-	}
-	b.WriteString(`<th>Comment</th><th></th></tr></thead><tbody>`)
-	if len(entries) == 0 {
-		b.WriteString(`<tr class="data-table-empty"><td colspan="5">No entries yet. Add some with <code>issue-cli data add &lt;slug&gt; --description "..."</code>.</td></tr>`)
-	}
-	for _, e := range entries {
-		b.WriteString(`<tr class="data-row" data-id="`)
-		b.WriteString(strconv.Itoa(e.ID))
-		b.WriteString(`"><td class="data-id">`)
-		b.WriteString(strconv.Itoa(e.ID))
-		b.WriteString(`</td><td class="data-desc">`)
-		b.WriteString(template.HTMLEscapeString(e.Description))
-		b.WriteString(`</td>`)
-		if hasTier {
-			b.WriteString(`<td class="data-status-tier"><div class="data-status"><select data-change="[&#34;dataSetStatus&#34;,&#34;$this&#34;]">`)
-			writeOptions(&b, statuses, e.Status)
-			b.WriteString(`</select></div><div class="data-tier"><select data-change="[&#34;dataSetTier&#34;,&#34;$this&#34;]"><option value=""`)
-			if e.Tier == "" {
-				b.WriteString(` selected`)
-			}
-			b.WriteString(`>—</option>`)
-			writeOptions(&b, tiers, e.Tier)
-			b.WriteString(`</select></div></td>`)
-		} else {
-			b.WriteString(`<td class="data-status"><select data-change="[&#34;dataSetStatus&#34;,&#34;$this&#34;]">`)
-			writeOptions(&b, statuses, e.Status)
-			b.WriteString(`</select></td>`)
-		}
-		b.WriteString(`<td class="data-comment" contenteditable="true" data-blur="[&#34;dataSetComment&#34;,&#34;$this&#34;]" data-click="[&#34;dataCommentClick&#34;,&#34;$event&#34;]" title="`)
-		b.WriteString(template.HTMLEscapeString(e.Comment))
-		b.WriteString(`" data-original="`)
-		b.WriteString(template.HTMLEscapeString(e.Comment))
-		b.WriteString(`">`)
-		b.WriteString(linkifyComment(e.Comment))
-		b.WriteString(`</td><td class="data-actions"><button class="data-remove-btn" data-click="[&#34;dataRemove&#34;,&#34;$this&#34;]" title="Remove entry">×</button></td></tr>`)
-	}
-	b.WriteString(`</tbody></table></div>`)
-	return b.String()
 }
 
 // commentURLRe matches a URL token at the start of a non-whitespace run:
@@ -615,39 +278,9 @@ func linkifyComment(s string) string {
 	return b.String()
 }
 
-// writeOptions renders <option> tags for a select, ensuring `current` is
-// present (appended if not declared) so an out-of-band value stays visible
-// until the user picks something else.
-func writeOptions(b *strings.Builder, choices []string, current string) {
-	list := append([]string(nil), choices...)
-	seen := false
-	for _, s := range list {
-		if s == current {
-			seen = true
-			break
-		}
-	}
-	if !seen && current != "" {
-		list = append(list, current)
-	}
-	for _, s := range list {
-		selected := ""
-		if s == current {
-			selected = " selected"
-		}
-		b.WriteString(`<option value="`)
-		b.WriteString(template.HTMLEscapeString(s))
-		b.WriteString(`"`)
-		b.WriteString(selected)
-		b.WriteString(`>`)
-		b.WriteString(template.HTMLEscapeString(s))
-		b.WriteString(`</option>`)
-	}
-}
-
 // handleTransitionPreview answers GET /p/<proj>/issue/<slug>/transition?to=<status>
 // with the TransitionPreview (steps, allowed/validation_error, declarative
-// fields[]). The board uses this to decide whether to open a prompt modal,
+// fields[]). The board and the station's Status field use this to decide whether to open a prompt modal,
 // and what to render in it, before POSTing the actual status change.
 func (s *Server) handleTransitionPreview(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
 	slug := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, prefix+"/issue/"), "/transition")

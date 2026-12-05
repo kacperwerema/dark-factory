@@ -1,0 +1,16 @@
+{
+  "command": "connector check marketing/video",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].connector": "string",
+    "[].date": "string",
+    "[].exit": "number",
+    "[].ms": "number",
+    "[].optional": "array",
+    "[].optional[]": "object",
+    "[].optional[].set": "bool",
+    "[].optional[].var": "string",
+    "[].result": "string"
+  }
+}

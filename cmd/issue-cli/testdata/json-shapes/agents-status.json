@@ -1,0 +1,19 @@
+{
+  "command": "agents status",
+  "keys": {
+    ".": "object",
+    "agents": "array",
+    "agents[]": "object",
+    "agents[].agent": "string",
+    "agents[].installed": "bool",
+    "agents[].live": "number",
+    "agents[].percent": "number",
+    "agents[].state": "string",
+    "agents[].stop_at": "number",
+    "default": "string",
+    "fallback": "array",
+    "fallback[]": "string",
+    "rules": "array",
+    "rules[]": "string"
+  }
+}

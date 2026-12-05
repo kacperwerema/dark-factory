@@ -19,6 +19,8 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/autostart"
 	"github.com/kacperwerema/dark-factory/internal/checks"
 	"github.com/kacperwerema/dark-factory/internal/ci"
+	"github.com/kacperwerema/dark-factory/internal/cpuload"
+	"github.com/kacperwerema/dark-factory/internal/gitdir"
 	"github.com/kacperwerema/dark-factory/internal/gitmain"
 	"github.com/kacperwerema/dark-factory/internal/jsonfile"
 	"github.com/kacperwerema/dark-factory/internal/leadstate"
@@ -60,9 +62,9 @@ type leadTickState struct {
 	PrunedOn string `json:"pruned_on,omitempty"`
 	// LeaksOn is the local date of the last daily doctor leaks look.
 	LeaksOn string `json:"leaks_on,omitempty"`
-	// ContextOn is the local date the tick last said the lead's context
-	// passed leadContextLine.
-	ContextOn string `json:"context_on,omitempty"`
+	// ContextOver is whether the lead's context was over its rotate bound
+	// at the last reading: the rotate line is said only on a crossing.
+	ContextOver bool `json:"context_over,omitempty"`
 	// InstallLagOn is the local date the tick last said the installed
 	// issue-cli is behind main (cmd_lead_tick_install.go).
 	InstallLagOn string `json:"install_lag_on,omitempty"`
@@ -120,8 +122,8 @@ type leadTicker struct {
 	prunedOn string
 	// leaksOn is the next state's LeaksOn.
 	leaksOn string
-	// contextOn is the next state's ContextOn.
-	contextOn string
+	// contextOver is the next state's ContextOver.
+	contextOver bool
 	// installLagOn is the next state's InstallLagOn.
 	installLagOn string
 	// lastHold is the next state's LastHold.
@@ -132,6 +134,9 @@ type leadTicker struct {
 	// queue empty, everything held, idle sessions on the slots); nil
 	// when nothing held or the machine or another project did.
 	idle *idleReason
+	// cpu is this tick's CPU sample (cmd_lead_tick_cpu.go); nil when ps
+	// failed.
+	cpu *cpuload.Sample
 }
 
 // say prints line unless key was already said and is still true.
@@ -217,7 +222,13 @@ func runLeadTick(ctx *Context, args []string) error {
 		return fmt.Errorf("workers don't run the lead's tick (you are %s): post a question: comment on your issue instead", valueOr(me.Name, "a worker"))
 	}
 	var lw *leadShell
+	var sigs <-chan os.Signal
 	if *watch {
+		// Listen before the store names this tick: a signal sent from then
+		// on waits in sigs until the goroutine below says the stop.
+		var stopSigs func()
+		sigs, stopSigs = leadTickSignals()
+		defer stopSigs()
 		lw = openLeadWatch(ctx, whoAmI(proj, issues))
 		defer lw.done()
 	}
@@ -254,8 +265,6 @@ func runLeadTick(ctx *Context, args []string) error {
 		sub.Stdout = &tickOut
 		held.WriteString(lw.takeHeld())
 	}
-	sigs, stopSigs := leadTickSignals()
-	defer stopSigs()
 	quit := make(chan struct{})
 	defer close(quit)
 	go func() {
@@ -372,7 +381,7 @@ func leadTickOnce(ctx *Context, watch bool) (tickCount, error) {
 	leadTickClean(t)
 	leadTickLong(ctx, t)
 	leadTickInstallLag(ctx, t)
-	leadTickGuards(ctx, t)
+	leadTickGuards(ctx, t, issues)
 	leadTickAttention(ctx, t, issues)
 	leadTickReports(ctx, t, issues)
 	leadTickQuestions(ctx, t, issues)
@@ -385,13 +394,13 @@ func leadTickOnce(ctx *Context, watch bool) (tickCount, error) {
 	if !first {
 		leadTickOwner(ctx, t, issues)
 	}
-	t.contextOn = leadTickContext(ctx, t, tracker.LeadSessionName(proj), t.prev.ContextOn)
+	t.contextOver = leadTickContext(ctx, t, tracker.LeadSessionName(proj), t.prev.ContextOver)
 	if _, err := renderLeadState(ctx, tracker.LeadSessionName(proj), issues); err != nil {
 		t.fail("state", err)
 	}
 
 	if path != "" {
-		next := leadTickState{Said: t.seen, Since: t.now, HeldSince: t.heldSince, PrunedOn: t.prunedOn, LeaksOn: t.leaksOn, ContextOn: t.contextOn, InstallLagOn: t.installLagOn, LastHold: t.lastHold, LastStart: t.lastStart, IdleFrom: t.idleFrom}
+		next := leadTickState{Said: t.seen, Since: t.now, HeldSince: t.heldSince, PrunedOn: t.prunedOn, LeaksOn: t.leaksOn, ContextOver: t.contextOver, InstallLagOn: t.installLagOn, LastHold: t.lastHold, LastStart: t.lastStart, IdleFrom: t.idleFrom}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
 			if err := jsonfile.Write(path, next, 0o644); err != nil {
 				fmt.Fprintf(ctx.Stderr, "warning: saving the tick state: %v\n", err)
@@ -462,6 +471,11 @@ func leadTickStart(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 	} else if isHold {
 		t.idle = leadTickIdleReason(ctx, issues, held)
 	}
+	heldKind := autostart.HoldNone
+	if isHold && len(started) == 0 {
+		heldKind = held.HoldKind
+	}
+	leadTickCPU(ctx, t, heldKind)
 	if isHold && len(started) == 0 {
 		t.heldSince = t.prev.HeldSince
 		if t.heldSince.IsZero() {
@@ -486,7 +500,8 @@ func leadTickStart(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 				return // the idle line says it (cmd_lead_tick_idle.go)
 			}
 			if d := t.now.Sub(t.heldSince); d >= leadstate.HeldLong && reason != "" {
-				t.say("held-long", fmt.Sprintf("hold: nothing started for %s (since %s), now: %s", roundHours(d), t.heldSince.Local().Format("15:04"), reason))
+				t.say("held-long", fmt.Sprintf("hold: nothing started for %s (since %s), now: %s (minutes per project and kind: %s)", roundHours(d), t.heldSince.Local().Format("15:04"),
+					loadSplit(t, held.HoldKind, reason), tracker.InjectProject(ctx.Project, "issue-cli autostart holds")))
 			}
 			return
 		}
@@ -501,10 +516,12 @@ func leadTickStart(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 			// The hold said last, back after a tick where one that
 			// clears by itself won: no news, it goes out with the next.
 			t.seen[key] = t.now
-			t.held("hold: " + reason)
+			t.held("hold: " + loadSplit(t, held.HoldKind, reason))
 			return
 		}
-		t.say(key, "hold: "+reason)
+		// The key is the reason alone: a load split that changes is no
+		// news by itself.
+		t.say(key, "hold: "+loadSplit(t, held.HoldKind, reason))
 		t.lastHold = key
 		return
 	}
@@ -547,11 +564,9 @@ func leadTickQueueLow(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 		return
 	}
 	open := 0
-	for _, it := range q.ActiveItems() {
-		if it.State == queue.Open && it.Slug != "" {
-			if issue, ok := issueExists(issues, it.Slug); ok && !proj.IssueClosed(issue) {
-				open++
-			}
+	for _, it := range openQueueItems(proj, q, issues) {
+		if it.Slug != "" {
+			open++
 		}
 	}
 	if open > leadstate.RefillLine {
@@ -789,8 +804,10 @@ func leadTickLeaks(ctx *Context, t *leadTicker) {
 	t.note(fmt.Sprintf("leaks: %s left running (%s); see %s, stop with --stop", countOf(len(rep.Leaks), "thing", "things"), strings.Join(parts, ", "), "issue-cli doctor leaks"))
 }
 
-// leadTickCI says local CI red on main once per red streak, and a CI that
-// can't run once per error.
+// leadTickCI says local CI red on main once per red streak, a CI that
+// can't run once per error, and a green reached by re-running a red test
+// step's failing tests once per head, so the flaky test gets one issue, not
+// a duplicate per head.
 func leadTickCI(ctx *Context, t *leadTicker) {
 	proj := ctx.Project
 	wf := proj.LoadWorkflow()
@@ -808,11 +825,16 @@ func leadTickCI(ctx *Context, t *leadTicker) {
 		t.say("ci-red:"+valueOr(st.RedSince, st.LastSha), "ci: "+ci.OneLine(st, nil, false, branch, t.now)+"  ("+tracker.InjectProject(proj, "issue-cli ci status")+")")
 	case ci.Error:
 		t.say("ci-error:"+tickKey(st.Error), "ci: "+ci.OneLine(st, nil, false, branch, t.now))
+	case ci.Green:
+		if len(st.Flaky) > 0 {
+			t.say("ci-flaky:"+st.LastSha, fmt.Sprintf("ci: flaky: %s at %s: search for an open issue naming the test and comment there; file one only if none  (%s)", ci.FlakyText(st.Flaky), gitdir.ShortSHA(st.LastSha), tracker.InjectProject(proj, "issue-cli ci status")))
+		}
 	}
 }
 
 // leadTickAttention says what queue next prints before its verdict, once
-// each: criteria only the lead can prove, stalled agents, takeovers.
+// each: criteria only the lead can prove, stalled agents, idle workers
+// (re-sent their briefing once per spell: held, not news), takeovers.
 func leadTickAttention(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 	proj := ctx.Project
 	for _, lw := range leadWaits(proj, whoAmI(proj, issues), issues) {
@@ -821,6 +843,13 @@ func leadTickAttention(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 	}
 	for _, s := range scanStalls(proj, projectRoot(proj), t.now) {
 		t.say("stall:"+s.Session+":"+tickKey(s.Words()), fmt.Sprintf("⚠ %s %s: %s", s.Session, s.Words(), s.Ask()))
+	}
+	for _, l := range idleWorkers(ctx, issues, true) {
+		if l.news {
+			t.say(l.key, l.text)
+		} else {
+			t.held(l.text)
+		}
 	}
 	for _, line := range takeoverLines(ctx) {
 		t.say("takeover:"+tickKey(line), "⚠ "+line)

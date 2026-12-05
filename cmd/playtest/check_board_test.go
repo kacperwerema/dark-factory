@@ -42,7 +42,7 @@ scenario: basic
 steps:
   - id: %s
     title: a step
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
 `, stepID), 0o644)
 
 	b := checkBoard{sessions: sessions, scenarios: filepath.Join(repoDir(t), "playtest", "scenarios"), calls: filepath.Join(dir, "calls"), issue: filepath.Join(issues, "real.md")}
@@ -142,9 +142,9 @@ func TestCheckUnknownProjectSaysSoOnce(t *testing.T) {
 	}
 }
 
-// Issues missing from the board are the sessions' history, not a failure
-// to log: the board is read once, with no issue-cli checklist child per
-// session, and the one child check starts doesn't get the worker's clilog.
+// An issue missing from the board fails check (naming the session), yet the
+// board is still read once, with no issue-cli checklist child per session,
+// and the one child check starts doesn't get the worker's clilog.
 func TestCheckChildrenLeaveTheClilogAlone(t *testing.T) {
 	b := newCheckBoard(t, "TP1")
 	second := strings.ReplaceAll(mustRead(t, filepath.Join(b.sessions, "s.yaml")), "cli/real", "cli/gone")
@@ -153,7 +153,7 @@ func TestCheckChildrenLeaveTheClilogAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errw := b.check(t, "-project", "engine")
-	if code != 0 || !strings.Contains(out, "cli/gone not resolvable here") {
+	if code == 0 || !strings.Contains(errw, `t.yaml:1: issue "cli/gone" is not on the board`) {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, out, errw)
 	}
 	calls := b.readCalls(t)

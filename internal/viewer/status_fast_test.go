@@ -123,10 +123,11 @@ func statusRuns(check timing.Check, timePage func(path string) time.Duration, sl
 // statusTooSlow returns a line per warm page in statusPages that stays too
 // slow, and the best time of any. A page passes when its best time is under
 // statusLimit, or under statusVsBoard× the best /board.
-func statusTooSlow(timePage func(path string) time.Duration) (slow []string, best time.Duration) {
+func statusTooSlow(t testing.TB, timePage func(path string) time.Duration) (slow []string, best time.Duration) {
 	best = 1<<63 - 1
 	for i, r := range statusRuns(statusCheck, timePage, 0) {
 		best = min(best, r.Best)
+		r.SkipSaturated(t)
 		if r.Slow {
 			slow = append(slow, fmt.Sprintf("%s warm: %s (baseline: /board)", statusPages[i], r))
 		}
@@ -141,13 +142,15 @@ func statusTooSlow(timePage func(path string) time.Duration) (slow []string, bes
 // nothing on this run (a saturated machine, whose widened ratio the
 // stand-in may sit inside); both empty when every page was caught.
 func statusSelfCheck(check timing.Check, timePage func(path string) time.Duration) (missed, skip string) {
-	for i, r := range statusRuns(check, timePage, 5) {
+	for i, self := range statusRuns(check, timePage, 5) {
+		// Missed, not Slow: slow twice past 4× the cores is Skipped, and
+		// the stand-in still failed the check.
 		switch {
-		case r.Slow:
-		case r.Saturated:
-			return "", fmt.Sprintf("/%s made 5× slower passed on a saturated run: %s", statusPages[i], r)
+		case self.Missed():
+		case self.Saturated:
+			return "", fmt.Sprintf("/%s made 5× slower passed on a saturated run: %s", statusPages[i], self)
 		default:
-			return fmt.Sprintf("/%s made 5× slower passed: the check catches no real slowdown: %s", statusPages[i], r), ""
+			return fmt.Sprintf("/%s made 5× slower passed: the check catches no real slowdown: %s", statusPages[i], self), ""
 		}
 	}
 	return "", ""
@@ -159,7 +162,7 @@ func statusSelfCheck(check timing.Check, timePage func(path string) time.Duratio
 // keeps them. A /status made 5× slower fails it (statusSelfCheck).
 func TestStatusPageFastOnABigProject(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds an 800-issue project")
+		t.Skip("-short: builds an 800-issue project")
 	}
 	proj := statusBigProject(t)
 	recent.Keep(machineReadingKeep)
@@ -181,7 +184,7 @@ func TestStatusPageFastOnABigProject(t *testing.T) {
 	}
 	board := get("board")
 	cold := get("status")
-	slow, best := statusTooSlow(get)
+	slow, best := statusTooSlow(t, get)
 	for _, s := range slow {
 		t.Error(s)
 	}
@@ -193,7 +196,7 @@ func TestStatusPageFastOnABigProject(t *testing.T) {
 		t.Error(missed)
 	}
 	if skip != "" {
-		t.Skip(skip)
+		t.Skip("saturated run:", skip)
 	}
 }
 
@@ -250,10 +253,10 @@ func TestStatusTooSlowRidesOutABurst(t *testing.T) {
 			return d
 		}
 	}
-	if slow, _ := statusTooSlow(timer(3, 5)); len(slow) > 0 {
+	if slow, _ := statusTooSlow(t, timer(3, 5)); len(slow) > 0 {
 		t.Errorf("a burst on the first three samples failed the check:\n%s", strings.Join(slow, "\n"))
 	}
-	if slow, _ := statusTooSlow(timer(-1, 5)); len(slow) == 0 {
+	if slow, _ := statusTooSlow(t, timer(-1, 5)); len(slow) == 0 {
 		t.Errorf("a /status slow in every sample passed")
 	}
 }
@@ -289,7 +292,7 @@ exec "$SPAWN_REAL_TMUX" "$@"
 // answers every queue item); a new tag makes it read git again.
 func TestStatusPageSpawnsNoGitWhenRefsUnchanged(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds an 800-issue project")
+		t.Skip("-short: builds an 800-issue project")
 	}
 	proj := statusBigProject(t)
 	spawns := spawnLog(t)

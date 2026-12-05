@@ -1,0 +1,9 @@
+# A queue with a started item first (no live worker), a parked one that was
+# started, a parked one that wasn't, and the only open item last. The live
+# board's shape on 2026-11-25.
+title: A queue of started, parked and open items
+project:
+  name: Queue States Demo
+  slug: queuestates
+issues: tracker
+workflow: workflow.yaml

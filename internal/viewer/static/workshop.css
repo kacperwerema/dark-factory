@@ -193,10 +193,6 @@ body.wb { margin: 0; font-family: var(--ui); color: var(--ink); background: var(
 .wb-newtile-note { font-size: 12.5px; line-height: 1.4; max-width: 260px; color: var(--muted-2); }
 
 /* new project */
-.wb-newlot { position: relative; z-index: 1; min-height: 230px; border: 2px dashed #8A93A3; border-radius: 16px; background: rgba(255,255,255,.55); color: #3A4252; }
-.wb-newlot summary { list-style: none; cursor: pointer; min-height: 226px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
-.wb-newlot summary::-webkit-details-marker { display: none; }
-.wb-newlot[open] summary { min-height: 150px; }
 .wb-plus { width: 48px; height: 48px; border-radius: 50%; border: 2px solid var(--ink); background: #fff; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700; color: var(--ink); }
 .wb-newlot-title { font-family: var(--display); font-weight: 800; font-size: 20px; color: var(--ink); }
 .wb-newlot-sub { font-size: 13px; }

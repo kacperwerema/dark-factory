@@ -113,7 +113,7 @@ func twoProjectEnv(t *testing.T, calc *fixture, mkt *mktFixture) Env {
 }
 
 func TestRunScoresAnOutputTaskWithItsWorkflowsEval(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	calc := newFixture(t)
 	mkt := newMarketingFixture(t)
 	env := twoProjectEnv(t, calc, mkt)
@@ -152,7 +152,7 @@ func TestRunScoresAnOutputTaskWithItsWorkflowsEval(t *testing.T) {
 }
 
 func TestRunFailsAnOutputTaskWithNothingOnTheShelf(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	calc := newFixture(t)
 	mkt := newMarketingFixture(t)
 	b := calc.benchmark(`cat > /dev/null; echo '{}'`, mkt.task)
@@ -167,7 +167,7 @@ func TestRunFailsAnOutputTaskWithNothingOnTheShelf(t *testing.T) {
 }
 
 func TestRunRefusesAnEvalNothingCanGradeBeforeTheWorkerStarts(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	calc := newFixture(t)
 	mkt := newMarketingFixture(t)
 	write(t, filepath.Join(mkt.repo, "workflows", "marketing.yaml"), strings.Replace(marketingWorkflow, "    assert:\n      - {type: icontains, value: GOOD}\n", "", 1))
@@ -192,7 +192,7 @@ func TestRunRefusesAnEvalNothingCanGradeBeforeTheWorkerStarts(t *testing.T) {
 // sandbox runs: the change to the marketing file makes the post worse, the
 // development task is a control and holds.
 func TestAWorkflowChangeGetsAVerdictPerWorkflow(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	calc := newFixture(t)
 	mkt := newMarketingFixture(t)
 	env := twoProjectEnv(t, calc, mkt)

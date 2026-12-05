@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,6 +76,30 @@ func (c *FileCache[T]) Get(path string, info fs.FileInfo, build func() (T, error
 	}
 	c.files[path] = cachedFile[T]{stamp: stamp, value: value}
 	return value, nil
+}
+
+// Each calls fn for every kept value, under the cache's lock: fn must not
+// call back into the cache.
+func (c *FileCache[T]) Each(fn func(path string, value T)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for p, f := range c.files {
+		fn(p, f.value)
+	}
+}
+
+// Prune drops what is kept for files under dir that seen leaves out: a
+// caller that walks dir calls it after the walk, so a file deleted or moved
+// away takes its value with it instead of staying until the cache is full.
+func (c *FileCache[T]) Prune(dir string, seen map[string]bool) {
+	prefix := filepath.Clean(dir) + string(filepath.Separator)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for p := range c.files {
+		if strings.HasPrefix(p, prefix) && !seen[p] {
+			delete(c.files, p)
+		}
+	}
 }
 
 // LoadCounts is what this process has parsed so far. The tests that keep a
@@ -161,11 +186,15 @@ func copyIssue(src *Issue) *Issue {
 }
 
 // boardMemo is one load shared by everything that asks during a request.
+// release drops the load: work that outlives the request (a workflow's
+// LookupIssue closure, kept in the stats aggregate) holds this copy of the
+// project, and a load it kept would keep every file version it saw.
 type boardMemo struct {
 	once     sync.Once
+	mu       sync.Mutex
 	issues   []*Issue
 	err      error
-	released atomic.Bool
+	released bool
 }
 
 // ShareBoardLoad makes every p.LoadIssues on this copy of the project share
@@ -175,7 +204,11 @@ type boardMemo struct {
 func (p *Project) ShareBoardLoad() (release func()) {
 	m := &boardMemo{}
 	p.board = m
-	return func() { m.released.Store(true) }
+	return func() {
+		m.mu.Lock()
+		m.released, m.issues = true, nil
+		m.mu.Unlock()
+	}
 }
 
 // LoadIssues is the project's board: the load this request shares when one
@@ -183,15 +216,27 @@ func (p *Project) ShareBoardLoad() (release func()) {
 // its own copies either way.
 func (p *Project) LoadIssues() ([]*Issue, error) {
 	m := p.board
-	if m == nil || m.released.Load() {
+	if m == nil {
 		return LoadIssues(p.IssueDir)
 	}
-	m.once.Do(func() { m.issues, m.err = LoadIssues(p.IssueDir) })
-	if m.err != nil {
-		return nil, m.err
+	m.once.Do(func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if !m.released {
+			m.issues, m.err = LoadIssues(p.IssueDir)
+		}
+	})
+	m.mu.Lock()
+	released, issues, err := m.released, m.issues, m.err
+	m.mu.Unlock()
+	if released {
+		return LoadIssues(p.IssueDir)
 	}
-	out := make([]*Issue, len(m.issues))
-	for i, issue := range m.issues {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*Issue, len(issues))
+	for i, issue := range issues {
 		out[i] = copyIssue(issue)
 	}
 	return out, nil

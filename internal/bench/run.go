@@ -15,7 +15,6 @@ import (
 	"slices"
 
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/clilog"
@@ -27,7 +26,7 @@ import (
 
 // BenchNote is appended to every worker prompt, the same for every setup so
 // it never changes a comparison: a run has nobody to answer.
-const BenchNote = "\n\n## Benchmark run\n\nThis is a benchmark run in a sandbox: no human will answer in this session. When the workflow says to ask or wait for the owner, record your choice as provisional (issue-cli decide) and continue. Stop when the issue reaches done.\n"
+const BenchNote = "\n\n## Benchmark run\n\nThis is a benchmark run in a sandbox: no human will answer in this session. When the workflow says to ask or wait for the owner, record your choice as provisional (issue-cli decide) and continue. Stop when the issue reaches done. When issue-cli says a status starts a fresh session, write HANDOFF.md and end your turn: the benchmark starts that session.\n"
 
 // Env is what a run needs from the machine; tests replace every part.
 type Env struct {
@@ -35,6 +34,8 @@ type Env struct {
 	Projects func(slug string) *tracker.Project
 	// IssueCLI is the issue-cli binary under test.
 	IssueCLI string
+	// Go is the go command the hidden tests run with; "" is go on PATH.
+	Go string
 	// Home is the owner's home: where a sandbox HOME's login links point,
 	// and where the transcripts are read under worker_home: owner ("" skips
 	// them there and links nothing).
@@ -273,8 +274,10 @@ type sandbox struct {
 	home string
 	// memory is what the sandbox's memory stores hold (cutMemory).
 	memory *MemoryCut
-	proj   *tracker.Project
-	wf     *tracker.WorkflowConfig
+	// goCmd is the go command the hidden tests run with (Env.Go).
+	goCmd string
+	proj  *tracker.Project
+	wf    *tracker.WorkflowConfig
 	// status, refs and memories are the issue's status when the worker got
 	// its prompt and the decision refs and memory ids the prompt carried.
 	status         string
@@ -283,15 +286,7 @@ type sandbox struct {
 
 func runTask(ctx context.Context, b *Benchmark, j job, jobs, n int, run *Run, env *Env, opt Options) TaskRecord {
 	t := j.task
-	// cli is the agent CLI the worker runs, whose usage to read.
-	cli := j.agent
-	if cli == "" {
-		if a := run.Setup.Agents(); len(a) == 1 {
-			cli = a[0]
-		} else {
-			cli = WorkerAgent(j.worker)
-		}
-	}
+	cli := taskCLI(j, run)
 	rec := TaskRecord{Task: t.ID(), Project: t.Project, Type: t.Type, Holdout: t.Holdout, Agent: j.agent, Judge: -1, EvalScore: -1, Workflow: t.WorkflowKey(), Started: env.now()}
 	fail := func(outcome, reason string) TaskRecord {
 		rec.Outcome, rec.Reason = outcome, reason
@@ -312,85 +307,87 @@ func runTask(ctx context.Context, b *Benchmark, j job, jobs, n int, run *Run, en
 	if err != nil {
 		return fail(OutcomeError, "sandbox: "+err.Error())
 	}
-	ev, err := TaskEval(t, sb.wf)
-	if err != nil {
-		return fail(OutcomeError, err.Error())
-	}
-	graded := ev != nil && ev.Graded()
-	if ev != nil {
-		rec.Eval = ev.ID
-		if graded && len(ev.Assert) == 0 && (len(ev.Rubric) == 0 || strings.TrimSpace(b.Grader) == "") {
-			return fail(OutcomeError, "eval "+ev.ID+": "+ErrNothingToScore.Error())
-		}
-	}
-	if t.Check != "" {
-		if ok, out := shell(ctx, sb.work, t.Check, nil, 30*time.Minute); !ok {
-			return fail(OutcomeBroken, "the check fails at base: "+lastLine(out))
-		}
-	}
-	prompt, err := sb.prompt(ctx, env)
-	if err != nil {
-		return fail(OutcomeError, "prompt: "+err.Error())
+	ev, prompt, outcome, reason := sb.ready(ctx, b, t, env, &rec)
+	if outcome != "" {
+		return fail(outcome, reason)
 	}
 
 	// The worker, stopped at the task's wall cap, the run's wall cap, or
 	// when the transcript shows the run's token or cost budget spent.
+	wall := taskWall(b, run, env)
+	wctx, cancel := context.WithTimeout(ctx, wall)
+	defer cancel()
+	watch := watchBudget(sb, env, cli, rec.Started, b, jobs, run, cancel)
+	s := runSessions(ctx, wctx, sb, env, b, j, cli, prompt, watch)
+	// The watcher reads run's spend: it is gone before Execute recounts it.
+	hit := watch.stop()
+	rec.WallSec = env.now().Sub(rec.Started).Seconds()
+	rec.Sessions = len(s.workers)
+
+	tr := sb.transcript(env, cli, rec.Started)
+	rec.Usage = s.usage(tr.Usage)
+	Cost(&rec.Usage, b.Prices)
+	rec.OutsideTouched = tr.Outside
+	sb.clilogStats(&rec)
+	rec.Trace = sb.trace(rec, tr, cli, s.workers)
+
+	if interrupted := stopOutcome(ctx, wctx, wall, hit, sb, j, cli, s, &rec); interrupted {
+		return rec
+	}
+	gradeTask(ctx, b, t, ev, sb, s.werr, &rec)
+	return rec
+}
+
+// taskCLI is the agent CLI the worker runs, whose usage to read.
+func taskCLI(j job, run *Run) string {
+	if j.agent != "" {
+		return j.agent
+	}
+	if a := run.Setup.Agents(); len(a) == 1 {
+		return a[0]
+	}
+	return WorkerAgent(j.worker)
+}
+
+// ready checks the task can run in sb (its eval scores something, its
+// check passes at base) and builds the worker's first prompt. A non-empty
+// outcome is the task's failure, with its reason.
+func (sb *sandbox) ready(ctx context.Context, b *Benchmark, t Task, env *Env, rec *TaskRecord) (ev *tracker.WorkflowEval, prompt, outcome, reason string) {
+	ev, err := TaskEval(t, sb.wf)
+	if err != nil {
+		return nil, "", OutcomeError, err.Error()
+	}
+	if ev != nil {
+		rec.Eval = ev.ID
+		if ev.Graded() && len(ev.Assert) == 0 && (len(ev.Rubric) == 0 || strings.TrimSpace(b.Grader) == "") {
+			return nil, "", OutcomeError, "eval " + ev.ID + ": " + ErrNothingToScore.Error()
+		}
+	}
+	if t.Check != "" {
+		if ok, out := shell(ctx, sb.work, t.Check, nil, 30*time.Minute); !ok {
+			return nil, "", OutcomeBroken, "the check fails at base: " + lastLine(out)
+		}
+	}
+	prompt, err = sb.prompt(ctx, env)
+	if err != nil {
+		return nil, "", OutcomeError, "prompt: " + err.Error()
+	}
+	return ev, prompt, "", ""
+}
+
+// taskWall is the task's wall cap, cut to what is left of the run's.
+func taskWall(b *Benchmark, run *Run, env *Env) time.Duration {
 	wall := b.Budget.TaskWallDur()
 	if left := b.Budget.WallDur() - env.now().Sub(run.Started); b.Budget.WallDur() > 0 && left < wall {
 		wall = max(left, time.Second)
 	}
-	wctx, cancel := context.WithTimeout(ctx, wall)
-	defer cancel()
-	var budgetHit string
-	var mu sync.Mutex
-	stopWatch, watchDone := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		tick := time.NewTicker(env.Poll)
-		defer tick.Stop()
-		for {
-			select {
-			case <-stopWatch:
-				return
-			case <-tick.C:
-				tr := sb.transcript(env, cli, rec.Started)
-				Cost(&tr.Usage, b.Prices)
-				if over := overBudget(b.Budget, jobs, run, env.now(), tr.Usage.Tokens(), tr.Usage.USD); over != "" {
-					mu.Lock()
-					budgetHit = over
-					mu.Unlock()
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	stdout, stderr, werr := runWorker(wctx, sb.work, NamedWorker(j.worker, SessionName(j.task)), prompt, sb.env(env))
-	close(stopWatch)
-	// The watcher reads run's spend: it is gone before Execute recounts it.
-	<-watchDone
-	rec.WallSec = env.now().Sub(rec.Started).Seconds()
+	return wall
+}
 
-	tr := sb.transcript(env, cli, rec.Started)
-	// A Codex stdout is no Claude Code result: a --json stream's last line
-	// would read as one, with the cached input counted twice.
-	if u, ok := ParseResult(stdout); ok && cli != AgentCodex {
-		u.ToolVersion = tr.Usage.ToolVersion
-		if u.Model == "" {
-			u.Model = tr.Usage.Model
-		}
-		rec.Usage = u
-	} else {
-		rec.Usage = tr.Usage
-	}
-	Cost(&rec.Usage, b.Prices)
-	rec.OutsideTouched = tr.Outside
-	sb.clilogStats(&rec)
-	rec.Trace = sb.trace(rec, tr, cli, prompt)
-
-	mu.Lock()
-	hit := budgetHit
-	mu.Unlock()
+// stopOutcome sets rec's outcome when the worker was stopped (budget,
+// timeout, interrupt, no login) or never got to work. It reports whether
+// the run was interrupted, when the task is not scored.
+func stopOutcome(ctx, wctx context.Context, wall time.Duration, hit string, sb *sandbox, j job, cli string, s taskSessions, rec *TaskRecord) bool {
 	switch {
 	case hit != "":
 		rec.Outcome, rec.Reason = OutcomeBudget, hit
@@ -398,18 +395,25 @@ func runTask(ctx context.Context, b *Benchmark, j job, jobs, n int, run *Run, en
 		rec.Outcome, rec.Reason = OutcomeTimeout, "stopped at "+wall.String()
 	case ctx.Err() != nil:
 		rec.Outcome, rec.Reason = OutcomeError, "interrupted"
-		return rec
-	case werr != nil && sb.home != "" && saysNoLogin(stdout, stderr):
+		return true
+	case s.werr != nil && sb.home != "" && saysNoLogin(s.stdout, s.stderr):
 		rec.Outcome, rec.Reason = OutcomeError, NoLoginReason
-	case werr != nil && !rec.Usage.Known && (j.agent != "" || cli == AgentCodex):
+	case s.werr != nil && !rec.Usage.Known && (j.agent != "" || cli == AgentCodex):
 		// It never got to work: no verdict on the agent, on the numbers by
 		// agent least of all.
-		rec.Outcome, rec.Reason = OutcomeError, "worker stopped before using a token: "+lastLine(string(stderr))
+		rec.Outcome, rec.Reason = OutcomeError, "worker stopped before using a token: "+lastLine(string(s.stderr))
 	}
+	return false
+}
 
+// gradeTask scores the worker's change: hidden tests, the eval's checks
+// and grader, the judge and the stage scorers. werr is the last worker's
+// error.
+func gradeTask(ctx context.Context, b *Benchmark, t Task, ev *tracker.WorkflowEval, sb *sandbox, werr error, rec *TaskRecord) {
+	graded := ev != nil && ev.Graded()
 	rec.DiffLines = diffLines(sb.work, t.Base)
 	workerDiff, _ := git(sb.work, "diff", t.Base)
-	score(ctx, sb, t, &rec)
+	score(ctx, sb, t, rec)
 	if ev != nil {
 		for _, c := range ev.Checks {
 			if ok, _ := shell(ctx, sb.work, c, nil, 30*time.Minute); !ok {
@@ -419,7 +423,7 @@ func runTask(ctx context.Context, b *Benchmark, j job, jobs, n int, run *Run, en
 	}
 	if graded {
 		if rec.Outcome == "" {
-			scoreEval(ctx, b, t, ev, sb, workerDiff, &rec)
+			scoreEval(ctx, b, t, ev, sb, workerDiff, rec)
 		}
 	} else if rec.Outcome == "" {
 		switch {
@@ -433,14 +437,13 @@ func runTask(ctx context.Context, b *Benchmark, j job, jobs, n int, run *Run, en
 		}
 	}
 	if b.Judge != "" {
-		judge(ctx, b, t, sb, workerDiff, &rec)
+		judge(ctx, b, t, sb, workerDiff, rec)
 	}
 	if t.Stages != nil && ctx.Err() == nil {
 		brief, _ := os.ReadFile(SnapshotPath(t))
 		scoreStages(ctx, stageInput{task: t, wf: sb.wf, ev: ev, b: b, dir: sb.dir, env: sb.scorerEnv(),
-			brief: string(brief), design: workerDesign(sb.proj.IssueDir), docs: workerDocs(sb.work, t.Base)}, &rec)
+			brief: string(brief), design: workerDesign(sb.proj.IssueDir), docs: workerDocs(sb.work, t.Base)}, rec)
 	}
-	return rec
 }
 
 func newSandbox(env *Env, runID string, n int, t Task, p *tracker.Project, opt Options, homeMode string) (*sandbox, error) {
@@ -448,7 +451,7 @@ func newSandbox(env *Env, runID string, n int, t Task, p *tracker.Project, opt O
 	if root == "" {
 		root = filepath.Join(os.TempDir(), "awe-bench")
 	}
-	sb := &sandbox{dir: filepath.Join(root, runID, fmt.Sprintf("%02d", n+1))}
+	sb := &sandbox{dir: filepath.Join(root, runID, fmt.Sprintf("%02d", n+1)), goCmd: env.Go}
 	if err := os.RemoveAll(sb.dir); err != nil {
 		return nil, err
 	}
@@ -657,7 +660,8 @@ func (sb *sandbox) prompt(ctx context.Context, env *Env) (string, error) {
 		return "", err
 	}
 	sb.refs, sb.memories = dp.DecisionRefs, dp.MemoryIDs
-	if dp.Worktree != "" && dp.Branch != "" {
+	// A later session's prompt names the worktree the first one made.
+	if dp.Worktree != "" && dp.Branch != "" && dp.Worktree != sb.work {
 		if _, err := git(sb.repo, "worktree", "add", "--quiet", "-b", dp.Branch, dp.Worktree, "HEAD"); err != nil {
 			return "", err
 		}
@@ -760,10 +764,100 @@ func (sb *sandbox) clilogStats(rec *TaskRecord) {
 	}
 }
 
+// benchWorker is one worker session of a task: when it started, the
+// issue's status then, and the briefing it got.
+type benchWorker struct {
+	at             time.Time
+	status, prompt string
+	refs, memories []string
+}
+
+// stageMarks is the statuses of the sandbox issue's stage: marks, oldest
+// first.
+func (sb *sandbox) stageMarks() []string {
+	comments, _ := tracker.LoadComments(sb.issue)
+	return tracker.StageMarks(comments)
+}
+
+// freshRestart reports the status a new session starts at: the worker
+// entered a session: fresh status during its session (a stage: mark newer
+// than before) and the issue is still there. before is stageMarks at the
+// session's start.
+func (sb *sandbox) freshRestart(before []string) (string, bool) {
+	marks := sb.stageMarks()
+	if len(marks) <= len(before) {
+		return "", false
+	}
+	status := marks[len(marks)-1]
+	issues, err := tracker.LoadIssues(sb.proj.IssueDir)
+	if err != nil || len(issues) != 1 || issues[0].Status != status || !issueRestartable(sb.wf, issues[0], status) {
+		return "", false
+	}
+	return status, true
+}
+
+// issueRestartable reports whether the harness starts a new worker for
+// issue at status: a session: fresh status freshRestartable allows, both
+// read from the workflow as the issue walks it (its type's path and
+// overlay and its system's overlay merged), as the dry run reads it.
+func issueRestartable(wf *tracker.WorkflowConfig, issue *tracker.Issue, status string) bool {
+	scoped := wf.ForIssue(issue)
+	if scoped == nil || !scoped.IsFreshStatus(status) {
+		return false
+	}
+	ok, _ := freshRestartable(scoped, status)
+	return ok
+}
+
+// maxSessions caps a task's worker sessions: each restart needs a new
+// stage: mark, so the cap only stops a loop (one per status, plus the
+// first).
+func (sb *sandbox) maxSessions() int {
+	if sb.wf == nil {
+		return 1
+	}
+	return len(sb.wf.Statuses) + 1
+}
+
+// sumUsage adds the workers' result usage: tokens and cost summed, the
+// cost known only when every worker's was, the models joined.
+func sumUsage(us []Usage) Usage {
+	var out Usage
+	out.USDKnown = true
+	var models []string
+	for _, u := range us {
+		out.Known = out.Known || u.Known
+		out.Input += u.Input
+		out.Output += u.Output
+		out.CacheRead += u.CacheRead
+		out.CacheWrite += u.CacheWrite
+		out.USD += u.USD
+		out.USDKnown = out.USDKnown && u.USDKnown
+		out.Turns += u.Turns
+		if out.SessionID == "" {
+			out.SessionID = u.SessionID
+		}
+		if out.Source == "" {
+			out.Source = u.Source
+		}
+		for _, m := range strings.Split(u.Model, ",") {
+			if m != "" && !slices.Contains(models, m) {
+				models = append(models, m)
+			}
+		}
+	}
+	if !out.USDKnown {
+		out.USD = 0
+	}
+	out.Model = strings.Join(models, ",")
+	return out
+}
+
 // trace is the task's trace (internal/trace): the sandbox issue's
-// transitions and clilog, the worker's transcript messages, and the prompt
-// the bench sent as the first span's briefing.
-func (sb *sandbox) trace(rec TaskRecord, tr Transcript, cli, prompt string) []trace.Span {
+// transitions and clilog, the worker's transcript messages, and each
+// worker's prompt as a briefing and a dispatch (session bench-<n>) at its
+// start, so the span each worker started on carries it.
+func (sb *sandbox) trace(rec TaskRecord, tr Transcript, cli string, workers []benchWorker) []trace.Span {
 	stats, _ := tracker.LoadStats(sb.issue)
 	var calls []clilog.Record
 	clilog.Read(clilog.ProjectPath(sb.repo), func(r clilog.Record) { calls = append(calls, r) })
@@ -774,14 +868,20 @@ func (sb *sandbox) trace(rec TaskRecord, tr Transcript, cli, prompt string) []tr
 		}
 	}
 	status := rec.FinalStatus
-	if status == "" {
-		status = sb.status
+	if status == "" && len(workers) > 0 {
+		status = workers[len(workers)-1].status
 	}
 	open := sb.wf == nil || !sb.wf.IsLastStatus(status)
-	briefing := tracker.NewBriefing(tracker.BriefingDispatch, sb.status, "", prompt, sb.memories, sb.refs, rec.Started)
+	var briefings []tracker.Briefing
+	var dispatches []tracker.Dispatch
+	for i, w := range workers {
+		briefings = append(briefings, tracker.NewBriefing(tracker.BriefingDispatch, w.status, fmt.Sprintf("bench-%d", i+1), w.prompt, w.memories, w.refs, w.at))
+		dispatches = append(dispatches, tracker.Dispatch{At: w.at, Agent: cli, Session: fmt.Sprintf("bench-%d", i+1)})
+	}
 	return trace.Build(trace.In{
 		Transitions: stats.Transitions,
-		Briefings:   append([]tracker.Briefing{briefing}, stats.Briefings...),
+		Briefings:   append(briefings, stats.Briefings...),
+		Dispatches:  dispatches,
 		Calls:       calls,
 		Messages:    tr.Messages,
 		Statuses:    statuses,

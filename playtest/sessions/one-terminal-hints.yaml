@@ -1,6 +1,7 @@
 session: one-terminal-hints
-issue: api/one-terminal-tmux-mode-workers-as-new-sessions-optional-switch-client
-title: With terminal none, the canvas and lead spawn give the inside-tmux switch command beside the attach command
+issue: ui/one-crew-page-across-every-project-start-a-lead-stop-or-nudge-a-worker-pause-auto-start-from-the-phone
+issue_was: api/one-terminal-tmux-mode-workers-as-new-sessions-optional-switch-client
+title: With terminal none, the Crew panel and lead spawn give the inside-tmux switch command beside the attach command
 scenario: leads
 
 # The scenario is headless (terminal: none) on a private tmux server; a `cat`
@@ -15,19 +16,21 @@ session_checks:
 
 steps:
   - id: TP2
-    title: Clicking a live lead shows "Inside tmux" switch-client and "From a shell" attach; Copy copies the switch command
+    title: Open in a terminal on a live lead shows "Inside tmux" switch-client and "From a shell" attach; the panel's command is the switch command
     setup:
       - tmux: [new-session, -d, -s, lead-crew, cat]
-      - open: /p/{project}/agents?classic=1
+      - open: /p/{project}/agents
     act:
-      - click: agents.node.lead-crew
-      - wait_for: { text_contains: { target: agents.panel.open_status, text: "Inside tmux" } }
+      - click: crew.card.lead-crew.pick
+      - wait_for: crew.panel.open
+      - click: crew.panel.open
+      - wait_for: { text_contains: { target: crew.panel.open_status, text: "Inside tmux" } }
     checks:
-      - text_contains: { target: agents.panel.open_status, text: "Inside tmux: tmux switch-client -t '=lead-crew:'" }
+      - text_contains: { target: crew.panel.open_status, text: "Inside tmux: tmux switch-client -t '=lead-crew:'" }
       # The attach command names the private server; the switch command
       # doesn't need to, because inside tmux $TMUX already does.
-      - text_contains: { target: agents.panel.open_status, text: "From a shell: TMUX_TMPDIR=" }
-      - text_equals: { target: agents.panel.copy, text: Copy switch }
+      - text_contains: { target: crew.panel.open_status, text: "From a shell: TMUX_TMPDIR=" }
+      - text_contains: { target: crew.panel.command, text: "tmux switch-client -t '=lead-crew:'" }
       - http: { path: "/p/{project}/agents.json", json: { "terminal_none": true, "project_lead.switch_cmd": "tmux switch-client -t '=lead-crew:'" } }
       - cli: { args: [--project, crew, lead, spawn], contains: "Inside tmux:  tmux switch-client -t '=lead-crew:'" }
       - cli: { args: [--project, crew, lead, spawn], contains: "From a shell: TMUX_TMPDIR=" }

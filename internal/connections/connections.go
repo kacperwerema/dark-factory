@@ -198,134 +198,165 @@ func (b *builder) issueItem(issue *tracker.Issue, why string) (item Item, isOpen
 // Derive is every edge between the project's boxes, most open items first.
 func Derive(in Input) []Edge {
 	b := &builder{in: in, edges: map[edgeKey]*Edge{}, seen: map[edgeKey]map[string]bool{}}
-	p := in.Project
 	bySlug := map[string]*tracker.Issue{}
 	for _, issue := range in.Issues {
 		bySlug[strings.ToLower(issue.Slug)] = issue
 	}
-	ceo := tracker.LeadSessionName(p)
-
+	ceo := tracker.LeadSessionName(in.Project)
 	for _, x := range in.Issues {
-		to := BoxOf(p, x)
-
-		// Dependencies: x waits on an open issue in another box.
-		deps := map[string]string{}
-		var order []string
-		for _, slug := range tracker.DependsOn(x) {
-			if _, ok := deps[slug]; !ok {
-				deps[slug], order = "depends_on "+slug, append(order, slug)
-			}
-		}
-		for _, raw := range tracker.BlockedOn(x) {
-			slug := strings.ToLower(strings.TrimPrefix(raw, "#"))
-			if _, ok := deps[slug]; !ok {
-				deps[slug], order = "blocked_on "+slug, append(order, slug)
-			}
-		}
-		for _, slug := range order {
-			y := bySlug[slug]
-			if y == nil || p.IssueClosed(y) {
-				continue
-			}
-			if item, isOpen, ok := b.issueItem(x, deps[slug]); ok {
-				b.add(BoxOf(p, y), to, Dependency, "", item, isOpen)
-			}
-		}
-
-		// Requests: asked for by another box, or decided on another box's issue.
-		var asks []struct{ from, why string }
-		if who := strings.TrimSpace(x.Field(RequestedByField)); who != "" {
-			if from := ResolveBox(p, who); from != "" {
-				asks = append(asks, struct{ from, why string }{from, "requested_by: " + BoxName(p, from)})
-			}
-		}
-		if in.Decisions != nil {
-			for _, e := range in.Decisions.Cited(x.Slug) {
-				if e.Issue != nil && e.Issue != x {
-					asks = append(asks, struct{ from, why string }{BoxOf(p, e.Issue), "cites " + e.Ref})
-				}
-			}
-		}
-		if len(asks) > 0 {
-			var comments []tracker.Comment
-			if in.Comments != nil {
-				comments = in.Comments(x)
-			}
-			byCEO := relayedBy(comments, ceo)
-			for _, a := range asks {
-				v := ""
-				switch {
-				case a.from == HQ:
-				case byCEO:
-					v = HQ
-				default:
-					// A group's lead forwarding a request of one of its
-					// departments: a group up the chain, below the target
-					// when the target is a group above the asker.
-					for _, grp := range p.Ancestors(a.from) {
-						g := tracker.DepartmentKey(grp.Name)
-						if g == to {
-							break
-						}
-						if relayedBy(comments, RelayLead(p, g)) {
-							v = g
-							break
-						}
-					}
-				}
-				item, isOpen, ok := b.issueItem(x, a.why)
-				if h, isH := HandoffOf(p, x, comments); isH && h.From == a.from {
-					// A handoff draws on the route it took, forwarded or not.
-					v, item.State, item.Route = h.Via, h.Word, RouteNames(p, ParseRoute(x.Field(HandoffRouteField)))
-				}
-				if ok {
-					b.add(a.from, to, Request, v, item, isOpen)
-				}
-			}
-		}
+		to := BoxOf(in.Project, x)
+		b.dependencyEdges(x, to, bySlug)
+		b.requestEdges(x, to, ceo)
 	}
-
-	// Outputs: an output's making issue linked from another box's issue, or
-	// a recorded use.
 	for _, o := range in.Outputs {
-		if o.State == outputs.StateRejected {
-			continue
-		}
-		from := o.Department
-		if from == "" {
-			continue
-		}
-		if maker := strings.ToLower(strings.TrimSpace(o.Issue)); maker != "" {
-			for _, x := range in.Issues {
-				if !linksTo(x, maker, in.Decisions) {
-					continue
-				}
-				if item, isOpen, ok := b.issueItem(x, "links to "+o.Issue+", which made "+o.Title); ok {
-					item.Output = o.ID
-					b.add(from, BoxOf(p, x), Output, "", item, isOpen)
-				}
-			}
-		}
-		for _, u := range o.Uses {
-			to, item := "", Item{Output: o.ID, Title: o.Title, Why: "used " + u.Date.Format("2006-01-02")}
-			if u.By != "" {
-				item.Why += " · recorded by " + u.By
-			}
-			if x := bySlug[strings.ToLower(u.For)]; x != nil {
-				to, item.Slug, item.Status = BoxOf(p, x), x.Slug, x.Status
-			} else {
-				to = ResolveBox(p, u.For)
-			}
-			b.add(from, to, Output, "", item, in.Now.Sub(u.Date) <= ClosedWindow)
-		}
+		b.outputEdges(o, bySlug)
 	}
-
 	out := make([]Edge, 0, len(b.edges))
 	for _, e := range b.edges {
 		if len(e.Open)+len(e.Closed) > 0 {
 			out = append(out, *e)
 		}
 	}
+	sortEdges(out)
+	return out
+}
+
+// dependencyEdges adds x's dependencies: x, in box to, waits on an open
+// issue in another box.
+func (b *builder) dependencyEdges(x *tracker.Issue, to string, bySlug map[string]*tracker.Issue) {
+	p := b.in.Project
+	deps := map[string]string{}
+	var order []string
+	for _, slug := range tracker.DependsOn(x) {
+		if _, ok := deps[slug]; !ok {
+			deps[slug], order = "depends_on "+slug, append(order, slug)
+		}
+	}
+	for _, raw := range tracker.BlockedOn(x) {
+		slug := strings.ToLower(strings.TrimPrefix(raw, "#"))
+		if _, ok := deps[slug]; !ok {
+			deps[slug], order = "blocked_on "+slug, append(order, slug)
+		}
+	}
+	for _, slug := range order {
+		y := bySlug[slug]
+		if y == nil || p.IssueClosed(y) {
+			continue
+		}
+		if item, isOpen, ok := b.issueItem(x, deps[slug]); ok {
+			b.add(BoxOf(p, y), to, Dependency, "", item, isOpen)
+		}
+	}
+}
+
+// ask is one request on an issue: the box it came from and why.
+type ask struct{ from, why string }
+
+// asksOf is x's requests: asked for by another box, or decided on another
+// box's issue.
+func (b *builder) asksOf(x *tracker.Issue) []ask {
+	p := b.in.Project
+	var asks []ask
+	if who := strings.TrimSpace(x.Field(RequestedByField)); who != "" {
+		if from := ResolveBox(p, who); from != "" {
+			asks = append(asks, ask{from, "requested_by: " + BoxName(p, from)})
+		}
+	}
+	if b.in.Decisions != nil {
+		for _, e := range b.in.Decisions.Cited(x.Slug) {
+			if e.Issue != nil && e.Issue != x {
+				asks = append(asks, ask{BoxOf(p, e.Issue), "cites " + e.Ref})
+			}
+		}
+	}
+	return asks
+}
+
+// requestEdges adds x's requests (asksOf), each drawn via the lead that
+// relayed it, if any.
+func (b *builder) requestEdges(x *tracker.Issue, to, ceo string) {
+	asks := b.asksOf(x)
+	if len(asks) == 0 {
+		return
+	}
+	p := b.in.Project
+	var comments []tracker.Comment
+	if b.in.Comments != nil {
+		comments = b.in.Comments(x)
+	}
+	byCEO := relayedBy(comments, ceo)
+	for _, a := range asks {
+		v := ""
+		switch {
+		case a.from == HQ:
+		case byCEO:
+			v = HQ
+		default:
+			v = relayGroup(p, a.from, to, comments)
+		}
+		item, isOpen, ok := b.issueItem(x, a.why)
+		if h, isH := HandoffOf(p, x, comments); isH && h.From == a.from {
+			// A handoff draws on the route it took, forwarded or not.
+			v, item.State, item.Route = h.Via, h.Word, RouteNames(p, ParseRoute(x.Field(HandoffRouteField)))
+		}
+		if ok {
+			b.add(a.from, to, Request, v, item, isOpen)
+		}
+	}
+}
+
+// relayGroup is the group whose lead forwarded a request of one of its
+// departments (from): a group up the chain, below the target to when the
+// target is a group above the asker. "" when none relayed it.
+func relayGroup(p *tracker.Project, from, to string, comments []tracker.Comment) string {
+	for _, grp := range p.Ancestors(from) {
+		g := tracker.DepartmentKey(grp.Name)
+		if g == to {
+			return ""
+		}
+		if relayedBy(comments, RelayLead(p, g)) {
+			return g
+		}
+	}
+	return ""
+}
+
+// outputEdges adds o's edges: its making issue linked from another box's
+// issue, or a recorded use.
+func (b *builder) outputEdges(o *outputs.Output, bySlug map[string]*tracker.Issue) {
+	p := b.in.Project
+	if o.State == outputs.StateRejected || o.Department == "" {
+		return
+	}
+	from := o.Department
+	if maker := strings.ToLower(strings.TrimSpace(o.Issue)); maker != "" {
+		for _, x := range b.in.Issues {
+			if !linksTo(x, maker, b.in.Decisions) {
+				continue
+			}
+			if item, isOpen, ok := b.issueItem(x, "links to "+o.Issue+", which made "+o.Title); ok {
+				item.Output = o.ID
+				b.add(from, BoxOf(p, x), Output, "", item, isOpen)
+			}
+		}
+	}
+	for _, u := range o.Uses {
+		to, item := "", Item{Output: o.ID, Title: o.Title, Why: "used " + u.Date.Format("2006-01-02")}
+		if u.By != "" {
+			item.Why += " · recorded by " + u.By
+		}
+		if x := bySlug[strings.ToLower(u.For)]; x != nil {
+			to, item.Slug, item.Status = BoxOf(p, x), x.Slug, x.Status
+		} else {
+			to = ResolveBox(p, u.For)
+		}
+		b.add(from, to, Output, "", item, b.in.Now.Sub(u.Date) <= ClosedWindow)
+	}
+}
+
+// sortEdges puts the edges with most open items first, then by from, to,
+// kind (request, output, dependency) and via.
+func sortEdges(out []Edge) {
 	rank := map[string]int{Request: 0, Output: 1, Dependency: 2}
 	sort.Slice(out, func(i, j int) bool {
 		a, c := out[i], out[j]
@@ -343,7 +374,6 @@ func Derive(in Input) []Edge {
 		}
 		return a.Via < c.Via
 	})
-	return out
 }
 
 // linksTo reports whether issue depends on, is blocked on or cites a

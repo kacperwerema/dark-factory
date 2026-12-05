@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"strings"
 	"time"
@@ -84,11 +85,8 @@ func runOwnerStepAdd(ctx *Context, args []string) error {
 	bodyFile := fs.String("body-file", "", "read the body from a file (or - for stdin)")
 	repeat := fs.String("repeat", "", "open again N days after each tick: Nd or Nw")
 	issueFlag := fs.String("issue", "", "the issue the step belongs to")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(0)); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return unexpectedArgError(fs, fs.Arg(0))
 	}
 	text, err := resolveBodyInput(ctx, *body, flagWasSet(fs, "body"), *bodyFile, flagWasSet(fs, "body-file"))
 	if err != nil {
@@ -197,11 +195,8 @@ func ownerStepState(s ownerstep.Step, now time.Time) string {
 func runOwnerStepList(ctx *Context, args []string) error {
 	fs := newFlagSet("owner-step list", ctx)
 	all := fs.Bool("all", false, "also done and dropped steps")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(0)); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return unexpectedArgError(fs, fs.Arg(0))
 	}
 	evs, err := ownerstep.Read(ctx.Project.IssueDir)
 	if err != nil {
@@ -247,14 +242,13 @@ func runOwnerStepList(ctx *Context, args []string) error {
 	return nil
 }
 
+// oneStepID is the count check of a done or drop: one step id.
+func oneStepID(verb string) argCount {
+	return exactArgs(1, &usageError{msg: fmt.Sprintf("owner-step %s needs one step id (issue-cli owner-step list)\n\n%s", verb, ownerStepUsage)})
+}
+
 // ownerStepArg is the one id a done or drop names, and the steps.
-func ownerStepArg(ctx *Context, fs interface {
-	NArg() int
-	Arg(int) string
-}, verb string) (*ownerstep.Step, []ownerstep.Step, error) {
-	if fs.NArg() != 1 {
-		return nil, nil, &usageError{msg: fmt.Sprintf("owner-step %s needs one step id (issue-cli owner-step list)\n\n%s", verb, ownerStepUsage)}
-	}
+func ownerStepArg(ctx *Context, fs *flag.FlagSet, verb string) (*ownerstep.Step, []ownerstep.Step, error) {
 	evs, err := ownerstep.Read(ctx.Project.IssueDir)
 	if err != nil {
 		return nil, nil, err
@@ -278,7 +272,7 @@ func ownerStepArg(ctx *Context, fs interface {
 func runOwnerStepDone(ctx *Context, args []string) error {
 	fs := newFlagSet("owner-step done", ctx)
 	quote := fs.String("quote", "", "a lead: the owner's own words saying it is done")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, oneStepID("done")); err != nil {
 		return err
 	}
 	s, _, err := ownerStepArg(ctx, fs, "done")
@@ -327,7 +321,7 @@ func runOwnerStepDone(ctx *Context, args []string) error {
 func runOwnerStepDrop(ctx *Context, args []string) error {
 	fs := newFlagSet("owner-step drop", ctx)
 	why := fs.String("why", "", "why the step is no longer needed")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, oneStepID("drop")); err != nil {
 		return err
 	}
 	s, _, err := ownerStepArg(ctx, fs, "drop")

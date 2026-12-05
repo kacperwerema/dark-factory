@@ -177,15 +177,17 @@ type PostMortem struct {
 
 // PostMortemRow is one issue's newest post-mortem.
 type PostMortemRow struct {
-	Issue     string    `json:"issue"`
-	Title     string    `json:"title"`
-	Date      time.Time `json:"date"`
-	File      string    `json:"file"`
-	Proposed  int       `json:"proposed"`
-	Applied   int       `json:"applied"`
-	Refused   int       `json:"refused"`
-	Overtaken int       `json:"overtaken"`
-	Waiting   int       `json:"waiting"`
+	Issue    string    `json:"issue"`
+	Title    string    `json:"title"`
+	Date     time.Time `json:"date"`
+	File     string    `json:"file"`
+	Proposed int       `json:"proposed"`
+	Applied  int       `json:"applied"`
+	Refused  int       `json:"refused"`
+	// Defaulted is how many of Refused the default refused, unjudged.
+	Defaulted int `json:"defaulted"`
+	Overtaken int `json:"overtaken"`
+	Waiting   int `json:"waiting"`
 }
 
 // PostMortemTotals adds the post-mortems up.
@@ -194,6 +196,7 @@ type PostMortemTotals struct {
 	Proposed    int `json:"proposed"`
 	Applied     int `json:"applied"`
 	Refused     int `json:"refused"`
+	Defaulted   int `json:"defaulted"`
 	Overtaken   int `json:"overtaken"`
 	Waiting     int `json:"waiting"`
 }
@@ -480,6 +483,9 @@ func gatherPostMortems(in In) PostMortem {
 				row.Applied++
 			case a.Refused != "":
 				row.Refused++
+				if a.DefaultTag() != "" {
+					row.Defaulted++
+				}
 			case a.Overtaken != "":
 				row.Overtaken++
 			default:
@@ -492,6 +498,7 @@ func gatherPostMortems(in In) PostMortem {
 		t.Proposed += row.Proposed
 		t.Applied += row.Applied
 		t.Refused += row.Refused
+		t.Defaulted += row.Defaulted
 		t.Overtaken += row.Overtaken
 		t.Waiting += row.Waiting
 	}

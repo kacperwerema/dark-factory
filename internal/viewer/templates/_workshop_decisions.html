@@ -7,6 +7,8 @@ decisions_wb.go, styles in static/workshop-decisions.css ("L2: decisions log").
   wb/search-bar      a GET search box with filter pills    data: WbSearchBar
   wb/filter-pill     a filter as a link                    data: WbFilterPill
   wb/day-label       a day across the log                  data: string
+  wb/decision-day    a day: its cards, its fold (one line when no card is drawn)  data: WbDecisionDay
+  wb/decision-fold   a day's cards not drawn, as a link    data: WbDecisionFold
   wb/decision-thread one issue's decisions on a day        data: WbDecisionThread
   wb/decision-row    one D-n line                          data: WbDecisionRow
   wb/you-quote       the owner's words, with the YOU face  data: string
@@ -86,6 +88,16 @@ decisions_wb.go, styles in static/workshop-decisions.css ("L2: decisions log").
     <ol class="wb-thread-rows">{{range .Rows}}{{template "wb/decision-row" .}}{{end}}</ol>
 </article>
 {{end}}
+
+{{define "wb/decision-day"}}
+<section class="wb-decday" id="day-{{.Key}}" data-day="{{.Key}}">
+    {{if .Threads}}{{template "wb/day-label" .Label}}{{end}}
+    {{range .Threads}}{{template "wb/decision-thread" .}}{{end}}
+    {{with .Fold}}{{template "wb/decision-fold" .}}{{end}}
+</section>
+{{end}}
+
+{{define "wb/decision-fold"}}<a class="wb-decfold" href="{{.URL}}" data-day-part="{{.PartURL}}" data-testid="decisions.fold.{{.Key}}"><b>{{if .Rest}}The rest of {{end}}{{.Label}}</b><span>{{plural .Issues "issue" "issues"}} · {{plural .Decisions "decision" "decisions"}}{{if .Waiting}} · {{.Waiting}} to confirm{{end}}</span><i>Open</i></a>{{end}}
 
 {{define "wb/bars"}}
 <div class="wb-bars" data-testid="bars.{{.Key}}">

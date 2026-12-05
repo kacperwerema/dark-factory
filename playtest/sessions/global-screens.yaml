@@ -24,15 +24,14 @@ steps:
       - wait_for: updates_overview.page
     checks:
       - url: { contains: "/updates" }
-      - visible: [updates_overview.tally, updates_overview.card.harbor, updates_overview.classic]
+      - visible: [updates_overview.tally, updates_overview.card.harbor]
       - text_equals: { target: updates_overview.tally.projects, text: "1 project" }
       - text_equals: { target: updates_overview.card.harbor.state, text: behind }
       - text_contains: { target: updates_overview.card.harbor.template, text: development@v0.36.0 }
       - text_equals: { target: updates_overview.card.harbor.open, text: "Open its updates" }
-      - absent: updates.overview
 
   - id: TP5
-    title: Open its updates goes to Harbor's Updates; Classic view keeps the old table
+    title: Open its updates goes to Harbor's Updates; the old ?classic=1 link opens the same overview
     proves: [AC1, AC2]
     setup:
       - open: /updates
@@ -40,13 +39,9 @@ steps:
       - click: updates_overview.card.harbor.open
       - wait_for: upd.delivery
       - check: { url: { contains: "/p/harbor/updates" } }
-      - open: /updates
-      - click: updates_overview.classic
-      - wait_for: updates.overview
+      - open: /updates?classic=1
     checks:
-      - url: { contains: "classic=1" }
-      - visible: [updates.overview.stats, updates.overview.row]
-      - absent: updates_overview.page
+      - visible: [updates_overview.page, updates_overview.card.harbor]
 
   - id: TP6
     title: All CEOs and Needs you open from the map as Workshop Board pages

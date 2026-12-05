@@ -295,8 +295,11 @@ func TestReelBriefCarriesSourceMediaAndPronunciation(t *testing.T) {
 	body, _ := os.ReadFile(path)
 	writeDeptFile(t, path, strings.Replace(string(body), "status: \"brief\"", "status: \"render\"", 1))
 	at = brief()
-	for _, want := range []string{"Brand pronunciation: listen to the brand and product names in the first take of each voice", "reels/pronunciation.md, one line per voice placement", "only into the TTS text"} {
+	for _, want := range []string{"Brand pronunciation: listen to the brand and product names in the first take of each voice", "voice.pronunciation in departments/brand.yaml, one entry per word and voice placement", "only into the TTS text"} {
 		assertContains(t, at, want)
+	}
+	if strings.Contains(at, "reels/pronunciation.md") {
+		t.Errorf("the render briefing still names reels/pronunciation.md:\n%s", at)
 	}
 }
 

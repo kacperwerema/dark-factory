@@ -1,7 +1,6 @@
 package viewer
 
 import (
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -29,7 +28,7 @@ import (
 // release tag yet ("v0.58.1"), "" for none. A var so tests don't run git.
 var gitPatchCut = func(root string) string {
 	return refsKept(root, []string{"patch-cut"}, func() string {
-		out, err := exec.Command("git", "-C", root, "tag", "-l", "v*").Output()
+		out, err := gitRead("-C", root, "tag", "-l", "v*")
 		if err != nil {
 			return ""
 		}
@@ -62,7 +61,7 @@ func newestPatchCut(tags []string) string {
 // gitBranchFile is path's contents at branch. A var so tests don't run git.
 var gitBranchFile = func(root, branch, path string) string {
 	return refsKept(root, []string{"show", branch, path}, func() string {
-		out, err := exec.Command("git", "-C", root, "show", branch+":"+path).Output()
+		out, err := gitRead("-C", root, "show", branch+":"+path)
 		if err != nil {
 			return ""
 		}
@@ -73,7 +72,7 @@ var gitBranchFile = func(root, branch, path string) string {
 // gitTip is ref's commit, "" when git fails. A var so tests don't run git.
 var gitTip = func(root, ref string) string {
 	return refsKept(root, []string{"tip", ref}, func() string {
-		out, err := exec.Command("git", "-C", root, "rev-parse", "-q", "--verify", ref+"^{commit}").Output()
+		out, err := gitRead("-C", root, "rev-parse", "-q", "--verify", ref+"^{commit}")
 		if err != nil {
 			return ""
 		}
@@ -128,6 +127,7 @@ func buildPatchRow(proj *tracker.Project, wf *tracker.WorkflowConfig, changelog 
 		ms.Checks = append(ms.Checks, c)
 	}
 	ms.NoRefs = gitNoRefs(root, branch, changelog)
+	ms.StrayChecks = gitStrayChecks(root, branch)
 	ms.addCandidate(root, branch, changelog)
 	return ms
 }

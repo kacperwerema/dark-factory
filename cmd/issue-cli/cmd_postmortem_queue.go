@@ -147,7 +147,7 @@ func runPostmortemListGrouped(ctx *Context) error {
 	fmt.Fprintf(w, "%d open action(s) of %d post-mortem(s) need %d answer(s): %d group(s) of %d copies, %d alone; %d fixed already need none.\n",
 		q.Open, q.Posts, q.Rows, groups, copies, alone, len(q.Fixed))
 	if q.Open > 0 {
-		fmt.Fprintf(w, "The owner answers them, one answer per row, on %s\n", q.URL)
+		fmt.Fprintf(w, "The owner answers them, one answer per row, or refuses all by default (owner only, undoable), on %s\n", q.URL)
 		fmt.Fprintf(w, "An action an issue or a commit fixes: %s\n", tracker.InjectProject(ctx.Project, "issue-cli postmortem fixed <file>#A<n> --by <slug|sha> [--copies]"))
 	}
 	return nil

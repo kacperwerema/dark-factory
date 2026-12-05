@@ -1,0 +1,31 @@
+session: station-tabs
+issue: ui/station-timeline-and-evidence-tabs-gaps-g77-g78
+title: The station's Timeline and Evidence tabs - the strip on every tab, no classic link, no sideways scroll at phone width
+scenario: timeline
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP4
+    title: Station → Timeline → Evidence → Station by the strip; none of the two tabs links to a classic page
+    proves: [AC1, AC2]
+    setup:
+      - open: /p/{project}/issue/ui/timeline-demo
+      - click: station.tab.timeline
+      - wait_for: timeline.tab
+      - check: { visible: [station.title, station.belt, station.tabs, timeline.bar] }
+      - check: { absent: nav.sidebar }
+      - click: station.tab.evidence
+      - wait_for: evidence.tab
+      - check: { visible: [station.title, station.belt, station.tabs, evidence.verdict] }
+      - check: { absent: nav.sidebar }
+      - click: station.tab.station
+      - wait_for: station.move
+    checks:
+      - selected: station.tab.station
+      - visible: [station.tabs, station.timeline]
+      - size: { target: station.tab.timeline, min_height: 36 }
+      - http: { path: "/p/{project}/issue/ui/timeline-demo?classic=1", contains: 'aria-current="page" data-testid="station.tab.station"' }

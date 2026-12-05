@@ -29,7 +29,7 @@ const connectorHint = "run it through issue-cli connector exec sales/payments --
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
-// client runs payment, provider and refund against a running kit and prints
+// client runs payment, subscription, provider and refund against a running kit and prints
 // its JSON answer.
 func client(args []string, stdout, stderr io.Writer) int {
 	name := args[0]
@@ -65,7 +65,7 @@ func client(args []string, stdout, stderr io.Writer) int {
 		want = 0
 	}
 	if len(pos) != want {
-		fmt.Fprintf(stderr, "payments-kit %s: wants %s\n", name, map[string]string{"payment": "<payment-id>", "refund": "<payment-id>", "provider": "no arguments"}[name])
+		fmt.Fprintf(stderr, "payments-kit %s: wants %s\n", name, map[string]string{"payment": "<payment-id>", "subscription": "<subscription-id>", "refund": "<payment-id>", "provider": "no arguments"}[name])
 		return 2
 	}
 	tok := os.Getenv(envToken)
@@ -78,6 +78,8 @@ func client(args []string, stdout, stderr io.Writer) int {
 	switch name {
 	case "payment":
 		method, path = "GET", "/v1/payments/"+url.PathEscape(pos[0])
+	case "subscription":
+		method, path = "GET", "/v1/subscriptions/"+url.PathEscape(pos[0])
 	case "provider":
 		method, path = "GET", "/v1/provider"
 	case "refund":

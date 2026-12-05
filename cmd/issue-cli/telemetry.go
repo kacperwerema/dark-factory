@@ -296,7 +296,10 @@ func classifyError(inv *invocation, err error) (class, unknown string) {
 		if ue.flag != "" {
 			return telemetry.ErrUnknownFlag, trunc(ue.flag)
 		}
-		return telemetry.ErrFlagParse, ""
+		if ue.parse {
+			return telemetry.ErrFlagParse, ""
+		}
+		return telemetry.ErrUsage, ""
 	}
 	if rest, ok := strings.CutPrefix(firstLine, "unknown topic: "); ok {
 		return telemetry.ErrUnknownTopic, trunc(rest)

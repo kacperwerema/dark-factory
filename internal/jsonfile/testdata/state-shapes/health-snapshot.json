@@ -1,0 +1,33 @@
+{
+  "file": ".health/snapshots/<time>.json",
+  "type": "health.Snapshot",
+  "keys": {
+    ".": "object",
+    "families": "object",
+    "families.*": "object",
+    "families.*.error": "string",
+    "families.*.hint": "string",
+    "families.*.metrics": "number",
+    "families.*.ms": "number",
+    "families.*.warnings": "array",
+    "families.*.warnings[]": "string",
+    "metrics": "array",
+    "metrics[]": "object",
+    "metrics[].band": "object",
+    "metrics[].band.unit": "string",
+    "metrics[].group": "string",
+    "metrics[].id": "string",
+    "metrics[].labels": "object",
+    "metrics[].labels.*": "string",
+    "metrics[].metric": "string",
+    "metrics[].name": "string",
+    "metrics[].value": "number",
+    "run": "object",
+    "run.branch": "string",
+    "run.commit": "string",
+    "run.date": "string",
+    "run.duration_ms": "number",
+    "run.project": "string",
+    "run.trigger": "string"
+  }
+}

@@ -1,0 +1,38 @@
+session: hall-ci
+issue: pslughallci-and-leads-have-a-playtest-session-of-their-own
+title: The hall's CI scanner opened (/p/<slug>/hall/ci) - red with its failing test and log, then green, and its link to every run
+scenario: local-ci
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP1
+    title: A red run shows on the CI page with its failing test, the log tail and what landed; once green the red parts go and the Status link has the runs and the red log
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/hall/ci
+      - wait_for: { http: { path: "/p/{project}/status.md", contains: "- Local CI: main green at" }, ms: 30000 }
+      # An agent ships a break: the run on main goes red.
+      - tmux: [new-session, -d, -s, land, -c, "{dir}", "git merge -q --ff-only work/ui/route-planner-panel"]
+      - wait_for: { http: { path: "/p/{project}/status.md", contains: "- Local CI: main red since" }, ms: 30000 }
+      - reload: true
+      - check: { visible: [hall.part.ci, hall.part.ci.run, hall.part.ci.merged, hall.part.ci.failing, hall.part.ci.log] }
+      - check: { text_contains: { target: hall.part.ci, text: "Red on" } }
+      - check: { text_contains: { target: hall.part.ci.failing, text: "TestRoutePlanner" } }
+      - check: { text_contains: { target: hall.part.ci.run, text: "sh check.sh" } }
+      - check: { text_contains: { target: hall.part.ci.merged, text: "ui/route-planner-panel" } }
+      # The fix lands: the next run is green.
+      - tmux: [new-session, -d, -s, fix, -c, "{dir}", "git rm -q broken.txt && GIT_AUTHOR_DATE=2026-10-31T10:00:00Z GIT_COMMITTER_DATE=2026-10-31T10:00:00Z git -c user.name=agent -c user.email=agent@test commit -q -m 'Fix the route planner'"]
+      - wait_for: { http: { path: "/p/{project}/status.md", contains: "- Local CI: main green at" }, ms: 30000 }
+      - reload: true
+      - check: { text_contains: { target: hall.part.ci, text: "green on" } }
+      - check: { absent: [hall.part.ci.failing, hall.part.ci.log] }
+      - click: hall.part.ci.status_link
+    checks:
+      - url: { contains: "/status" }
+      - count: { pattern: status.ci.run.*, min: 3 }
+      - visible: [status.ci.lastred, status.ci.lastred.link]
+      - text_contains: { target: status.ci.lastred.link, text: "red at " }

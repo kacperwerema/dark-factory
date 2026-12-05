@@ -1,0 +1,30 @@
+{
+  "date": "s1",
+  "score": 2,
+  "assessment": "s3",
+  "recommendations": [
+    {
+      "id": "s4",
+      "kind": "s5",
+      "title": "s6",
+      "evidence": [
+        {
+          "metric": "s7",
+          "path": "s8",
+          "lines": "s9",
+          "shows": "s10"
+        }
+      ],
+      "effort": "s11",
+      "expected_effect": "s12",
+      "state": "s13",
+      "issue": "s14",
+      "reason": "s15",
+      "decided": "s16"
+    }
+  ],
+  "reviewer": "s17",
+  "model": "s18",
+  "snapshot": "s19",
+  "derived": 20.5
+}

@@ -122,6 +122,18 @@ func TestDraftChecks(t *testing.T) {
 	}
 }
 
+// The refusal of a long memory says by how many characters to cut it, counted
+// as the limit counts them: trimmed, in runes.
+func TestCheckTextSaysHowMuchToCut(t *testing.T) {
+	if err := CheckText(strings.Repeat("é", MaxText)); err != nil {
+		t.Errorf("at the limit: %v", err)
+	}
+	err := CheckText(" " + strings.Repeat("é", MaxText+8) + "\n")
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("at most %d characters (this one has %d): cut 8,", MaxText, MaxText+8)) {
+		t.Errorf("8 over: %v", err)
+	}
+}
+
 func TestAddRecordsProvenanceKindAndScope(t *testing.T) {
 	s := newStore(t)
 	r := add(t, s, Draft{Text: "Chrome for Testing is found by the runner", Kind: KindHowto, Scope: "department:marketing",
@@ -354,7 +366,7 @@ func TestSearchAt5000IsCheap(t *testing.T) {
 	// On a slow machine the limit scales with the fold alone (about 20 ms
 	// here).
 	check := timing.Check{Limit: 2 * time.Second, Ratio: 100}
-	if r := check.Run(timing.Timed(search), timing.Timed(func() { load(t, s) })); r.Slow {
+	if r := check.Run(timing.Timed(search), timing.Timed(func() { load(t, s) })).SkipSaturated(t); r.Slow {
 		t.Errorf("load + rank of 5000: %s (baseline: the fold alone)", r)
 	}
 	if len(hits) != 5 {

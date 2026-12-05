@@ -99,17 +99,17 @@ func TestEmptyBranchIsNotOnMain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if sha, ok := issueWorkOnMain(root, "", issue); ok {
+	if sha, ok := issueWorkOnMain(readWorkRefs(root, ""), issue); ok {
 		t.Errorf("queue blocker: empty branch on main at %s", sha)
 	}
-	if _, where := queueBranchSHA(root, "base", "", base); where != branchEmpty {
+	if _, where := queueBranchSHA(readWorkRefs(root, ""), "base", base); where != branchEmpty {
 		t.Errorf("queue done: where = %d, want branchEmpty", where)
 	}
 	if sha, note := queueShipSHA(root, "base", "", base); sha != "" || note != "" {
 		t.Errorf("queue ship sha = %q, note %q; want neither", sha, note)
 	}
 	// Without the base the old answer stands: main contains it.
-	if _, where := queueBranchSHA(root, "base", "", ""); where != branchOnMain {
+	if _, where := queueBranchSHA(readWorkRefs(root, ""), "base", ""); where != branchOnMain {
 		t.Errorf("no base known: where = %d, want branchOnMain", where)
 	}
 

@@ -1,0 +1,23 @@
+{
+  "command": "deploy (three green steps)",
+  "keys": {
+    ".": "object",
+    "by": "string",
+    "finished": "string",
+    "id": "string",
+    "log": "string",
+    "sha": "string",
+    "started": "string",
+    "state": "string",
+    "steps": "array",
+    "steps[]": "object",
+    "steps[].exit": "number",
+    "steps[].name": "string",
+    "steps[].probe": "string",
+    "steps[].probe_exit": "number",
+    "steps[].run": "string",
+    "steps[].seconds": "number",
+    "steps[].started": "string",
+    "steps[].state": "string"
+  }
+}

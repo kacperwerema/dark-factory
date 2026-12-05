@@ -94,3 +94,22 @@ func TestHealthPrintsWhatIsPastItsBound(t *testing.T) {
 		}
 	}
 }
+
+// TestLeadTickSaysViewerFragmentation: the engine's tick names the
+// viewer's live heap beside its RSS and says fragmentation when the heap
+// stayed flat (a stand-in reading).
+func TestLeadTickSaysViewerFragmentation(t *testing.T) {
+	stubLong(t, leaks.LongReport{Grown: []leaks.Growth{
+		{Name: "issue-viewer", FromMB: 248, ToMB: 511, FromHeapMB: 61, ToHeapMB: 64, Since: time.Date(2026, 11, 25, 21, 30, 0, 0, time.Local)},
+	}})
+	engine := &tracker.Project{Slug: "dark-factory", WorkDir: t.TempDir()}
+	os.MkdirAll(filepath.Join(engine.WorkDir, "cmd", "issue-viewer"), 0o755)
+	ctx, _, _ := newTestContext(engine, false)
+	var b strings.Builder
+	tk := &leadTicker{w: &b, seen: map[string]time.Time{}, now: time.Date(2026, 11, 26, 22, 0, 0, 0, time.Local)}
+	leadTickLong(ctx, tk)
+	want := "⚠ memory: issue-viewer grew 248 → 511 MB since 11-25 21:30, live heap 61 → 64 MB: fragmentation or the GC's heap goal, not live data: restart it: issue-cli viewer restart"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("tick lacks %q:\n%s", want, b.String())
+	}
+}

@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/recent"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
@@ -133,7 +135,7 @@ func MergedInto(root, wt string) string {
 	if _, err := tracker.GitCached(root, "merge-base", "--is-ancestor", head, mainSha); err != nil {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", wt, "status", "--porcelain").Output()
+	out, err := boundedOutput("git", "-C", wt, "status", "--porcelain")
 	if err != nil || strings.TrimSpace(string(out)) != "" {
 		return ""
 	}
@@ -151,7 +153,7 @@ func worktreeHead(root, wt string) string {
 			}
 		}
 	}
-	out, err := exec.Command("git", "-C", wt, "rev-parse", "--verify", "--quiet", "HEAD").Output()
+	out, err := boundedOutput("git", "-C", wt, "rev-parse", "--verify", "--quiet", "HEAD")
 	if err != nil {
 		return ""
 	}
@@ -218,7 +220,7 @@ func findBash(candidates []string) (string, error) {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}
-		out, err := exec.Command(p, "-c", `echo "${BASH_VERSINFO[0]}"`).Output()
+		out, err := boundedOutput(p, "-c", `echo "${BASH_VERSINFO[0]}"`)
 		if err != nil {
 			continue
 		}
@@ -236,16 +238,31 @@ func findBash(candidates []string) (string, error) {
 }
 
 // MachineRunPassed reads the newest machine run record of the script name
-// under root: ran is false when there is none, ok when no step failed in it
-// (steps needing the owner's eyes, or skipped, are not failures).
+// under root: ran is false when there is none, ok when it has at least one
+// step, no step failed in it (steps needing the owner's eyes, or skipped,
+// are not failures) and its result: line, when it has one, says pass. A
+// record with no step lines checked nothing; one whose result is fail ended
+// before summary or ran no steps (lib 7 on).
 func MachineRunPassed(root, name string) (ok, ran bool) {
-	steps, ran := machineRunSteps(root, name)
+	rec, ran := newestMachineRun(root, name)
+	if !ran {
+		return false, false
+	}
+	steps := recordSteps(rec)
+	if len(steps) == 0 {
+		return false, true
+	}
 	for _, st := range steps {
 		if st.Verdict == "fail" {
 			return false, true
 		}
 	}
-	return ran, ran
+	for _, line := range strings.Split(rec, "\n") {
+		if v, found := strings.CutPrefix(line, "result:"); found && strings.TrimSpace(v) != "pass" {
+			return false, true
+		}
+	}
+	return true, true
 }
 
 // RunStep is one step line of a run record.
@@ -274,16 +291,32 @@ func MachineRunOwnerSteps(root, name string) []RunStep {
 // machineRunSteps reads the step lines of the newest machine run record
 // ("step <id> <verdict> boxes=<a,b> note=…"); ran is false when there is none.
 func machineRunSteps(root, name string) (steps []RunStep, ran bool) {
+	rec, ran := newestMachineRun(root, name)
+	if !ran {
+		return nil, false
+	}
+	return recordSteps(rec), true
+}
+
+// newestMachineRun is the text of the newest machine run record of the
+// script name under root; ran is false when there is none. An unreadable
+// record reads as one failing step.
+func newestMachineRun(root, name string) (rec string, ran bool) {
 	runs, _ := filepath.Glob(filepath.Join(root, RecordDir, name, "*-machine.txt"))
 	if len(runs) == 0 {
-		return nil, false
+		return "", false
 	}
 	sort.Strings(runs)
 	data, err := os.ReadFile(runs[len(runs)-1])
 	if err != nil {
-		return []RunStep{{Verdict: "fail"}}, true
+		return "step ? fail note=unreadable record\n", true
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	return string(data), true
+}
+
+// recordSteps reads a record's step lines.
+func recordSteps(rec string) (steps []RunStep) {
+	for _, line := range strings.Split(rec, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 3 || f[0] != "step" {
 			continue
@@ -303,5 +336,57 @@ func machineRunSteps(root, name string) (steps []RunStep, ran bool) {
 		}
 		steps = append(steps, st)
 	}
-	return steps, true
+	return steps
+}
+
+// SettleMachineRun makes the newest machine run record of the script name
+// under root say how the run that started at start and exited with code
+// went, so the human-testing gate (MachineRunPassed) can't read an older
+// record as this run's: when the script wrote no machine record after it
+// started, or exited non-zero over a passing one, it writes a failing record
+// itself and returns why. A stop (exit 130) is no verdict: nothing is written.
+func SettleMachineRun(root, name string, start time.Time, code int) (why string) {
+	if code == 130 {
+		return ""
+	}
+	dir := filepath.Join(root, RecordDir, name)
+	runs, _ := filepath.Glob(filepath.Join(dir, "*-machine.txt"))
+	sort.Strings(runs)
+	fresh := false
+	if len(runs) > 0 {
+		if fi, err := os.Stat(runs[len(runs)-1]); err == nil && !fi.ModTime().Before(start.Truncate(time.Second)) {
+			fresh = true
+		}
+	}
+	switch ok, _ := MachineRunPassed(root, name); {
+	case !fresh:
+		why = fmt.Sprintf("the script wrote no run record (exit %d): it never reached summary", code)
+	case code != 0 && ok:
+		why = fmt.Sprintf("the script exited %d after a passing summary", code)
+	default:
+		return ""
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return why
+	}
+	rec := fmt.Sprintf("script: %s\nmode: machine\nwritten by: issue-cli check-script\nresult: fail\nnote: %s\n", name, why)
+	_ = os.WriteFile(filepath.Join(dir, time.Now().UTC().Format("20060102T150405Z")+"-machine.txt"), []byte(rec), 0o644)
+	return why
+}
+
+// execLimit bounds one git or bash call: the viewer's checks page reads
+// a check's history on a request, as issue-cli checks does in a command.
+const execLimit = 30 * time.Second
+
+// boundedOutput is name args' stdout, killed after execLimit.
+func boundedOutput(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), execLimit)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
+// boundedRun runs name args, killed after execLimit.
+func boundedRun(name string, args ...string) error {
+	_, err := boundedOutput(name, args...)
+	return err
 }

@@ -43,13 +43,7 @@ func TestBareShell(t *testing.T) {
 	// The agent "true" exits at once: the pane is left a bare shell. Made
 	// by hand, since Start removes such a session.
 	createExited(t, proj, "exited")
-	deadline := time.Now().Add(10 * time.Second)
-	for !BareShell(Target(proj, "exited")) {
-		if time.Now().After(deadline) {
-			t.Fatal("the pane of an agent that exited is not a bare shell")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	waitBare(t, Target(proj, "exited"))
 	for i := 0; i < 5; i++ {
 		if BareShell(Target(proj, "running")) {
 			t.Fatal("a running agent's pane counts as a bare shell")
@@ -147,13 +141,7 @@ func TestStartReplacesADeadSession(t *testing.T) {
 	proj := launchProject(t)
 	createExited(t, proj, "w")
 	target := Target(proj, "w")
-	deadline := time.Now().Add(10 * time.Second)
-	for !BareShell(target) {
-		if time.Now().After(deadline) {
-			t.Fatal("no bare shell")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitBare(t, target)
 	spec := Spec{Session: "w", Prompt: "60", AgentType: "sleep", Headless: true}
 	resp := Start(proj, spec)
 	if resp.Status != "dispatched" || !strings.Contains(stepNames(resp.Steps), "Removed dead session") {
@@ -181,13 +169,25 @@ func TestPaneTail(t *testing.T) {
 	}
 }
 
-// waitBare waits for target's pane to turn into a bare shell.
+// paneWait ends a wait on a pane that never gets there. It is no guess at
+// how long a shell takes to start: an executable's first exec can wait in
+// macOS's check for over 10 s (docs/testing.md, A loaded machine), and until
+// it returns the pane runs no shell.
+const paneWait = 60 * time.Second
+
+// waitBare waits for target's pane to turn into a bare shell. A session that
+// is gone never will: that ends the wait at once.
 func waitBare(t *testing.T, target string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(paneWait)
 	for !BareShell(target) {
+		if !HasSession(target) {
+			t.Fatalf("no bare shell: the session %s is gone", target)
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("no bare shell")
+			state, err := exec.Command("tmux", "display-message", "-p", "-t", target, "pid #{pane_pid} runs #{pane_current_command}").CombinedOutput()
+			pane, _ := CapturePane(target)
+			t.Fatalf("no bare shell in %s: %s (%v), pane %q", paneWait, strings.TrimSpace(string(state)), err, pane)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -211,6 +211,16 @@ func TestRepromptRefusesABareShell(t *testing.T) {
 func assertRepromptRefused(t *testing.T, proj *tracker.Project, issue *tracker.Issue, target string) {
 	t.Helper()
 	before := settledPrompt(t, target)
+	repromptRefused(t, proj, issue, target)
+	if typed := shellInput(before, settledPane(t, target)); typed != "" {
+		t.Fatalf("something reached the shell: %q", typed)
+	}
+}
+
+// repromptRefused reprompts issue over target's bare shell and checks the
+// refusal and that the session is kept.
+func repromptRefused(t *testing.T, proj *tracker.Project, issue *tracker.Issue, target string) {
+	t.Helper()
 	resp := Reprompt(proj, issue, proj.WorkDir)
 	if resp.Status != "no-session" || len(resp.Steps) != 1 {
 		t.Fatalf("status %q\n%s", resp.Status, stepNames(resp.Steps))
@@ -220,9 +230,6 @@ func assertRepromptRefused(t *testing.T, proj *tracker.Project, issue *tracker.I
 	}
 	if !HasSession(target) {
 		t.Fatal("the refusal removed the session; a dispatch does that")
-	}
-	if typed := shellInput(before, settledPane(t, target)); typed != "" {
-		t.Fatalf("something reached the shell: %q", typed)
 	}
 }
 
@@ -248,7 +255,7 @@ func settledPrompt(t *testing.T, target string) string {
 
 func settle(t *testing.T, target string, ready func(string) bool) string {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(paneWait)
 	prev, err := CapturePane(target)
 	for {
 		if err != nil {
@@ -261,7 +268,7 @@ func settle(t *testing.T, target string, ready func(string) bool) string {
 			return cur
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the pane did not settle in 10s; last capture %q", cur)
+			t.Fatalf("the pane did not settle in %s; last capture %q", paneWait, cur)
 		}
 		prev = cur
 	}
@@ -296,41 +303,63 @@ func shellInput(before, after string) string {
 	return a
 }
 
-// slowPromptShell is a stand-in login shell ($SHELL) that counts as bare for
-// a second before it draws its prompt, as /bin/sh does for a moment under
-// load: after AgentCommand's exec it is a shell with no child and no
-// wrapper mark, sitting in a builtin read. Then it prompts for each line,
-// running none.
-func slowPromptShell(t *testing.T) string {
+// slowPromptShell is a stand-in login shell ($SHELL) that counts as bare
+// before it draws its prompt, as /bin/sh does for a moment under load: after
+// AgentCommand's exec it is a shell with no child and no wrapper mark,
+// sitting in a builtin read. It draws the prompt a second after drawPrompt
+// is called, so a test looks at the blank pane for as long as it needs. Then
+// it prompts for each line, running none.
+func slowPromptShell(t *testing.T) (path string, drawPrompt func()) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")
 	}
-	path := filepath.Join(t.TempDir(), "sh")
+	dir := t.TempDir()
+	path = filepath.Join(dir, "sh")
+	draw := filepath.Join(dir, "draw")
+	t.Setenv("SLOW_PROMPT_DRAW", draw)
 	script := "#!" + bash + `
 if [ "$1" = -lic ]; then eval "$2"; exit; fi
+until [ -e "$SLOW_PROMPT_DRAW" ]; do read -t 1 -r _; done
 read -t 1 -r _
 while :; do printf 'stand-in$ '; IFS= read -r _ || exit 0; done
 `
 	standin.Write(t, path, script)
-	return path
+	return path, func() {
+		t.Helper()
+		if err := os.WriteFile(draw, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
-// The flake TestRepromptRefusesABareShell had under load, made certain: a
-// pane counts as a bare shell before its prompt is drawn, so a capture taken
-// at once is blank and a later one is not, with nothing typed. The settled
-// capture waits for the prompt, and the refusal still holds.
+// A pane counts as a bare shell before its prompt is drawn. Reprompt refuses
+// it there already, and nothing it did is in the pane once the prompt is
+// drawn. A capture taken while it is blank is not the pane's last word (the
+// flake TestRepromptRefusesABareShell had under load): the settled capture
+// waits for the prompt, and the refusal still holds.
 func TestRepromptRefusesAShellStillDrawingItsPrompt(t *testing.T) {
 	proj := launchProject(t)
-	t.Setenv("SHELL", slowPromptShell(t))
+	sh, drawPrompt := slowPromptShell(t)
+	t.Setenv("SHELL", sh)
 	issue := &tracker.Issue{Slug: "y", Title: "Y"}
 	session := tracker.AgentSessionName(issue.Slug)
 	createExited(t, proj, session)
 	target := Target(proj, session)
 	waitBare(t, target)
-	if early, err := CapturePane(target); err != nil || len(paneInputLines(early)) != 0 {
-		t.Fatalf("the stand-in drew its prompt before it counted as bare (%v): %q", err, early)
+	blank := func(when string) {
+		t.Helper()
+		if pane, err := CapturePane(target); err != nil || len(paneInputLines(pane)) != 0 {
+			t.Fatalf("%s the pane is not blank (%v): %q", when, err, pane)
+		}
+	}
+	blank("before the prompt is drawn")
+	repromptRefused(t, proj, issue, target)
+	blank("after a refused reprompt")
+	drawPrompt()
+	if got := strings.Join(paneInputLines(settledPrompt(t, target)), "\n"); got != "stand-in$" {
+		t.Fatalf("the drawn pane holds %q, want only its prompt", got)
 	}
 	assertRepromptRefused(t, proj, issue, target)
 }
@@ -340,7 +369,9 @@ func TestRepromptRefusesAShellStillDrawingItsPrompt(t *testing.T) {
 // the stand-in shell by hand, each is caught.
 func TestShellInputSeesWhatWasTyped(t *testing.T) {
 	proj := launchProject(t)
-	t.Setenv("SHELL", slowPromptShell(t))
+	sh, drawPrompt := slowPromptShell(t)
+	t.Setenv("SHELL", sh)
+	drawPrompt()
 	session := tracker.AgentSessionName("z")
 	createExited(t, proj, session)
 	target := Target(proj, session)
@@ -363,14 +394,22 @@ func TestShellInputSeesWhatWasTyped(t *testing.T) {
 }
 
 // Snapshot.BareShell agrees with BareShell on real panes, read once for a
-// page over many agents.
+// page over many agents. Both look at a pane that is done changing: a login
+// shell counts as bare from its exec on, then reads its profile, which forks
+// (macOS's /etc/profile runs path_helper), so under load a snapshot taken
+// right after the first bare look caught the shell with a child.
 func TestSnapshotBareShell(t *testing.T) {
 	proj := launchProject(t)
 	if resp := Start(proj, Spec{Session: "running", Prompt: "60", AgentType: "sleep", Headless: true}); resp.Status != "dispatched" {
 		t.Fatalf("running: %q\n%s", resp.Status, stepNames(resp.Steps))
 	}
 	createExited(t, proj, "exited")
-	waitBare(t, Target(proj, "exited"))
+	exited := Target(proj, "exited")
+	waitBare(t, exited)
+	settledPrompt(t, exited)
+	if !BareShell(exited) {
+		t.Fatal("the exited agent's shell is not bare at its prompt")
+	}
 	s := TakeSnapshot()
 	if !s.BareShell(proj, "exited") {
 		t.Error("the exited agent's session is not a bare shell")

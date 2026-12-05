@@ -11,7 +11,7 @@ import (
 var checklistCommand = &Command{
 	Name:      "checklist",
 	ShortHelp: "Show checkbox status for an issue",
-	LongHelp:  "Print every `- [ ]` and `- [x]` line in the issue body, grouped by section, with each box's id\n(D3, AC2) and the overall checked-vs-total count. Pass the ids to 'issue-cli check <slug> <id>...'.\nA box only the owner may tick reads \"HT1 [ ] (owner's) …\" (--json: \"owner\": why); check refuses it\nand ticks the other ids of the call.",
+	LongHelp:  "Print every `- [ ]` and `- [x]` line in the issue body, grouped by section, with each box's id\n(D3, AC2) and the overall checked-vs-total count. Lines indented under a box\n(the refs of a \"Decisions in force cited:\" box) are printed under it (--json: \"more\"). Pass the ids to 'issue-cli check <slug> <id>...'.\nA box only the owner may tick reads \"HT1 [ ] (owner's) …\" (--json: \"owner\": why); check refuses it\nand ticks the other ids of the call.",
 	Run:       runChecklist,
 }
 
@@ -46,6 +46,9 @@ func runChecklist(ctx *Context, args []string) error {
 				"id":      it.ID,
 				"text":    it.Text,
 				"checked": it.Checked,
+			}
+			if it.More != "" {
+				box["more"] = it.More
 			}
 			if why := owner(it); why != "" {
 				box["owner"] = why // the owner's box: check refuses an agent

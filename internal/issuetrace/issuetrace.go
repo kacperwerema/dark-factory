@@ -76,6 +76,7 @@ func From(proj *tracker.Project, issue *tracker.Issue, src timeline.Sources, pro
 		Transitions: src.Transitions,
 		Briefings:   stats.Briefings,
 		Dispatches:  stats.Dispatches,
+		Ships:       stats.Ships,
 		Calls:       calls,
 		Messages:    msgs,
 		Statuses:    statuses,

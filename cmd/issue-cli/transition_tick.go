@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -143,7 +144,7 @@ func probeTicked(ctx *Context, issue *tracker.Issue, ids []string) (*tracker.Iss
 		return &probe, nil
 	}
 	next := tracker.CheckLines(issue.BodyRaw, lines)
-	if err := ownerTickGuard(ctx, issue)(issue.BodyRaw, next); err != nil {
+	if err := checkTickGuard(ctx, issue)(issue.BodyRaw, next); err != nil {
 		return nil, err
 	}
 	probe.BodyRaw = next
@@ -174,6 +175,7 @@ func refusalProblems(ctx *Context, base *tracker.WorkflowConfig, issue *tracker.
 		return nil, nil
 	}
 	wf.DeferOwnerProof, wf.DeferDecisionHolds, wf.KeepOwnAssignee = base.DeferOwnerProof, base.DeferDecisionHolds, base.KeepOwnAssignee
+	wf.ClaimAs = base.ClaimAs
 	wf.SkipCommandRules = true
 	problems := collectTransitionProblems(ctx, wf, issue, issue.Slug, issue.Status, to, fields)
 	problems, _ = yoloDryRun(ctx, wf, issue, issue.Status, to, problems)
@@ -210,7 +212,7 @@ func oneCallLineFor(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Iss
 	if len(ids) != len(want) {
 		return ""
 	}
-	if ownerTickGuard(ctx, issue)(issue.BodyRaw, tracker.CheckLines(issue.BodyRaw, lines)) != nil {
+	if checkTickGuard(ctx, issue)(issue.BodyRaw, tracker.CheckLines(issue.BodyRaw, lines)) != nil {
 		return ""
 	}
 	cmd := fmt.Sprintf("issue-cli transition %s --to %s", issue.Slug, shell.Quote(to))
@@ -289,15 +291,8 @@ func printOneCallLine(w io.Writer, line string) {
 
 // openCheckboxIDs are the open boxes a checkbox gate (rule) waits on.
 func openCheckboxIDs(body, rule string) []string {
-	name, arg := tracker.SplitRule(rule)
-	if name != "section_checkboxes_checked" && name != "all_checkboxes_checked" {
-		return nil
-	}
 	var ids []string
-	for _, item := range tracker.ListCheckboxes(body) {
-		if item.Checked || (name == "section_checkboxes_checked" && !strings.EqualFold(item.Section, arg)) {
-			continue
-		}
+	for _, item := range tracker.RuleOpenBoxes(rule, body) {
 		if item.ID == "" {
 			return nil // a box with no id can't be named by --check
 		}
@@ -315,6 +310,45 @@ func hasOpenBox(items []transitionChecklistItem) bool {
 		}
 	}
 	return false
+}
+
+// maxHintBoxes is how many ids the --check hint names; more and it says
+// <id>: a long list is read in the checklist above it.
+const maxHintBoxes = 6
+
+// nextMoveBoxes is the ids of the open boxes the move from issue's status to
+// next waits on that the agent ticks: not the owner's, not a criterion its
+// proof ticks.
+func nextMoveBoxes(wf *tracker.WorkflowConfig, issue *tracker.Issue, next string, owner func(tracker.CheckboxItem) string) []string {
+	t := wf.ResolveTransition(issue.Status, next)
+	if next == "" || t == nil {
+		return nil
+	}
+	proofTicks := wf.ProofRequired(issue)
+	var ids []string
+	for _, a := range t.Actions {
+		if a.Type != "validate" {
+			continue
+		}
+		for _, it := range tracker.RuleOpenBoxes(a.Rule, issue.BodyRaw) {
+			if it.ID == "" || slices.Contains(ids, it.ID) || owner(it) != "" || proofTicks && tracker.IsCriteriaSection(it.Section) {
+				continue
+			}
+			ids = append(ids, it.ID)
+		}
+	}
+	return ids
+}
+
+// printCheckHint prints the --check form under Next: with the ids the move
+// waits on when they are few, else with a placeholder while any box is open.
+func printCheckHint(w io.Writer, ids []string, anyOpen bool) {
+	switch {
+	case len(ids) > 0 && len(ids) <= maxHintBoxes:
+		fmt.Fprintf(w, "  (this move waits on %s: once done, add --check %s to tick and move in one call)\n", strings.Join(ids, ", "), strings.Join(ids, " "))
+	case len(ids) > 0 || anyOpen:
+		fmt.Fprintln(w, "  (add --check <id> [<id>...] to tick the last boxes and move in one call)")
+	}
 }
 
 // checkSectionNote is a line for each section transition --check ids

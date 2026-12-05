@@ -71,12 +71,12 @@ func TestGroupRoomColourDiffersFromHQ(t *testing.T) {
 	withGTMGroup(&a)
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, company := getBody(t, ts.URL+"/p/agents/company")
 
 	assertContains(t, company,
-		`data-testid="company.room.head.hq" style="background:`+companyHQColor+`"`,
-		`data-testid="company.room.head.group">`)
-	assertContains(t, cssBundleText(t, "workshop"), ".wb-room--group > .wb-room-head { background: var(--group); }")
+		`style="background:`+companyHQColor+`" data-testid="floor.head.hq"`,
+		`class="wb-fl-head wb-fl-head--group"`)
+	assertContains(t, cssBundleText(t, "workshop"), "var(--group)")
 	if strings.Contains(company, "#F2A541") {
 		t.Error("GTM's projects.yaml amber still drawn on the company page")
 	}

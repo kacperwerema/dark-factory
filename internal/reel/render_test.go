@@ -3,6 +3,7 @@ package reel
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -18,16 +19,16 @@ import (
 // These tests run the real ffmpeg (skipped without it, as on the public
 // CI) and a stand-in renderer in place of Remotion: no Chrome, no network.
 
-// standinRenderer is a template's render command: a flat frame of the
-// plan's size for the plan's length, as Remotion would write the frames.
-const standinRenderer = `exec ffmpeg -hide_banner -loglevel error -nostdin -y -f lavfi -i "color=c=0x335577:s=$4x$5:r=30" -t "$3" -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$2"
+// standinRenderer is a template's render command: a moving picture of
+// the plan's size for the plan's length, as Remotion would write the frames.
+const standinRenderer = `exec ffmpeg -hide_banner -loglevel error -nostdin -y -f lavfi -i "testsrc2=s=$4x$5:r=30" -t "$3" -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$2"
 `
 
 func needFFmpeg(t *testing.T) Tools {
 	t.Helper()
 	tools, err := FindTools()
 	if err != nil {
-		t.Skip(err)
+		t.Skip("no ffmpeg:", err)
 	}
 	return tools
 }
@@ -73,7 +74,7 @@ func fixturePartsReel(t *testing.T, f string) (dir, sb string) {
 	m := partsStoryboard(f)
 	m["music"] = map[string]any{"path": "bed.mp3", "licence": map[string]any{"source": "library", "ref": "t-1"}, "duck": true, "volume_db": -20}
 	data, _ := json.Marshal(m)
-	data = []byte(strings.NewReplacer(`"media/ai.mp4"`, `"clip.mp4"`, `"media/app.mp4"`, `"clip.mp4"`).Replace(string(data)))
+	data = []byte(strings.NewReplacer(`"media/ai.mp4"`, `"clip.mp4"`, `"media/ai2.mp4"`, `"clip2.mp4"`, `"media/app.mp4"`, `"app.mp4"`).Replace(string(data)))
 	return dir, writeFile(t, dir, "sb.json", string(data))
 }
 
@@ -83,6 +84,9 @@ func fixtureMedia(t *testing.T, dir string) {
 	ff(t, "-f", "lavfi", "-i", "sine=f=330:d=1.2", "-af", "adelay=100|100,apad=pad_dur=0.1", "-ar", "44100", filepath.Join(dir, "n.mp3"))
 	ff(t, "-f", "lavfi", "-i", "sine=f=110:d=3", "-ar", "44100", filepath.Join(dir, "bed.mp3"))
 	ff(t, "-f", "lavfi", "-i", "color=c=0x885522:s=540x960:r=30", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", filepath.Join(dir, "clip.mp4"))
+	// A second shot: repeated-shot fails one file in two scenes.
+	ff(t, "-f", "lavfi", "-i", "color=c=0x2255aa:s=540x960:r=30", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", filepath.Join(dir, "clip2.mp4"))
+	ff(t, "-f", "lavfi", "-i", "color=c=0x33aa44:s=540x960:r=30", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", filepath.Join(dir, "app.mp4"))
 	writeFile(t, dir, "w.json", `[{"word":"One","start":0.1,"end":0.4},{"word":"two","start":0.45,"end":0.8},{"word":"three.","start":0.85,"end":1.3}]`)
 }
 
@@ -270,7 +274,171 @@ func TestQAFailsBadReels(t *testing.T) {
 	}
 }
 
+// The frozen-frames check on real files: scenes hook 0-4 s and a 4-8 s show
+// a clip, b 8-12 s is a title card and cta 12-16 s the end card.
+func TestQAFindsFrozenFrames(t *testing.T) {
+	tools := needFFmpeg(t)
+	dir := t.TempDir()
+	fixtureMedia(t, dir)
+	writeFile(t, dir, "pic.png", "x")
+	board := func(name, clip string) *Storyboard {
+		m := storyboardFor(ShapeHookList)
+		delete(m, "music")
+		scenes := m["scenes"].([]any)
+		for i, sc := range scenes {
+			sc.(map[string]any)["duration"] = 4.0
+			if i < 2 {
+				sc.(map[string]any)["clips"] = []any{map[string]any{"source": "owner", "path": "clip.mp4"}}
+			}
+		}
+		scenes[1].(map[string]any)["clips"] = []any{map[string]any{"source": "owner", "path": clip}}
+		data, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(writeFile(t, dir, name, string(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	video, image := board("video.json", "clip2.mp4"), board("image.json", "pic.png")
+	res, err := Render(context.Background(), video, RenderOptions{Template: fixtureTemplate(t), Out: filepath.Join(dir, "reel.mp4"), Tools: tools})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// derived re-encodes the render through filter; "" is the render itself.
+	derived := func(t *testing.T, name, filter string) string {
+		if filter == "" {
+			return res.Out
+		}
+		out := filepath.Join(dir, name+".mp4")
+		ff(t, "-i", res.Out, "-vf", filter, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "copy", out)
+		return out
+	}
+	// still holds the frame at from until to; captions changes the caption
+	// box (90,1272 840x128) every half second, as words do over a shot.
+	still := func(from, to string) string { return "select='not(between(t," + from + "," + to + "))',fps=30" }
+	const captions = ",drawbox=x=90:y=1272:w=840:h=128:color=black:t=fill,drawbox=enable='lt(mod(t,1),0.5)':x=110:y=1300:w=700:h=70:color=white:t=fill"
+	const shade = "drawbox=enable='between(t,2,2.6)':color=black:t=fill"
+	// Each case encodes its own file and runs its QA beside the others: one
+	// at a time the eight ffmpeg passes took 14 s.
+	for i, c := range []struct {
+		name   string
+		filter string // applied to the render; "" is the render as it is
+		s      *Storyboard
+		want   string // the one check that fails; "" passes
+		detail string
+	}{
+		{"motion", "", video, "", "frozen-frames: none (bound"},
+		{"4 s still", still("4.02", "7.98"), video, CheckFrozen, "frozen 4.00-8.00 s (4.00 s) in scene a (clip2.mp4)"},
+		{"4 s still under captions", still("4.02", "7.98") + captions, video, CheckFrozen, "frozen 4.00-8.00 s (4.00 s) in scene a (clip2.mp4)"},
+		{"motion under captions", "fps=30" + captions, video, "", "frozen-frames: none (bound"},
+		{"an image clip", still("4.02", "7.98"), image, "", "frozen-frames: none (1 the storyboard asks for)"},
+		{"a title card and the end card, to the end", still("8.02", "99") + ",tpad=stop_mode=clone:stop_duration=9,trim=0:16", video, "", "frozen-frames: none (1 the storyboard asks for)"},
+		{"black", shade, video, CheckBlack, "black 2.00-2.6"},
+		{"dark, but for its captions", shade + captions, video, "", "frozen-frames: none (bound"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			file := derived(t, fmt.Sprintf("case%d", i), c.filter)
+			r := qa(t, tools, c.s, file, res.PlanFile, res.Narration)
+			f := strings.Join(failed(r.Checks), ",")
+			if f != c.want {
+				t.Fatalf("failed %q, want %q:\n%s", f, c.want, r.Summary())
+			}
+			if !strings.Contains(r.Summary(), c.detail) {
+				t.Errorf("the report lacks %q:\n%s", c.detail, r.Summary())
+			}
+			if !strings.Contains(r.Markdown(), "| frozen-frames | ") {
+				t.Errorf("the report's table lacks frozen-frames:\n%s", r.Markdown())
+			}
+		})
+	}
+}
+
 func formatSecs(v float64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// The owner's-rules checks on real files: a clip's file in two scenes, a
+// copy of it under another name, a music bed cut off at the end, and a
+// 0.5 s freeze that the kit's 2 s misses and a project's 0.4 s catches.
+func TestQARulesOnRealFiles(t *testing.T) {
+	tools := needFFmpeg(t)
+	dir := t.TempDir()
+	fixtureMedia(t, dir)
+	data, err := os.ReadFile(filepath.Join(dir, "clip.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "same.mp4", string(data))
+	board := func(name, a, b string) *Storyboard {
+		m := storyboardFor(ShapeHookList)
+		m["music"] = map[string]any{"path": "bed.mp3", "licence": map[string]any{"source": "library", "ref": "t-1"}, "duck": true, "volume_db": -20}
+		scenes := m["scenes"].([]any)
+		scenes[1].(map[string]any)["clips"] = []any{map[string]any{"source": "owner", "path": a}}
+		scenes[2].(map[string]any)["clips"] = []any{map[string]any{"source": "owner", "path": b}}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(writeFile(t, dir, name, string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	good := board("good.json", "clip.mp4", "clip2.mp4")
+	res, err := Render(context.Background(), good, RenderOptions{Template: fixtureTemplate(t), Out: filepath.Join(dir, "reel.mp4"), Tools: tools})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := filepath.Join(dir, "cut.mp4")
+	ff(t, "-i", res.Out, "-f", "lavfi", "-i", "sine=f=220:d=20", "-map", "0:v", "-map", "1:a", "-af", "volume=8dB", "-c:v", "copy", "-c:a", "aac", "-t", formatSecs(res.Plan.Duration), cut)
+	still := filepath.Join(dir, "still.mp4")
+	ff(t, "-i", res.Out, "-vf", "select='not(between(t,2.52,2.98))',fps=30", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "copy", still)
+	short := DefaultBounds()
+	short.StillSeconds, short.StillNoise = 0.4, 0.003
+	for _, c := range []struct {
+		name   string
+		s      *Storyboard
+		file   string
+		b      Bounds
+		want   string
+		detail string
+	}{
+		{"the kit's render", good, res.Out, DefaultBounds(), "", "repeated-shot: none in 2 clips"},
+		{"one file in two scenes", board("twice.json", "clip.mp4", "clip.mp4"), res.Out, DefaultBounds(), CheckRepeat, "scene b plays clip.mp4 again, already in scene a"},
+		{"a copy under another name", board("copy.json", "clip.mp4", "same.mp4"), res.Out, DefaultBounds(), CheckRepeat, "scene a (clip.mp4 at 1.00 s) and scene b (same.mp4 at 1.00 s) show near-identical frames (difference 0.000"},
+		{"the music cut", good, cut, DefaultBounds(), CheckEnding, "the music is cut, not faded out"},
+		{"0.5 s still, the kit's 2 s", good, still, DefaultBounds(), "", "frozen-frames: none"},
+		{"0.5 s still, 0.4 s", good, still, short, CheckFrozen, "in scene a (clip.mp4)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			fresh, err := BuildPlan(c.s, tools.AudioSeconds(ctx))
+			if err != nil {
+				t.Fatal(err)
+			}
+			drawn, err := LoadPlan(res.PlanFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := RunQA(ctx, tools, QAInput{File: c.file, Fresh: fresh, Drawn: drawn, Narration: res.Narration, Bounds: c.b}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f := strings.Join(failed(r.Checks), ","); f != c.want {
+				t.Fatalf("failed %q, want %q:\n%s", f, c.want, r.Summary())
+			}
+			if !strings.Contains(r.Summary(), c.detail) {
+				t.Errorf("the report lacks %q:\n%s", c.detail, r.Summary())
+			}
+			if !strings.Contains(r.Summary(), "Sampling: every frame at 30 fps") {
+				t.Errorf("no sampling line:\n%s", r.Summary())
+			}
+		})
+	}
 }

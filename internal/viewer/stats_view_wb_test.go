@@ -46,7 +46,6 @@ func TestStatsWbPageRenders(t *testing.T) {
 		`data-testid="stats.page"`, `data-project="test-project"`, "/static/workshop.css", "/static/workshop-stats.js", "Product hall",
 		`aria-current="page" data-testid="hall.tab.stats"`, `href="/p/test-project/health" data-testid="hall.tab.health"`,
 		`aria-current="true" data-testid="seg.stats-range.7d"`, `aria-current="true" data-testid="seg.stats-group.system"`,
-		`href="/p/test-project/stats?classic=1&amp;group=system&amp;range=7d" data-testid="stats.classic"`,
 		`data-testid="stats.gauge.waiting-on-you"`, `data-testid="stats.gauge.big-files"`, `<a href="/p/test-project/health">Big files</a>`,
 		`data-testid="stats.gauge.milestone"`, `data-testid="stats.gauge.ci-green-rate-14-days"`, "wb-gauge--locked",
 		`data-testid="stats.backfill_hint"`, `data-copy="issue-cli --project test-project health backfill"`,
@@ -55,7 +54,7 @@ func TestStatsWbPageRenders(t *testing.T) {
 		`data-testid="stats.chart.time"`, `data-testid="stats.chart.group"`, `data-testid="stats.chart.weekly"`, "wb-chart--wide",
 		`data-testid="stats.drilldown"`, `/issue/fix-it?tab=timeline`, `data-testid="stats.table.time"`, "<summary>Table</summary>",
 		`data-testid="stats.cost"`, `data-testid="stats.table_card.dispatch"`, `data-testid="stats.table_card.static"`, `data-testid="stats.table_card.recorded"`,
-		`data-testid="stats.cli"`, `data-testid="stats.tables"`, `data-testid="stats.fold.time"`, `data-testid="stats.table_card.approvals"`, `data-testid="stats.table_card.models"`,
+		`data-testid="stats.cli"`, `data-testid="stats.tables"`, `data-testid="stats.fold.time"`, `data-testid="stats.table_card.approvals"`, `data-testid="stats.table_card.waiting-gates"`, `data-testid="stats.table_card.models"`,
 		// Moved from the classic page: the way to every project's stats, the
 		// remembered-options note, the time split rules.
 		`href="/stats" data-testid="stats.all"`, `data-testid="stats.saved"`, `data-testid="stats.time_rules"`, "less than 15 min apart",
@@ -66,20 +65,13 @@ func TestStatsWbPageRenders(t *testing.T) {
 	}
 	// Code shape is Health's: no lines-of-code chart here. No classic
 	// sidebar, gauges or dashboard either.
-	for _, unwanted := range []string{`data-testid="stats.chart.loc"`, `data-testid="stats.dashboard"`, `data-testid="nav.tab.stats"`, "/static/style.css", "Klasyczny", "Zdrowie"} {
+	for _, unwanted := range []string{`data-testid="stats.chart.loc"`, `data-testid="nav.tab.stats"`, "/static/style.css", "Klasyczny", "Zdrowie"} {
 		if strings.Contains(page, unwanted) {
 			t.Errorf("stats page has %s", unwanted)
 		}
 	}
 	assertNoInlineScript(t, page)
 
-	_, classic := getBody(t, ts.URL+"/p/test-project/stats?classic=1&range=7d")
-	for _, want := range []string{`data-testid="stats.dashboard"`, `href="/p/test-project/stats?group=type&amp;range=7d" data-testid="stats.workshop"`,
-		`href="/p/test-project/stats?classic=1&amp;group=type&amp;range=30d"`, `<input type="hidden" name="classic" value="1">`} {
-		if !strings.Contains(classic, want) {
-			t.Errorf("classic page lacks %s", want)
-		}
-	}
 }
 
 // AC5: a project with no snapshot, no done issue, no recorded transition
@@ -144,7 +136,7 @@ func TestStatsWbCLITables(t *testing.T) {
 }
 
 // AC2: /stats is the Workshop Board overview, one card per project linking
-// to its Stats page; ?classic=1 is the classic table.
+// to its Stats page.
 func TestStatsOverviewWb(t *testing.T) {
 	withMockTmuxSessions(t, nil)
 	now := time.Now()
@@ -167,7 +159,6 @@ func TestStatsOverviewWb(t *testing.T) {
 		`data-testid="stats.overview.row" data-project="big"`, `href="/p/big/stats"`, "over 25%", "95%", "8h", "237k",
 		`aria-current="true" data-testid="seg.overview-range.7d"`, `data-testid="seg.overview-sort.done"`,
 		`data-testid="stats.overview.none"`, "No snapshot yet: Fresh.", `data-copy="issue-cli --project &lt;slug&gt; health snapshot"`,
-		`href="/stats?classic=1&amp;range=7d&amp;sort=done" data-testid="stats.classic"`,
 		// The backfill command next to the snapshot one (classic-page-gaps).
 		`data-copy="issue-cli --project &lt;slug&gt; health backfill"`,
 	} {
@@ -177,12 +168,6 @@ func TestStatsOverviewWb(t *testing.T) {
 	}
 	assertNoInlineScript(t, page)
 
-	_, classic := getBody(t, ts.URL+"/stats?classic=1&range=7d")
-	for _, want := range []string{`stats-overview-table`, `href="/stats?range=7d" data-testid="stats.workshop"`, `href="/stats?classic=1&amp;range=30d&amp;sort=done"`} {
-		if !strings.Contains(classic, want) {
-			t.Errorf("classic overview lacks %s", want)
-		}
-	}
 }
 
 // AC3: each new component renders on its own data.
@@ -232,13 +217,9 @@ func TestStatsWbComponentsStandAlone(t *testing.T) {
 	}
 }
 
-// AC4: the options keep the classic page's query parameters, plus classic.
-func TestStatsOptsClassicQuery(t *testing.T) {
+// AC4: the options round-trip as query parameters; ?classic=1 adds nothing.
+func TestStatsOptsQuery(t *testing.T) {
 	o := parseStatsOpts(url.Values{"classic": {"1"}, "range": {"90d"}, "group": {"epic"}, "p": {"90"}})
-	if got := o.query(false); got != "classic=1&group=epic&p=90&range=90d" {
-		t.Errorf("classic query = %s", got)
-	}
-	o.Classic = false
 	if got := o.query(false); got != "group=epic&p=90&range=90d" {
 		t.Errorf("query = %s", got)
 	}

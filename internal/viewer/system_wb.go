@@ -14,7 +14,7 @@ import (
 // system as a workshop in the hall. The main column has its crates, issues,
 // families and decisions; the side its code (paths: or the draft from its
 // issues), design doc, metrics, knobs and balance notes. The model wraps the
-// classic page's (buildSystemPage, unchanged), which stays at ?classic=1.
+// buildSystemPage.
 // No owner mockup: drafted from the design system and L2-systems (D-6 on
 // the Workshop Board epic).
 
@@ -67,17 +67,16 @@ type WbSysDecisions struct {
 
 // SystemWbData is the whole Workshop page.
 type SystemWbData struct {
-	PageTitle  string
-	Header     WbHeader
-	Trail      WbTrail
-	Name       string
-	Kind       string // "system" or "family"
-	Summary    string
-	Hint       string // the not-configured hint
-	Figures    []WbFigure
-	Links      []WbLink
-	Umbrella   *UmbrellaView
-	ClassicURL string
+	PageTitle string
+	Header    WbHeader
+	Trail     WbTrail
+	Name      string
+	Kind      string // "system" or "family"
+	Summary   string
+	Hint      string // the not-configured hint
+	Figures   []WbFigure
+	Links     []WbLink
+	Umbrella  *UmbrellaView
 
 	Floor    WbFloor
 	Issues   WbShelf
@@ -110,14 +109,13 @@ func (s *Server) buildSystemWb(p *tracker.Project, prefix string, issues []*trac
 
 	lot := s.headerLot(p, now)
 	d := SystemWbData{
-		Header:     systemsHeader(p, prefix, lot),
-		Name:       page.Title,
-		Kind:       "system",
-		Summary:    page.Summary,
-		Umbrella:   page.Umbrella,
-		ClassicURL: page.SystemHref + "?classic=1",
-		Doc:        page.Doc,
-		Balance:    page.Balance,
+		Header:   systemsHeader(p, prefix, lot),
+		Name:     page.Title,
+		Kind:     "system",
+		Summary:  page.Summary,
+		Umbrella: page.Umbrella,
+		Doc:      page.Doc,
+		Balance:  page.Balance,
 	}
 	d.PageTitle = p.Name + " · " + page.Title
 	d.Trail = WbTrail{{Label: "Systems", URL: prefix + "/systems"}, {Label: g.Name}}
@@ -125,7 +123,6 @@ func (s *Server) buildSystemWb(p *tracker.Project, prefix string, issues []*trac
 		d.Kind = "family"
 		d.Trail[1].URL = page.SystemHref
 		d.Trail = append(d.Trail, WbLink{Label: page.Family})
-		d.ClassicURL = familyHref(prefix, g.Name, page.Family) + "?classic=1"
 	}
 	if !page.Configured {
 		d.Hint = fmt.Sprintf("No summary, design doc or families for %s yet. Add them under workbench.systems.%s in workflow.yaml (issue-cli process schema lists the keys); everything here is built from the issues alone.", g.Name, g.Name)
@@ -274,7 +271,7 @@ func systemDecisions(p *tracker.Project, prefix string, issues, members []*track
 	return d
 }
 
-// wbTone maps a classic chip tone (green, red, amber, blue, muted) to a
+// wbTone maps a chip tone (green, red, amber, blue, muted) to a
 // Workshop Board chip tone.
 func wbTone(tone string) string {
 	switch tone {

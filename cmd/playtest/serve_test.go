@@ -71,7 +71,7 @@ func TestServeTakenPortLeavesViewerJSON(t *testing.T) {
 	if len(notes) != 1 || !strings.Contains(notes[0], "port "+strconv.Itoa(taken)+" is taken") {
 		t.Errorf("notes = %q, want the taken port named", notes)
 	}
-	resp, err := http.Get(head.URL + "/p/demo/board?classic=1")
+	resp, err := http.Get(head.URL + "/p/demo/")
 	if err != nil {
 		t.Fatal(err)
 	}

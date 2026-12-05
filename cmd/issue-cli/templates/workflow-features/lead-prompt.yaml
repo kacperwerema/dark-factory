@@ -18,7 +18,8 @@ what: |
   `issue-cli lead tick --watch --exit-on-news` (`--observe` for a lead that starts
   no work) and `issue-cli lead watch` for a probe, never a timed wake. Every lead brief
   also names its compact state file (`issue-cli lead state`, notes with `lead state
-  note`), `issue-cli lead rotate` when the tick says its context passed 300k, and
+  note`), `issue-cli lead rotate` when the tick says its context passed
+  `leads.rotate_context_tokens` (150k by default), and
   `issue-cli lead history <words>` to look old context up; a session started by a
   rotate gets the state file as its first prompt's handoff.
 why: |

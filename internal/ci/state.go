@@ -134,6 +134,22 @@ type Run struct {
 	// files the commands' results: entries name.
 	Results map[string]testresults.Summary `json:"results,omitempty"`
 	Merged  []Merged                       `json:"merged,omitempty"`
+	// TimingRerun names the tests of a red run whose only failures were
+	// timing checks (internal/timing), which this run re-ran once on the
+	// same head; TimingRerunLog is that red's log, kept in .ci/red.
+	TimingRerun    []string `json:"timing_rerun,omitempty"`
+	TimingRerunLog string   `json:"timing_rerun_log,omitempty"`
+	// Flaky names the tests of a red test step that were green when re-run
+	// once (the command's rerun:), which made this run green; FlakyLog is
+	// the run's log with both outputs, kept in .ci/red.
+	Flaky    []string `json:"flaky,omitempty"`
+	FlakyLog string   `json:"flaky_log,omitempty"`
+	// timingOnly marks a red whose failing tests are all timing checks.
+	timingOnly bool
+	// rerunCmd is the filled rerun: command a red test step gets, with the
+	// tests it re-runs ("" when the red is not re-run: rerunPlan).
+	rerunCmd   string
+	rerunTests []string
 }
 
 // TierState is the newest run of a non-default tier.
@@ -184,6 +200,12 @@ type State struct {
 	LastRedAt   time.Time `json:"last_red_at,omitempty"`
 	// Tiers holds the newest run of each non-default tier.
 	Tiers map[string]TierState `json:"tiers,omitempty"`
+	// TimingRerun is the newest default-tier run's TimingRerun: the
+	// timing checks a red re-ran before this verdict.
+	TimingRerun []string `json:"timing_rerun,omitempty"`
+	// Flaky is the newest default-tier run's Flaky: the tests a red test
+	// step re-ran green before this verdict.
+	Flaky []string `json:"flaky,omitempty"`
 }
 
 // IsRed reports whether the branch is red now.

@@ -3,10 +3,8 @@ package testids
 func init() {
 	IDs = append(IDs,
 		// Crate store (Workshop Board L2, the hall's Issues tab:
-		// templates/issues_wb.html and _workshop_issues.html); the classic list
-		// stays at ?classic=1.
+		// templates/issues_wb.html and _workshop_issues.html).
 		"issues.page",
-		"issues.classic",
 		"issues.count",
 		"issues.shelves",
 		"issues.empty",
@@ -30,6 +28,5 @@ func init() {
 		"issues.crate.*",
 		"issues.crate.*.title",
 		"issues.crate.*.you",
-		"create.modal",
 	)
 }

@@ -100,13 +100,10 @@ func runAttach(ctx *Context, args []string) error {
 	fs := newFlagSet("attach", ctx)
 	sectionFlag := fs.String("section", "", "also append the links into this section of the issue")
 	altFlag := fs.String("alt", "", "alt text for every link (default: each file's name without extension)")
-	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
+	if err := parseFlagsArgs(ctx, fs, rest, minArgs(1, fmt.Errorf("attach requires at least one file\n\nExample:\n  issue-cli attach %s shot.png", slug))); err != nil {
 		return err
 	}
 	files := fs.Args()
-	if len(files) == 0 {
-		return fmt.Errorf("attach requires at least one file\n\nExample:\n  issue-cli attach %s shot.png", slug)
-	}
 
 	issue, _, err := findIssueOrErr(ctx, slug)
 	if err != nil {

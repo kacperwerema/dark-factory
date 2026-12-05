@@ -1,7 +1,6 @@
-// The station (L3): the owner's buttons. Every one posts to an endpoint the
-// classic issue page already uses: approve (the stamp, with your words),
-// comments (an answer, send back for fixes), check-script, agents/open,
-// dispatch/reprompt and edit-in-nvim; and, taken over from the classic page,
+// The station (L3): the owner's buttons. Each posts to its own endpoint:
+// approve (the stamp, with your words), comments (an answer, send back for
+// fixes), check-script, agents/open, dispatch/reprompt and edit-in-nvim;
 // the issue update (title, fields, status after the transition preview,
 // body), type, delete, dispatch, custom actions and checkbox; and the
 // partner's stage awaiting you (…/partner: Approve or Send back).
@@ -151,27 +150,33 @@
     });
   });
 
-  // The stamp: approve the gate with your words (POST …/approve, the same
-  // call as the classic page's approve buttons). Approving what is already
-  // approved takes the stamp back.
+  // The stamp: approve the gate with your words (POST …/approve). Approving
+  // what is already approved takes the stamp back.
   document.querySelectorAll('form[data-stamp]').forEach(function (form) {
     var go = form.querySelector('[data-testid="station.stamp.go"]');
     var words = form.querySelector('textarea[name=words]');
     function chosen() {
-      var c = form.querySelector('input[name=status]:checked');
-      return c ? c.value : '';
+      return form.querySelector('input[name=status]:checked');
     }
+    // The button says what the server will do: the status already approved
+    // is taken back, unless the pick adds the follow-up it lacks.
+    function relabel() {
+      var c = chosen(), had = form.querySelector('[data-stamped]');
+      var back = had && (!c || (c.value === had.value && (!c.hasAttribute('data-then') || had.hasAttribute('data-then'))));
+      go.textContent = back ? 'Take the stamp back' : 'Stamp it';
+    }
+    form.querySelectorAll('input[name=status]').forEach(function (i) { i.addEventListener('change', relabel); });
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      var status = chosen();
-      if (!status) { say(form, 'Tick the move you approve first.'); return; }
+      var pick = chosen() || form.querySelector('[data-stamped]');
+      if (!pick) { say(form, 'Tick the move you approve first.'); return; }
       go.disabled = true;
       say(form, 'Stamping…');
-      post(form.getAttribute('data-stamp'), { status: status, words: words.value.trim() }).then(function (res) {
+      post(form.getAttribute('data-stamp'), { status: pick.value, then: pick.getAttribute('data-then') || '', words: words.value.trim() }).then(function (res) {
         go.disabled = false;
         if (!res.ok) { say(form, 'Not stamped: ' + stepError(res.body)); return; }
         var d = res.body;
-        var what = d.human_approval ? 'Stamped → ' + d.human_approval : 'Stamp taken back';
+        var what = d.human_approval ? 'Stamped → ' + d.human_approval + (d.queued_approval ? ', and then ' + d.queued_approval : '') : 'Stamp taken back';
         if (d.words_saved) what += ', with your words';
         if (d.words_error) what += ', but your words were not saved: ' + d.words_error;
         if (d.notified_session) what += '. Told ' + d.notified_session;
@@ -183,7 +188,7 @@
     // Send back for fixes: the issue goes back a status with your words,
     // and the worker is told.
     var back = form.querySelector('[data-testid="station.stamp.back"]');
-    back.addEventListener('click', function () {
+    if (back) back.addEventListener('click', function () {
       var text = words.value.trim();
       if (!text) { say(form, 'Write what to fix in the box first.'); words.focus(); return; }
       back.disabled = true;
@@ -200,6 +205,18 @@
       }).catch(function (err) { back.disabled = false; say(form, 'Not sent: ' + err); });
     });
   });
+  // #approve-<status> (the CLI's links) opens an optional approval's fold.
+  function openApproval() {
+    if (location.hash.indexOf('#approve-') !== 0) return;
+    var t = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (!t) return;
+    var fold = t.closest('details');
+    if (fold) fold.open = true;
+    t.scrollIntoView({ block: 'center' });
+  }
+  window.addEventListener('hashchange', openApproval);
+  openApproval();
+
   function get(url) {
     return fetch(url).then(function (r) {
       return r.text().then(function (t) {
@@ -324,7 +341,7 @@
   });
 
   // The fields: each saves on change. Status goes through the transition
-  // preview first, as on the classic board; the type through /type.
+  // preview first; the type through /type.
   var fields = document.querySelector('[data-st-fields]');
   if (fields) {
     var card = fields.closest('.wb-fields');

@@ -54,6 +54,7 @@ func scenarioShotsAgeOut(dir string) (string, error) {
 
 // TestScenarioShotsDontAgeOut: every scenario with dated .playtest/runs keeps
 // them as committed, so a session never starts failing with the calendar.
+// not a guard test: it walks playtest/scenarios alone, which only a new scenario changes.
 func TestScenarioShotsDontAgeOut(t *testing.T) {
 	root := filepath.Join(repoDir(t), "playtest", "scenarios")
 	entries, err := os.ReadDir(root)

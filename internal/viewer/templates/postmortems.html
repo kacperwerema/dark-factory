@@ -11,6 +11,7 @@
         <span class="wb-sub">every open action of {{plural .Posts "post-mortem" "post-mortems"}}, by place; copies of one thing are one row, and one answer covers every copy · Agree applies once per group, Refuse and Overtaken mark each ticked row · fixed ones need no answer{{if .Marked}} · Undo is under Marked lately{{end}}</span>
     </div>
     <div class="wb-oc" data-pmq-root data-mark-url="{{.MarkURL}}" data-undo-url="{{.UndoURL}}">
+    {{with .Defaults.Done}}<div class="wb-ny-msg wb-ny-msg--ok" role="status" data-testid="postmortems.defaults.done">{{.}}</div>{{end}}
     {{if not .Count}}
         <div class="wb-oc-empty" data-testid="postmortems.empty">No post-mortem action waits for you.</div>
     {{else}}
@@ -19,7 +20,9 @@
             <span class="wb-oc-bar-sum" data-testid="postmortems.joined">{{.Joined}} in {{plural .Groups "group" "groups"}} of the same thing</span>
             <span class="wb-oc-bar-sum" data-testid="postmortems.rows">{{plural .Rows "answer covers" "answers cover"}} all {{.Count}}</span>
             {{if .Fixed}}<a class="wb-oc-bar-link" href="#fixed" data-testid="postmortems.fixed.link">fixed already {{len .Fixed}}</a>{{end}}
+            {{if .Defaults.SignedIn}}<button type="button" class="wb-btn wb-btn--you" data-pmd-open disabled data-testid="postmortems.defaults">Apply defaults to all {{.Count}}…</button>{{end}}
         </div>
+        {{if .Defaults.SignedIn}}{{template "pmq/defaults" .Defaults}}{{end}}
         {{range .Places}}
         <section class="wb-oc-issue" id="place-{{.Place}}" data-testid="postmortems.place.{{tid .Place}}">
             <div class="wb-oc-issue-head"><h2 class="wb-oc-issue-title wb-pmq-place">{{.Place}}</h2><span class="wb-oc-bar-sum">{{.Count}} wait · {{plural .Groups "group" "groups"}} · {{.Alone}} alone</span></div>
@@ -47,6 +50,7 @@
         </section>
         {{end}}
     {{end}}
+    {{if .Defaults.SignedIn}}{{template "pmq/after" .Defaults}}{{end}}
     {{if .Fixed}}
         <section class="wb-oc-issue" id="fixed" data-testid="postmortems.fixed">
             <div class="wb-oc-issue-head"><h2 class="wb-oc-issue-title">Fixed already</h2><span class="wb-oc-bar-sum" data-testid="postmortems.fixed.count">{{len .Fixed}} need no answer</span></div>
@@ -63,12 +67,40 @@
             </details>
         </section>
     {{end}}
-    {{if .Marked}}
+    {{if .MarkedCount}}
         <section class="wb-oc-issue" id="marked" data-testid="postmortems.marked">
-            <div class="wb-oc-issue-head"><h2 class="wb-oc-issue-title">Marked lately</h2><span class="wb-oc-bar-sum" data-testid="postmortems.marked.count">{{len .Marked}} in the last {{.MarkedDays}} days</span></div>
-            <details class="wb-pmq-group" data-pmq-group open>
+            <div class="wb-oc-issue-head"><h2 class="wb-oc-issue-title">Marked lately</h2><span class="wb-oc-bar-sum" data-testid="postmortems.marked.count">{{.MarkedCount}} in the last {{.MarkedDays}} days</span></div>
+            {{range .Batches}}
+            <div class="wb-pm-foot" data-pmd-batch="{{.Tag}}" data-testid="postmortems.batch.{{tid .Tag}}">
+                <span class="wb-chip wb-chip--idle">{{len .Rows}} by default</span> <span>{{.At}} · {{if .Auto}}by the timed default{{else}}by you{{end}}</span>
+                <button type="button" class="wb-btn wb-btn--paper" data-pmd-undo data-count="{{len .Rows}}" data-testid="postmortems.batch.{{tid .Tag}}.undo">Undo all {{len .Rows}}</button>
+                <span class="wb-ny-msg" role="status" data-pmd-msg data-testid="postmortems.batch.{{tid .Tag}}.msg"></span>
+            </div>
+            <details class="wb-pmq-group" data-pmq-group>
+                <summary>{{plural (len .Rows) "action" "actions"}} of this default, to undo some</summary>
+                {{template "pmq/marked" .Rows}}
+                <div class="wb-pm-foot">
+                    <button type="button" class="wb-btn wb-btn--paper" data-pmq-act="undo">Undo 0</button>
+                    <label class="wb-pmq-all"><input type="checkbox" data-pmq-all> all</label>
+                </div>
+            </details>
+            {{end}}
+            {{if .Marked}}<details class="wb-pmq-group" data-pmq-group open>
                 <summary><span class="wb-chip wb-chip--idle">{{plural (len .Marked) "mark" "marks"}}</span> Newest first, tick the ones to reopen</summary>
-                {{range .Marked}}
+                {{template "pmq/marked" .Marked}}
+                <div class="wb-pm-foot">
+                    <button type="button" class="wb-btn wb-btn--paper" data-pmq-act="undo" data-testid="postmortems.undo">Undo 0</button>
+                    <label class="wb-pmq-all"><input type="checkbox" data-pmq-all data-testid="postmortems.marked.all"> all</label>
+                </div>
+            </details>{{end}}
+        </section>
+    {{end}}
+    </div>
+</section>
+</main>
+</div>
+{{define "pmq/marked"}}
+                {{range .}}
                 <label class="wb-pmq-row" data-pmq-row data-file="{{.File}}" data-id="{{.ID}}" data-testid="postmortems.marked.row.{{tid .Issue}}.{{tid .ID}}">
                     <input type="checkbox" data-pmq-tick aria-label="Tick {{.ID}} of {{.Issue}}" data-testid="postmortems.marked.row.{{tid .Issue}}.{{tid .ID}}.tick">
                     <span class="wb-pmq-title"><b class="wb-oc-id">{{.ID}}</b> {{.Title}}</span>
@@ -78,17 +110,35 @@
                     <span class="wb-ny-msg wb-pmq-msg" role="status" data-pmq-msg data-testid="postmortems.marked.row.{{tid .Issue}}.{{tid .ID}}.msg"></span>
                 </label>
                 {{end}}
-                <div class="wb-pm-foot">
-                    <button type="button" class="wb-btn wb-btn--paper" data-pmq-act="undo" data-testid="postmortems.undo">Undo 0</button>
-                    <label class="wb-pmq-all"><input type="checkbox" data-pmq-all data-testid="postmortems.marked.all"> all</label>
-                </div>
-            </details>
-        </section>
-    {{end}}
-    </div>
-</section>
-</main>
-</div>
+{{end}}
+{{define "pmq/defaults"}}
+        <div class="wb-yr-all" role="dialog" aria-labelledby="pmd-h" data-pmd data-url="{{.URL}}" data-items="{{.Items}}" hidden data-testid="postmortems.defaults.confirm">
+            <h2 class="wb-yr-all-h" id="pmd-h">Apply the default to <span data-pmd-n>{{.Count}}</span> open actions?</h2>
+            <p class="wb-yr-all-counts" data-testid="postmortems.defaults.counts"><span data-pmd-refused>{{.Refused}}</span> refused: “default, not applied: the retro sweep carries the cause” · <span data-pmd-named>{{.Named}}</span> refused, naming the open issue that carries the fix</p>
+            <p class="wb-yr-all-text"><b>Nothing is agreed.</b> Nothing is written to memory, a file, a skill or the workflow. Each action gets one Refused: line in its retro, which keeps its text, and each issue one line on its trail. Actions added after this page loaded stay open. Undo takes them all back at once, for 7 days, under Marked lately.</p>
+            <p class="wb-yr-all-text">{{with .Sweep}}A retro sweep reads every post-mortem written, answered or not; the last one read up to {{.}}.{{else}}No retro sweep is recorded on this project yet: the first one reads every post-mortem in retros/.{{end}}</p>
+            <label class="wb-words-label" for="pmd-days">Only post-mortems older than <input type="number" id="pmd-days" class="wb-pm-note wb-pmd-days" min="0" max="365" placeholder="all" data-pmd-days data-testid="postmortems.defaults.days"> days <span data-pmd-left>— empty: every open action shown</span></label>
+            <label class="wb-words-label" for="pmd-words">Your words <span>— optional, added to each line</span></label>
+            <textarea id="pmd-words" rows="2" class="wb-words" data-pmd-words data-testid="postmortems.defaults.words"></textarea>
+            <div class="wb-yr-foot-row">
+                <div class="wb-ny-msg" role="status" data-pmd-msg data-testid="postmortems.defaults.msg"></div>
+                <button type="button" class="wb-btn wb-btn--paper" data-pmd-cancel>Cancel</button>
+                <button type="button" class="wb-btn wb-btn--you" data-pmd-go data-testid="postmortems.defaults.go">Refuse {{.Count}} by default</button>
+            </div>
+        </div>
+{{end}}
+{{define "pmq/after"}}
+        <details class="wb-oc-issue" id="default-after" data-pmd-after data-url="{{.AfterURL}}" data-testid="postmortems.after">
+            <summary class="wb-oc-issue-head"><h2 class="wb-oc-issue-title">Default after</h2><span class="wb-oc-bar-sum" data-testid="postmortems.after.state">{{if .AfterErr}}unreadable: off{{else if .After.On}}on: {{plural .After.Days "day" "days"}}, since {{.AfterSince}}{{else}}off{{end}}</span></summary>
+            <div class="wb-pm-row">A new post-mortem's action still open after this many days takes the same default by itself. Only post-mortems written after you turn it on; an action you reopened stays open.{{with .AfterErr}} The setting can't be read: {{.}}{{end}}{{if .AfterDue}} {{plural .AfterDue "action takes" "actions take"}} it within the hour.{{end}}</div>
+            <div class="wb-pm-foot">
+                <label class="wb-pmq-all"><input type="number" class="wb-pm-note wb-pmd-days" min="1" max="{{.Max}}" value="{{.AfterDays}}" data-pmd-after-days data-testid="postmortems.after.days"> days</label>
+                <button type="button" class="wb-btn wb-btn--paper" data-pmd-after-save data-testid="postmortems.after.save">{{if .After.On}}Save{{else}}Turn on{{end}}</button>
+                {{if .After.On}}<button type="button" class="wb-btn wb-btn--paper" data-pmd-after-off data-testid="postmortems.after.off">Turn off</button>{{end}}
+                <span class="wb-ny-msg" role="status" data-pmd-msg data-testid="postmortems.after.msg"></span>
+            </div>
+        </details>
+{{end}}
 {{define "pmq/rows"}}{{range .}}
                 <label class="wb-pmq-row" data-pmq-row data-file="{{.File}}" data-id="{{.ID}}" data-testid="postmortems.row.{{tid .Issue}}.{{tid .ID}}">
                     <input type="checkbox" data-pmq-tick {{if .Ticked}}checked{{end}} aria-label="Tick {{.ID}} of {{.Issue}}">

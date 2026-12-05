@@ -1,0 +1,49 @@
+session: classic-issue-removed
+issue: ui/remove-the-classic-issue-page-classic1
+title: Old ?classic=1 links of an issue open the station; every comment has a place on its body
+scenario: station-body
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_zero_size_text, styles_applied, one_primary]
+  console: no_errors
+  # wb-stampcard is a hook class playtests select by (wbHookClasses); it has no rule of its own.
+  layout_ignore: [station.stamp]
+
+steps:
+  - id: TP2
+    title: The old links open the station and its tabs, with no way back to the classic page
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/issue/ui/gated?classic=1
+    act:
+      - check: { visible: [station.title, station.stamp, station.fullbody] }
+      - check: { absent: nav.sidebar }
+      - open: /p/{project}/issue/ui/gated?classic=1&tab=timeline
+      - check: { visible: timeline.tab }
+      - open: /p/{project}/issue/ui/gated?classic=1&tab=evidence
+    checks:
+      - visible: station.tabs
+      - absent: nav.sidebar
+
+  - id: TP4
+    title: A comment on an empty body, and one past the end of the body, have a place and take Done
+    proves: [AC2]
+    setup:
+      - open: /p/{project}/issue/ui/bare
+    act:
+      - wait_for: { text_contains: { target: station.comment.open.0, text: "1" }, ms: 4000 }
+      - check: { text_contains: { target: station.block.0, text: "No description provided." } }
+      - click: station.comment.open.0
+      - check: { text_contains: { target: station.comment.thread.0, text: "Ask legal for the wording" } }
+      - open: /p/{project}/issue/ui/cut
+      - wait_for: { text_contains: { target: station.fullbody.section.wording, text: "1 comment" }, ms: 4000 }
+      - click: station.fullbody.expand
+      - click: station.comment.open.2
+      - check: { text_contains: { target: station.comment.thread.2, text: "Keep the old subject" } }
+      - check: { text_contains: { target: station.comment.thread.2, text: "was on block 9, which the body no longer has" } }
+      - click: station.comment.toggle
+      - wait_for: { text_contains: { target: station.fullbody, text: "Marked done." }, ms: 6000 }
+    checks:
+      - text_contains: { target: station.comment.toggle, text: Reopen }
+      - issue: { slug: ui/cut, comment_contains: "Keep the old subject" }

@@ -1,0 +1,870 @@
+affected
+affected --files
+affected --root
+agents
+agents clear
+agents clear --until
+agents rest
+agents rest --until
+agents status
+agents sweep
+agents sweep --dry-run
+alias ceo = lead
+alias show = context
+alias worktree = worktrees
+answer
+answer --body
+answer --from
+answer --text
+append
+append --body
+append --body-file
+append --force
+append --replace
+append --section
+append --text
+approve
+approve --how
+approve --quote
+approve --to
+ask
+ask --body
+ask --from
+ask --text
+attach
+attach --alt
+attach --section
+autostart
+autostart holds
+autostart holds --by-day
+autostart holds --days
+autostart next
+autostart off
+autostart off --reason
+autostart on
+autostart on --below
+autostart on --gap
+autostart on --how
+autostart on --max-load
+autostart on --max-workers
+autostart on --quote
+autostart pause
+autostart pause --reason
+autostart resume
+autostart status
+autostart weight
+autostart weight --quote
+balance
+balance --change
+balance --evidence
+balance --hypothesis
+balance --list
+balance --metric
+balance --pass
+balance --state
+balance --verdict
+bench
+bench budget
+bench budget --task-wall
+bench budget --tokens
+bench budget --usd
+bench budget --wall
+bench candidates
+bench candidates --all
+bench candidates --benchmark
+bench candidates --department
+bench candidates --limit
+bench candidates --replay
+bench compare
+bench compare --branch
+bench fixture
+bench holdout
+bench nightly
+bench nightly --dry-run
+bench nightly --quote
+bench nightly --run
+bench report
+bench run
+bench run --agents
+bench run --dry-run
+bench run --engine
+bench run --keep
+bench run --label
+bench run --model
+bench run --quote
+bench run --resume
+bench run --setup
+bench run --worker
+bench run --workflow
+bench show
+bench smoke
+bench smoke --engine
+bench smoke --keep
+bench smoke --setup
+bench task
+brand
+brand --department
+check
+check --all
+check --index
+check --na
+check --section
+check-add
+check-add --section
+check-add --text
+check-edit
+check-edit --text
+check-remove
+check-script
+check-script --cli
+check-script --lib
+check-script --list
+check-script --new
+check-script --yes
+checklist
+ci
+ci gotest
+ci gotest --out
+ci reset
+ci run
+ci run --detach
+ci run --if-untested
+ci run --reinstall
+ci run --tier
+ci status
+ci status --tier
+ci watch
+ci watch --interval
+ci watch --once
+claim
+claim --assignee
+claim --force
+clarify
+clarify --answer
+clarify --assume
+clarify --how
+clarify --quote
+clarify --reason
+clean
+clean --dry-run
+clean --if-due
+clean --json
+close
+close --duplicate-of
+close --fixed-by
+cms
+cms up
+cms up --dry-run
+cms up --email
+cms up --port
+cms up --title
+codemap
+codemap --root
+comment
+comment --amend
+comment --body
+comment --body-file
+comment --text
+comments
+comments --author
+comments --kind
+comments --open
+comments --since
+connections
+connections --from
+connections --kind
+connections --to
+connector
+connector --accent
+connector --alignment
+connector --commercial
+connector --for
+connector --gender
+connector --instrumental
+connector --json
+connector --language
+connector --length-ms
+connector --limit
+connector --model
+connector --note
+connector --out
+connector --outside
+connector --placement
+connector --prompt
+connector --prompt-file
+connector --reason
+connector --ref
+connector --search
+connector --text
+connector --text-file
+connector --use-case
+connector check
+connector exec
+connector exec --as-owner
+connector spend
+connector spend --json
+connector sweep
+connectors
+context
+create
+create --body
+create --body-file
+create --department
+create --goal
+create --label
+create --parent
+create --priority
+create --requested-by
+create --status
+create --system
+create --title
+create --type
+critique
+critique --agent
+critique --brief
+critique --override
+critique --quote
+critique --reparse
+critique --show
+data
+data add
+data add --description
+data add --status
+data add --tier
+data list
+data remove
+data set-comment
+data set-comment --body
+data set-comment --text
+data set-status
+data set-tier
+decide
+decide --amend
+decide --at
+decide --confirm
+decide --deferred
+decide --expires
+decide --hard
+decide --how
+decide --let-go
+decide --paths
+decide --provisional
+decide --quote
+decide --ref
+decide --renew
+decide --replaces
+decide --scope
+decide --soft
+decide --text
+decision
+decision challenge
+decision challenge --for
+decision challenge --propose
+decision challenge --why
+decision challenges
+decision resolve
+decision resolve --for
+decision resolve --keep
+decision resolve --quote
+decisions
+decisions --in-force
+decisions --issue
+decisions --lead
+decisions --state
+decisions --status
+decisions --system
+decisions --touched
+department
+department add
+department add --commit
+department add --dry-run
+department add --goal
+department add --mission
+department add --parent
+department add --partner-path
+department list
+department partners
+department partners --slot
+department remove
+department remove --dry-run
+department show
+department update
+department update --drop-goal
+department update --dry-run
+department update --goal
+department update --mission
+department update --side
+department week
+department week --write
+deploy
+deploy --dry-run
+deploy --from
+deploy --last
+deploy --quote
+deploy --step
+dispatch
+dispatch --agent
+dispatch --autostart
+dispatch --force
+dispatch --fresh
+dispatch --how
+dispatch --quote
+dispatch --reprompt
+dispatch --takeover
+dispatch-prompt
+dispatch-prompt --json
+doctor
+doctor leaks
+doctor leaks --quiet
+doctor leaks --stop
+doctor leaks --under
+done
+evidence
+evidence add
+evidence add --force
+evidence add --step
+evidence list
+experiment
+experiment candidates
+experiment candidates --all
+experiment candidates --min
+experiment init
+experiment init --benchmark
+experiment init --change
+experiment init --hypothesis
+experiment init --source
+experiment init --target
+experiment list
+experiment queue
+experiment queue --quote
+experiment queue --ref
+experiment record
+experiment record --baseline
+experiment record --benchmark
+experiment record --candidate
+experiment rollback
+experiment run
+experiment run --baseline
+experiment run --benchmark
+experiment run --dry-run
+experiment run --quote
+experiment run --ref
+experiment show
+experiment unqueue
+experiment unqueue --quote
+experiment unqueue --ref
+global --config
+global --debug
+global --json
+global --project
+goal
+goal set
+goal set --date
+goal set --note
+goal write
+goal write --date
+goal write --merge
+goals
+handoff
+handoff decline
+handoff decline --reason
+handoff forward
+handoff forward --note
+handoffs
+handoffs --from
+handoffs --to
+handoffs --waiting
+handoffs --waiting-on
+health
+health backfill
+health backfill --days
+health lint
+health lint --all
+health lint --check
+health lint --fix
+health lint --list
+health lint --projects
+health lint --workflow
+health review
+health review --agent
+health review --attach
+health review --how
+health review --quote
+health review --schema
+health review --spawn
+health snapshot
+help
+help --department
+help --file
+help --system
+help --type
+help --workflow
+init
+init --force
+init --out
+init --template
+job
+job auto
+job due
+job run
+job run --again
+job run --agent
+job run --dry-run
+job run --how
+job run --quote
+job run --scheduled
+jobs
+lead
+lead brief
+lead brief --department
+lead brief --render
+lead brief --sections
+lead flush
+lead flush --file
+lead flush --run
+lead history
+lead history --days
+lead history --lead
+lead history --max
+lead list
+lead message
+lead rotate
+lead rotate --finish
+lead rotate --lead
+lead rotate --no-start
+lead spawn
+lead spawn --agent
+lead spawn --attach
+lead spawn --department
+lead spawn --headless
+lead state
+lead state --all
+lead state --lead
+lead state --path
+lead state --quote
+lead state --tomorrow
+lead tick
+lead tick --department
+lead tick --every
+lead tick --exit-on-news
+lead tick --observe
+lead tick --verbose
+lead tick --watch
+lead watch
+lead watch --every
+lead watch --run
+lead watch --until
+lead watch --until-change
+lead whoami
+list
+list --all
+list --assignee
+list --category
+list --department
+list --parent
+list --sort
+list --status
+list --system
+list --type
+list --version
+memory
+memory add
+memory add --at
+memory add --comment
+memory add --commit
+memory add --expires
+memory add --force
+memory add --issue
+memory add --kind
+memory add --links
+memory add --new
+memory add --scope
+memory add --suggest-pin
+memory add --supersedes
+memory add --system
+memory add --tag
+memory add --updates
+memory add --yes
+memory candidates
+memory candidates --all
+memory consolidate
+memory consolidate --scope
+memory edit
+memory edit --at
+memory edit --text
+memory entities
+memory entities --all
+memory entities --at
+memory entities --kind
+memory entities --only
+memory entities --scope
+memory entities --system
+memory entities --tag
+memory forget
+memory forget --reason
+memory list
+memory list --all
+memory list --at
+memory list --kind
+memory list --pinned
+memory list --scope
+memory list --suggested
+memory list --system
+memory list --tag
+memory pin
+memory search
+memory search --all
+memory search --at
+memory search --kind
+memory search --limit
+memory search --scope
+memory search --system
+memory search --tag
+memory show
+memory unpin
+next
+next --design
+next --version
+output
+output add
+output add --department
+output add --file
+output add --issue
+output add --job
+output add --kind
+output add --note
+output add --path
+output add --report
+output add --title
+output add --url
+output comments
+output comments --all
+output list
+output list --department
+output list --issue
+output list --state
+output publish
+output publish --url
+output reply
+output reply --text
+output review
+output review --how
+output review --quote
+output revise
+output revise --append-section
+output revise --body
+output revise --body-file
+output revise --file
+output revise --note
+output show
+output show --text
+output use
+output use --by
+outputs
+outputs --department
+outputs --issue
+outputs --state
+owner-step
+owner-step add
+owner-step add --body
+owner-step add --body-file
+owner-step add --due
+owner-step add --issue
+owner-step add --repeat
+owner-step add --title
+owner-step done
+owner-step done --quote
+owner-step drop
+owner-step drop --why
+owner-step list
+owner-step list --all
+page-check
+page-check --delay
+page-check --max
+page-check --max-title
+page-check --timeout
+playtest
+playtest prune
+playtest prune --all
+playtest prune --dry-run
+postmortem
+postmortem brief
+postmortem fixed
+postmortem fixed --by
+postmortem fixed --copies
+postmortem list
+postmortem list --grouped
+postmortem show
+postmortem start
+postmortem start --again
+postmortem start --agent
+postmortem start --attach
+postmortem start --how
+postmortem start --quote
+postmortem write
+postmortem write --file
+privacy
+privacy check
+privacy hook
+privacy pre-push
+process
+process --department
+process --file
+process --system
+process --type
+process --workflow
+project
+project init
+project init --config
+project init --dry-run
+project init --name
+project init --slug
+project init --template
+projects
+prompt-cell
+prompt-cell --baseline
+prompt-cell --benchmark
+prompt-cell --cell
+prompt-cell --json
+prompt-cell --ref
+prove
+prove --clear
+prove --commit
+prove --lead
+prove --lead-run
+prove --list
+prove --run
+prove --shot
+prove --step
+prove --test
+prove --value
+queue
+queue add
+queue add --after
+queue add --before
+queue add --blocked-on
+queue add --goal
+queue add --how
+queue add --idea
+queue add --merged
+queue add --note
+queue add --quote
+queue add --top
+queue block
+queue block --merged
+queue block --on
+queue done
+queue done --note
+queue done --sha
+queue drop
+queue drop --reason
+queue limits
+queue limits --below
+queue limits --max-workers
+queue link
+queue list
+queue list --all
+queue move
+queue move --after
+queue move --before
+queue move --bottom
+queue move --top
+queue next
+queue next --agent
+queue next --start
+queue quote
+queue quote --how
+queue quote --quote
+queue unblock
+queue unblock --on
+reel
+reel init
+reel qa
+reel qa --bounds
+reel qa --narration
+reel qa --plan
+reel qa --storyboard
+reel qa --template
+reel render
+reel render --out
+reel render --template
+reel routes
+reel routes --department
+reel schema
+reel shelve
+reel shelve --bounds
+reel shelve --department
+reel shelve --issue
+reel shelve --storyboard
+reel shelve --template
+reel shelve --title
+reel validate
+reel validate --render
+reel-legal
+ref
+ref --days
+ref --measure
+release
+release check
+release cut
+release pick
+release pick --release
+release publish
+release publish --dry-run
+release publish --first
+release setup
+release setup --dev
+replace
+replace --body
+replace --body-file
+replace --drop-copies
+replace --force
+replace --line
+replace --match
+replace --section
+replace --text
+report-bug
+report-bug --cmd
+report-bug --import
+report-bug --send
+retro
+retro archive
+retro archive --since
+retro archive --until
+retro list
+retro list --sections
+retro list --since
+retrospective
+retrospective --body
+retrospective --text
+rounds
+rounds --cannot-fix
+rounds --why
+rules
+rules --json
+search
+search --comments
+set-meta
+set-meta --clear
+set-meta --key
+set-meta --status
+set-meta --value
+set-type
+ship
+ship --by-hand
+ship --check
+ship --dry-run
+ship --no-changelog
+ship --recheck
+ship --rounds
+spend
+spend --all-projects
+spend --context
+spend --days
+spend --kinds
+spend --prices
+spend --since
+spend --turns
+spend --until
+start
+start --assignee
+start --full
+stats
+stats --all
+stats --by-model
+stats --days
+stats --spec-flow
+stats --waiting
+status
+status --hq
+status --md
+telemetry
+telemetry path
+telemetry path --global
+telemetry report
+telemetry report --global
+telemetry report --since
+telemetry report --top
+telemetry send
+telemetry send --quiet
+telemetry sent
+telemetry sent --full
+telemetry share
+trace
+trace --json
+trace --write
+tracker
+tracker init
+tracker init --remote
+tracker sync
+tracker sync --quiet
+transition
+transition --check
+transition --dry-run
+transition --field
+transition --to
+uncheck
+unclaim
+update
+update --body
+update --body-file
+update --label
+update --parent
+update --rename
+update --title
+upgrade
+upgrade --all
+upgrade --department
+upgrade --template
+uses
+uses --root
+version
+viewer
+viewer restart
+viewer restart --timeout
+workflow
+workflow catalog-bump
+workflow catalog-bump --dry-run
+workflow catalog-bump --version
+workflow catalog-check
+workflow catalog-check --base
+workflow catalog-na
+workflow catalog-na --clear
+workflow commit-msg
+workflow commit-msg --install
+workflow init
+workflow init --force
+workflow init --out
+workflow init --template
+workflow scan
+workflow scan --declined
+workflow scan --department
+workflow scan --dry-run
+workflow scan --forget
+workflow scan --installed
+workflow scan --template
+workflow upgrade
+workflow upgrade --all
+workflow upgrade --department
+workflow upgrade --template
+worktrees
+worktrees --dry-run
+worktrees --json
+yolo
+yolo extend
+yolo extend --until
+yolo off
+yolo off --reason
+yolo on
+yolo on --allow-releases
+yolo on --how
+yolo on --no-ci-valve
+yolo on --quote
+yolo on --until
+yolo queue
+yolo review
+yolo review --agree
+yolo review --how
+yolo review --quote
+yolo review --status
+yolo status

@@ -222,11 +222,33 @@ func TestReelShelveRefusesARedReelAndShelvesAGreenOne(t *testing.T) {
 	if reelExitCode(err) != 1 {
 		t.Fatalf("qa err = %v, want exit 1", err)
 	}
-	assertContains(t, out.String(), "QA: FAIL (1 of 7 checks)")
+	assertContains(t, out.String(), "QA: FAIL (1 of 12 checks)")
 	assertContains(t, out.String(), "✗ duration: 6.80 s (plan 6.80 s) (bound: 20-90 s")
 	if _, err := os.Stat(mp4 + ".qa.json"); err != nil {
 		t.Error(err)
 	}
+	// The project's bounds (reels/qa.json, here --bounds) override the
+	// kit's default; the storyboard's qa: overrides them in turn.
+	projectQA := filepath.Join(dir, "qa.json")
+	mustWrite(t, projectQA, `{"min_seconds": 20}`)
+	ctx, out = goalsCtx(t, proj, false)
+	if err := runReel(ctx, []string{"qa", mp4, "--storyboard", sb, "--template", tmpl, "--bounds", projectQA}); reelExitCode(err) != 1 {
+		t.Fatalf("qa with the project's min_seconds 20: %v\n%s", err, out.String())
+	}
+	assertContains(t, out.String(), "✗ duration: 6.80 s (plan 6.80 s) (bound: 20-90 s")
+	assertContains(t, readText(t, mp4+".qa.json"), `"min_seconds": "`+projectQA+`"`)
+	assertContains(t, out.String(), "Sampling: every frame at 30 fps")
+	over := filepath.Join(dir, "over.json")
+	mustWrite(t, over, strings.Replace(readText(t, sb), `"cta":{"text":"Go"}`, `"cta":{"text":"Go"},"qa":{"min_seconds":5}`, 1))
+	ctx, out = goalsCtx(t, proj, false)
+	if err := runReel(ctx, []string{"qa", mp4, "--storyboard", over, "--template", tmpl, "--bounds", projectQA}); err != nil {
+		t.Fatalf("the storyboard's min_seconds 5 over the project's 20: %v\n%s", err, out.String())
+	}
+	ctx, _ = goalsCtx(t, proj, false)
+	if err := runReel(ctx, []string{"qa", mp4, "--storyboard", sb, "--template", tmpl, "--bounds", filepath.Join(dir, "none.json")}); err == nil || reelExitCode(err) == 1 {
+		t.Fatalf("a --bounds file that isn't there: %v", err)
+	}
+
 	ctx, _ = goalsCtx(t, proj, false)
 	err = runReel(ctx, []string{"shelve", mp4, "--storyboard", red, "--template", tmpl, "--title", "Reel", "--department", "Marketing"})
 	var ce *exitCodeError
@@ -249,7 +271,7 @@ func TestReelShelveRefusesARedReelAndShelvesAGreenOne(t *testing.T) {
 		t.Fatalf("shelf = %+v", list)
 	}
 	o := list[0]
-	if o.Kind != "video" || o.State != outputs.StateReview || !strings.HasPrefix(o.Note, "QA pass (7 checks) · duration 6.80 s") || o.Report == "" {
+	if o.Kind != "video" || o.State != outputs.StateReview || !strings.HasPrefix(o.Note, "QA pass (12 checks) · duration 6.80 s") || o.Report == "" {
 		t.Fatalf("output = %+v", o)
 	}
 	md := readText(t, filepath.Join(outputs.FilesDir(proj), o.Report))
@@ -293,9 +315,18 @@ func TestReelDocNamesEveryCommand(t *testing.T) {
 			t.Errorf("docs/reels.md does not name issue-cli reel %s", sub)
 		}
 	}
-	for _, c := range []string{"duration", "aspect", "loudness", "black-frames", "safe-zone", "caption-sync", "caption-scene", "remotion.dev/license"} {
+	for _, c := range []string{"duration", "aspect", "loudness", "black-frames", "frozen-frames", "safe-zone", "caption-sync", "caption-scene", "voice-pace", "repeated-shot", "ending", "ai-label", "reels/qa.json", "remotion.dev/license"} {
 		if !strings.Contains(doc, c) {
 			t.Errorf("docs/reels.md does not name %s", c)
+		}
+	}
+	// The doc map and the CLI overview list the checks too.
+	for _, page := range []string{"doc-map.md", filepath.Join("CLI", "overview.md")} {
+		text := readText(t, filepath.Join("..", "..", "docs", page))
+		for _, c := range []string{"duration", "aspect", "loudness", "black-frames", "frozen-frames", "safe-zone", "caption-scene", "caption-sync", "voice-pace", "repeated-shot", "ending", "ai-label"} {
+			if !strings.Contains(text, c) {
+				t.Errorf("docs/%s does not name the reel qa check %s", page, c)
+			}
 		}
 	}
 }

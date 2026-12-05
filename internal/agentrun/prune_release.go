@@ -2,7 +2,6 @@ package agentrun
 
 import (
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -30,7 +29,7 @@ var (
 // ReleaseTags is the repository's tags that look like versions (v*), from
 // one git call; nil when git fails.
 func ReleaseTags(root string) []string {
-	out, err := exec.Command("git", "-C", root, "tag", "-l", "v*").Output()
+	out, err := gitRead("-C", root, "tag", "-l", "v*")
 	if err != nil {
 		return nil
 	}
@@ -96,7 +95,7 @@ func judgeRelease(in PruneInput, t Tree, line string) (gone, kind, why string) {
 	if head == "" {
 		head = t.Branch
 	}
-	out, err := exec.Command("git", "-C", in.Root, "rev-list", "--count", newest+".."+head).Output()
+	out, err := gitRead("-C", in.Root, "rev-list", "--count", newest+".."+head)
 	if err != nil {
 		return "", TreeUnmerged, "git rev-list " + newest + ".." + t.Branch + " failed: " + err.Error()
 	}

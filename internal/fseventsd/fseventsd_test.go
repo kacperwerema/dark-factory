@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/tmuxguard"
+	"github.com/kacperwerema/dark-factory/internal/viewerstate"
 )
 
 func TestMain(m *testing.M) { tmuxguard.Main(m) }
@@ -185,7 +186,33 @@ func TestAppendKeepsTheLastReadings(t *testing.T) {
 
 func stubRun(t *testing.T, f func(string, ...string) (string, error)) {
 	t.Helper()
+	prev, prevLive := run, Live
+	run, Live = f, true
+	t.Cleanup(func() { run, Live = prev, prevLive })
+}
+
+// A test binary takes no reading of the host: Live is off, and Read runs
+// nothing (TestATestBinaryNeverRecordsTheHostsFseventsd in internal/viewer
+// is the count it kept steady).
+func TestATestBinaryReadsNothingOfTheHost(t *testing.T) {
+	if Live {
+		t.Fatal("Live is on in a test binary")
+	}
+	off := func(string) string { return "" }
+	scenario := func(k string) string {
+		if k == viewerstate.MachineOffEnv {
+			return "1"
+		}
+		return ""
+	}
+	if LiveIn(true, off) || LiveIn(false, scenario) || !LiveIn(false, off) {
+		t.Error("LiveIn: want on only outside a test binary and a scenario")
+	}
+	ran := false
 	prev := run
-	run = f
+	run = func(string, ...string) (string, error) { ran = true; return "", nil }
 	t.Cleanup(func() { run = prev })
+	if _, err := Read(t0); !errors.Is(err, ErrNone) || ran {
+		t.Errorf("Read in a test binary: err = %v, ran = %v", err, ran)
+	}
 }

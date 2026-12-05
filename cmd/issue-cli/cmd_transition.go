@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/kacperwerema/dark-factory/internal/agentrun"
@@ -64,6 +65,8 @@ type transitionChecklistItem struct {
 	Index   int    `json:"index"`
 	ID      string `json:"id,omitempty"`
 	Text    string `json:"text"`
+	// More is the lines indented under the box (CheckboxItem.More).
+	More    string `json:"more,omitempty"`
 	Checked bool   `json:"checked"`
 	// Owner is why the box is the owner's (check refuses an agent), or
 	// empty: the same test the tick guard uses.
@@ -94,243 +97,414 @@ type transitionOutput struct {
 	NextSideEffects      []string `json:"next_side_effects,omitempty"`
 	NextCommand          string   `json:"next_command,omitempty"`
 	NextCommandNote      string   `json:"next_command_note,omitempty"`
-	Guidance             []string `json:"guidance,omitempty"`
+	// nextBoxes is nextMoveBoxes for NextStatus: the --check hint's ids.
+	nextBoxes []string
+	Guidance  []string `json:"guidance,omitempty"`
 	// YOLORule replaces the guidance's ask and stop sentences while YOLO is on.
 	YOLORule string `json:"yolo_rule,omitempty"`
 	// LeadComments are the lead: comments posted since the previous move.
 	LeadComments []leadComment `json:"lead_comments,omitempty"`
+	// OpenQuestions are the worker's questions a move to the last status
+	// leaves unanswered.
+	OpenQuestions []openQuestion `json:"open_questions,omitempty"`
 	// preMove is what printed before the move (lead comments, --check's
 	// lines), printed right after the ✓ line; never in --json.
 	preMove []byte
 }
 
 func runTransition(ctx *Context, args []string) error {
-	slug, rest, err := issueSlug(ctx, args, "transition")
+	a, err := parseTransitionArgs(ctx, args)
 	if err != nil {
 		return err
 	}
+	issue, issues, wf, err := resolveTransitionIssue(ctx, a)
+	if err != nil {
+		return err
+	}
+	hold := holdPreMove(ctx)
+	defer hold.release(ctx)
+	// "⚠" is part of the report, so stdout (docs/CLI/overview.md, "Which
+	// stream a warning is on"); under --json stdout is JSON only.
+	typeWarnings := ctx.Stdout
+	if ctx.JSONOutput {
+		typeWarnings = ctx.Stderr
+	}
+	printTypeWarnings(typeWarnings, wf, issue)
+	// Read before the move writes its row: the window is the previous move's.
+	leads := leadCommentsFor(ctx, issue)
+	if !ctx.JSONOutput {
+		printLeadComments(ctx.Stdout, leadCommentsHeading, leads)
+		if len(leads) > 0 {
+			fmt.Fprintln(ctx.Stdout)
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(issue.Status), strings.TrimSpace(a.to)) {
+		return printAlreadyAt(ctx, wf, issue)
+	}
+	if issue, wf, err = epicCloseShortcut(ctx, wf, issue, issues, a); err != nil {
+		return err
+	}
+	setTransitionRules(ctx, wf, issue, issues)
+
+	if a.dryRun {
+		return runTransitionDryRunChecks(ctx, wf, issue, issues, a, leads)
+	}
+	issue, issues, ticked, err := tickTransitionBoxes(ctx, wf, issue, issues, a)
+	if err != nil {
+		return err
+	}
+	// A real attempt logs each ledger hold its rules found (refused or
+	// passed under YOLO) as a held event, whatever the outcome.
+	defer recordDecisionHolds(ctx, wf, issues, issue.Slug, issue.Status, a.to)
+
+	mv, err := applyTransition(ctx, wf, issue, issues, a, ticked)
+	if err != nil {
+		return err
+	}
+	ctx.Stdout = hold.stdout
+	issue, err = movedTransitionOutput(ctx, wf, issue, a, leads, hold, &mv)
+	if err != nil {
+		return err
+	}
+	if err := printTransitionResult(ctx, mv.out); err != nil {
+		return err
+	}
+	fresh := markFreshSession(ctx, wf, issue, mv.from, a.to)
+	if !ctx.JSONOutput {
+		printAfterMove(ctx, wf, issue, issues, mv, leads, fresh)
+	}
+	if err := writeAfterMove(ctx, wf, issue, mv); err != nil {
+		return err
+	}
+	finishTransition(ctx, wf, issue, mv)
+	return nil
+}
+
+// setTransitionRules sets the per-call rules the workflow's checks read:
+// YOLO's deferred owner proof and decision holds, and a worker keeping its
+// own assignee, or claiming its own unclaimed issue by moving it.
+func setTransitionRules(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, issues []*tracker.Issue) {
+	wf.DeferOwnerProof = yoloDefersOwnerProof(ctx, issue)
+	wf.DeferDecisionHolds = wf.DeferOwnerProof // the same rule: YOLO on, no experiment
+	wf.KeepOwnAssignee = isOwnWorker(ctx, issues, issue)
+	if wf.KeepOwnAssignee {
+		wf.ClaimAs = agentNameForSlug(issue.Slug)
+	}
+}
+
+// transitionArgs is a transition call's parsed command line.
+type transitionArgs struct {
+	slug     string
+	to       string
+	fields   map[string]string
+	checkIDs []string
+	dryRun   bool
+}
+
+// parseTransitionArgs reads the slug, --field, --check, --to (or a
+// positional status) and --dry-run.
+func parseTransitionArgs(ctx *Context, args []string) (transitionArgs, error) {
+	var a transitionArgs
+	slug, rest, err := issueSlug(ctx, args, "transition")
+	if err != nil {
+		return a, err
+	}
+	a.slug = slug
 
 	// Pre-extract --field flags before FlagSet parsing — flag.FlagSet does not
 	// natively support repeated unknown flags, so we collect them ourselves.
-	fields, err := parseFieldFlags(rest)
-	if err != nil {
-		return err
+	if a.fields, err = parseFieldFlags(rest); err != nil {
+		return a, err
 	}
 	rest = stripFieldFlags(rest)
-	checkIDs, rest, _, err := parseCheckFlag(rest)
-	if err != nil {
-		return err
+	if a.checkIDs, rest, _, err = parseCheckFlag(rest); err != nil {
+		return a, err
 	}
 
 	fs := newFlagSet("transition", ctx)
 	toFlag := fs.String("to", "", "destination status")
 	dryRun := fs.Bool("dry-run", false, "list every unmet requirement without changing anything")
 	if err := rejectRemovedWaitFlags(rest); err != nil {
-		return err
+		return a, err
 	}
 	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
-		return err
+		return a, err
 	}
+	a.dryRun = *dryRun
 	to := *toFlag
 	if to == "" {
 		// Accept positional: transition <slug> <status>
-		for _, a := range fs.Args() {
-			if !strings.HasPrefix(a, "--") {
-				to = a
+		for _, arg := range fs.Args() {
+			if !strings.HasPrefix(arg, "--") {
+				to = arg
 				break
 			}
 		}
 	}
 	if to == "" {
-		return fmt.Errorf("--to is required\n\nExamples:\n  issue-cli transition %s --to \"testing\"\n  issue-cli transition %s --to \"waiting-for-team-input\" --field waiting=\"design review\"", slug, slug)
+		return a, fmt.Errorf("--to is required\n\nExamples:\n  issue-cli transition %s --to \"testing\"\n  issue-cli transition %s --to \"waiting-for-team-input\" --field waiting=\"design review\"", slug, slug)
 	}
-	to = strings.ToLower(to)
+	a.to = strings.ToLower(to)
+	return a, nil
+}
 
-	issue, issues, err := findIssueOrErr(ctx, slug)
+// resolveTransitionIssue finds the issue, refuses another worker's, and
+// loads its workflow.
+func resolveTransitionIssue(ctx *Context, a transitionArgs) (*tracker.Issue, []*tracker.Issue, *tracker.WorkflowConfig, error) {
+	issue, issues, err := findIssueOrErr(ctx, a.slug)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	if err := ownIssueOnly(ctx, issues, issue, "transition"); err != nil {
-		if wf, wfErr := issueWorkflow(ctx, issue); wfErr == nil && wf.IsSideStatus(to) {
-			return fmt.Errorf("%w\n\nA duplicate of your issue, or one your change fixes, you may close yourself when your lead asks:\n  %s", err,
+		if wf, wfErr := issueWorkflow(ctx, issue); wfErr == nil && wf.IsSideStatus(a.to) {
+			return nil, nil, nil, fmt.Errorf("%w\n\nA duplicate of your issue, or one your change fixes, you may close yourself when your lead asks:\n  %s", err,
 				tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli close %s --duplicate-of <your slug>   # or --fixed-by", issue.Slug)))
 		}
-		return err
+		return nil, nil, nil, err
 	}
 	wf, err := issueWorkflow(ctx, issue)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
-	printTypeWarnings(ctx.Stderr, wf, issue)
-	// What prints before the move (the lead's comments, --check's lines) is
-	// held until the move's outcome is known: a move prints its ✓ line first
-	// and these after it; a refusal, a dry run or "already at" prints them
-	// as they were, with no ✓ line.
-	stdout, preMove, held := ctx.Stdout, &bytes.Buffer{}, !ctx.JSONOutput
-	if held {
-		ctx.Stdout = preMove
-		defer func() {
-			if ctx.Stdout == preMove {
-				ctx.Stdout = stdout
-			}
-			if held {
-				stdout.Write(preMove.Bytes())
-			}
-		}()
-	}
-	// Read before the move writes its row: the window is the previous move's.
-	leads := leadCommentsFor(ctx, issue)
-	if !ctx.JSONOutput {
-		printLeadComments(ctx.Stdout, leads)
-	}
-	if strings.EqualFold(strings.TrimSpace(issue.Status), strings.TrimSpace(to)) {
-		return printAlreadyAt(ctx, wf, issue)
-	}
-	wf.DeferOwnerProof = yoloDefersOwnerProof(ctx, issue)
-	wf.DeferDecisionHolds = wf.DeferOwnerProof // the same rule: YOLO on, no experiment
-	wf.KeepOwnAssignee = isOwnWorker(ctx, issues, issue)
+	return issue, issues, wf, nil
+}
 
-	note := ctx.Stdout // check's lines and the --check note: stderr under --json
+// preMoveHold holds what prints before the move (the lead's comments,
+// --check's lines) until the move's outcome is known: a move prints its ✓
+// line first and these after it; a refusal, a dry run or "already at"
+// prints them as they were, with no ✓ line.
+type preMoveHold struct {
+	stdout io.Writer
+	buf    *bytes.Buffer
+	held   bool
+}
+
+func holdPreMove(ctx *Context) *preMoveHold {
+	h := &preMoveHold{stdout: ctx.Stdout, buf: &bytes.Buffer{}, held: !ctx.JSONOutput}
+	if h.held {
+		ctx.Stdout = h.buf
+	}
+	return h
+}
+
+// release puts stdout back and prints what is still held; deferred.
+func (h *preMoveHold) release(ctx *Context) {
+	if !h.held {
+		return
+	}
+	if ctx.Stdout == h.buf {
+		ctx.Stdout = h.stdout
+	}
+	h.stdout.Write(h.buf.Bytes())
+}
+
+// take hands the held lines to the caller, which prints them after the ✓ line.
+func (h *preMoveHold) take() []byte {
+	h.held = false
+	return h.buf.Bytes()
+}
+
+// transitionNote is where check's lines and the --check note go: stderr
+// under --json.
+func transitionNote(ctx *Context) io.Writer {
 	if ctx.JSONOutput {
-		note = ctx.Stderr
+		return ctx.Stderr
 	}
-	if *dryRun {
-		if len(checkIDs) > 0 {
-			if issue, err = probeTicked(ctx, issue, checkIDs); err != nil {
-				return err
-			}
-			printWarnings(note, checkSectionNote(wf, issue.BodyRaw, issue.Status, to, checkIDs))
-		}
-		return runTransitionDryRun(ctx, wf, issue, issues, slug, to, fields, leads)
-	}
-	ticked := false
-	if len(checkIDs) > 0 {
-		if err := wf.CheckTransitionOrder(issue.Status, to); err != nil {
-			return fmt.Errorf("failed to transition: %w\n\nNothing was ticked", err)
-		}
-		if err := tickForTransition(ctx, issue, checkIDs); err != nil {
-			return err
-		}
-		if issue, issues, err = findIssueOrErr(ctx, slug); err != nil {
-			return err
-		}
-		ticked = true
-		printWarnings(note, checkSectionNote(wf, issue.BodyRaw, issue.Status, to, checkIDs))
-	}
-	// A real attempt logs each ledger hold its rules found (refused or
-	// passed under YOLO) as a held event, whatever the outcome.
-	defer recordDecisionHolds(ctx, wf, issues, issue.Slug, issue.Status, to)
+	return ctx.Stdout
+}
 
-	if p := checkScriptGate(ctx.Project, wf, issue, to); p != nil {
-		return fmt.Errorf("failed to transition: %s: %s\n\nRun: %s", p.Requirement, p.Message, p.Fix[0])
+// runTransitionDryRunChecks probes --check's boxes, then lists every unmet
+// requirement without changing anything.
+func runTransitionDryRunChecks(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, issues []*tracker.Issue, a transitionArgs, leads []leadComment) error {
+	if len(a.checkIDs) > 0 {
+		var err error
+		if issue, err = probeTicked(ctx, issue, a.checkIDs); err != nil {
+			return err
+		}
+		printWarnings(transitionNote(ctx), checkSectionNote(wf, issue.BodyRaw, issue.Status, a.to, a.checkIDs))
 	}
-	tickProvenBeforeGate(ctx, wf, issue, to)
+	if why := wf.BuildPlanMissing(issue, issue.Status, a.to); why != "" {
+		fmt.Fprintf(transitionNote(ctx), "✗ %s\n", why)
+	}
+	return runTransitionDryRun(ctx, wf, issue, issues, a.slug, a.to, a.fields, leads)
+}
+
+// tickTransitionBoxes ticks --check's boxes before the move and re-reads the
+// issue; it reports whether it ticked any.
+func tickTransitionBoxes(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, issues []*tracker.Issue, a transitionArgs) (*tracker.Issue, []*tracker.Issue, bool, error) {
+	if len(a.checkIDs) == 0 {
+		return issue, issues, false, nil
+	}
+	if err := wf.CheckTransitionOrder(issue.Status, a.to); err != nil {
+		return nil, nil, false, fmt.Errorf("failed to transition: %w\n\nNothing was ticked", err)
+	}
+	if err := tickForTransition(ctx, issue, a.checkIDs); err != nil {
+		return nil, nil, false, err
+	}
+	issue, issues, err := findIssueOrErr(ctx, a.slug)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	printWarnings(transitionNote(ctx), checkSectionNote(wf, issue.BodyRaw, issue.Status, a.to, a.checkIDs))
+	return issue, issues, true, nil
+}
+
+// transitionMove is a move that went through: where from, what the workflow
+// did, the YOLO gate, and the output built from it.
+type transitionMove struct {
+	from   string
+	result tracker.TransitionResult
+	gate   yoloGate
+	out    transitionOutput
+}
+
+// applyTransition runs the gates (check scripts, red rounds, YOLO) and moves
+// the issue's file; a refusal comes back as the error to print.
+func applyTransition(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, issues []*tracker.Issue, a transitionArgs, ticked bool) (transitionMove, error) {
+	var mv transitionMove
+	if p := checkScriptGate(ctx.Project, wf, issue, a.to); p != nil {
+		return mv, ctx.refuse("transition/check_script", fmt.Errorf("failed to transition: %s: %s\n\nRun: %s", p.Requirement, p.Message, p.Fix[0]))
+	}
+	if !wf.IsSideStatus(a.to) {
+		if why := boardDataRefusal(ctx, issue); why != "" {
+			return mv, ctx.refuse("transition/na_boxes", fmt.Errorf("failed to transition: %s", why))
+		}
+	}
+	if why := wf.BuildPlanMissing(issue, issue.Status, a.to); why != "" {
+		return mv, ctx.refuse("transition/build_plan", fmt.Errorf("failed to transition: %s", why))
+	}
+	tickProvenBeforeGate(ctx, wf, issue, a.to)
 
 	// A side status (parked) is an escape hatch, not the held step: the
 	// cap holds the forward checks, so it neither refuses nor counts here.
 	var rounds *redRoundsRun
-	if !wf.IsSideStatus(to) {
-		if rounds, err = startRedRounds(ctx, wf, issue, to); err != nil {
-			return err
+	var err error
+	if !wf.IsSideStatus(a.to) {
+		if rounds, err = startRedRounds(ctx, wf, issue, a.to); err != nil {
+			return mv, err
 		}
 	}
-	gate, err := passYOLOGate(ctx, wf, issue, issues, to, fields)
-	if err != nil {
+	if mv.gate, err = passYOLOGate(ctx, wf, issue, issues, a.to, a.fields); err != nil {
 		rounds.finish(nil)
-		return err
+		return mv, err
 	}
-	from, result, err := wf.ApplyTransitionToFileWithFields(issue.FilePath, to, fields)
-	err = rounds.finish(err)
-	if err != nil {
+	mv.from, mv.result, err = wf.ApplyTransitionToFileWithFields(issue.FilePath, a.to, a.fields)
+	if err = rounds.finish(err); err != nil {
 		if ticked {
 			err = fmt.Errorf("%w\n\nThe --check boxes stay ticked; the issue stays at %s", err, issue.Status)
 		}
-		if b := blockedRefusal(gate, "failed to transition", err); b != nil {
-			return withOneCallLine(ctx, wf, slug, to, fields, b)
+		if b := blockedRefusal(mv.gate, "failed to transition", err); b != nil {
+			return mv, withOneCallLine(ctx, wf, a.slug, a.to, a.fields, b)
 		}
-		return withOneCallLine(ctx, wf, slug, to, fields, yoloRefusal(ctx.Stderr, gate, issue.Status, to, ctx.now(), fmt.Errorf("failed to transition: %w", err)))
+		return mv, withOneCallLine(ctx, wf, a.slug, a.to, a.fields, yoloRefusal(ctx.Stderr, mv.gate, issue.Status, a.to, ctx.now(), fmt.Errorf("failed to transition: %w", err)))
 	}
+	return mv, nil
+}
 
-	ctx.Stdout = stdout
+// movedTransitionOutput re-reads the moved issue and builds mv.out from it,
+// taking the held pre-move lines; it returns the re-read issue. moved is the
+// issue as read before the move.
+func movedTransitionOutput(ctx *Context, wf *tracker.WorkflowConfig, moved *tracker.Issue, a transitionArgs, leads []leadComment, hold *preMoveHold, mv *transitionMove) (*tracker.Issue, error) {
+	boardData := tickBoardData(ctx, moved)
 	var noRemote string
-	if isShipStatus(wf, to) {
-		noRemote = tickNoRemoteShipping(ctx, issue)
+	if isShipStatus(wf, a.to) {
+		noRemote = tickNoRemoteShipping(ctx, moved)
 	}
-	issue, _, err = findIssueOrErr(ctx, slug)
+	issue, _, err := findIssueOrErr(ctx, a.slug)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	out := buildTransitionOutput(ctx, wf, issue, from, to, result)
+	out := buildTransitionOutput(ctx, wf, issue, mv.from, a.to, mv.result)
+	if boardData != "" {
+		out.SideEffects = append(out.SideEffects, boardData)
+	}
 	if noRemote != "" {
 		out.SideEffects = append(out.SideEffects, noRemote)
 	}
 	out.LeadComments = leads
-	out.preMove = preMove.Bytes()
+	out.OpenQuestions = openQuestionsAtEnd(wf, issue, out.To)
 	out.NextCommand, out.NextCommandNote = yoloNextStep(ctx, wf, issue, issue.Status, out.NextStatus, out.NextCommand, out.NextCommandNote)
 	out.Guidance, out.YOLORule = yoloGuidance(ctx, wf, issue.Slug, out.Guidance)
-	if gate.Passed {
+	if mv.gate.Passed {
 		out.SideEffects = append(out.SideEffects, "YOLO: gate passed without the owner, marked for review after the fact")
 	}
-	if result.KeptAssignee {
+	if mv.result.KeptAssignee {
 		out.SideEffects = append(out.SideEffects, fmt.Sprintf("Assignee kept (%s): you are this issue's worker and carry on", issue.Assignee))
 	}
-	held = false // printTransitionResult prints them after the ✓ line
-	if err := printTransitionResult(ctx, out); err != nil {
+	out.preMove = hold.take() // printTransitionResult prints them after the ✓ line
+	mv.out = out
+	return issue, nil
+}
+
+// printAfterMove prints what follows the result block: the YOLO gate, the
+// handoff reminder, warnings, the shipping block, footprint and memories.
+func printAfterMove(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, issues []*tracker.Issue, mv transitionMove, leads []leadComment, fresh bool) {
+	to := mv.out.To
+	printYOLOGate(ctx.Stdout, mv.gate, mv.from, to, ctx.now())
+	if line := tracker.HandoffReminder(wf); line != "" && mv.out.NextStatus != "" && !fresh && whoAmI(ctx.Project, nil).Role == tracker.RoleWorker {
+		fmt.Fprintln(ctx.Stdout, line)
+	}
+	printWarnings(ctx.Stdout, criteriaWarnings(wf, issue, mv.from, to))
+	printWarnings(ctx.Stdout, afterInstallWarnings(wf, issue, to))
+	printWarnings(ctx.Stdout, wf.DecisionWarnings())
+	printWarnings(ctx.Stdout, leadCommentWarnings(ctx, issue.Slug, leads))
+	printWarnings(ctx.Stdout, openQuestionWarnings(ctx, issue.Slug, mv.out.OpenQuestions))
+	if isShipStatus(wf, to) {
+		fmt.Fprintln(ctx.Stdout)
+		printShippingBlock(ctx, issue, issues)
+	}
+	printTransitionFootprint(ctx.Stdout, ctx, wf, issue)
+	printTransitionMemories(ctx.Stdout, ctx, issue)
+}
+
+// writeAfterMove writes what the move leaves on the issue: YOLO's owner
+// checks and decision holds, who passed human-testing's gate, the clarify
+// round, and the playtest archive at the last status.
+func writeAfterMove(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, mv transitionMove) error {
+	if err := writeYOLOOwnerChecks(ctx, wf, issue, mv.from, mv.out.To, mv.gate.Passed); err != nil {
 		return err
 	}
-	fresh := markFreshSession(ctx, wf, issue, from, to)
-	if !ctx.JSONOutput {
-		printYOLOGate(ctx.Stdout, gate, from, to, ctx.now())
-		if line := tracker.HandoffReminder(wf); line != "" && out.NextStatus != "" && !fresh && whoAmI(ctx.Project, nil).Role == tracker.RoleWorker {
-			fmt.Fprintln(ctx.Stdout, line)
-		}
-		printWarnings(ctx.Stdout, criteriaWarnings(wf, issue, from, to))
-		printWarnings(ctx.Stdout, afterInstallWarnings(wf, issue, to))
-		printWarnings(ctx.Stdout, wf.DecisionWarnings())
-		printWarnings(ctx.Stdout, leadCommentWarnings(ctx, issue.Slug, leads))
-		if isShipStatus(wf, to) {
-			fmt.Fprintln(ctx.Stdout)
-			printShippingBlock(ctx, issue, issues)
-		}
-		printTransitionFootprint(ctx.Stdout, ctx, wf, issue)
-		printTransitionMemories(ctx.Stdout, ctx, issue)
-	}
-	if err := writeYOLOOwnerChecks(ctx, wf, issue, from, to, gate.Passed); err != nil {
+	if err := writeYOLODecisionHolds(ctx, wf, issue, mv.from); err != nil {
 		return err
 	}
-	if err := writeYOLODecisionHolds(ctx, wf, issue, from); err != nil {
+	if err := recordGatePasser(ctx, wf, issue, mv.from, mv.out.To); err != nil {
 		return err
 	}
-	if err := clarifyOnTransition(ctx, wf, issue, from, gate.Passed); err != nil {
+	if err := clarifyOnTransition(ctx, wf, issue, mv.from, mv.gate.Passed); err != nil {
 		return err
 	}
-	if wf.IsLastStatus(to) {
+	if wf.IsLastStatus(mv.out.To) {
 		archivePlaytestRuns(ctx, issue)
 	}
-	endOut := ctx.Stdout
-	if ctx.JSONOutput {
-		endOut = ctx.Stderr
-	}
+	return nil
+}
+
+// finishTransition runs the move's side effects outside the issue (handoff,
+// trace, queue, post-mortem, worker and worktree) and prints the closing
+// hints and the ✓ line again.
+func finishTransition(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, mv transitionMove) {
+	to := mv.out.To
+	endOut := transitionNote(ctx)
 	handoffEnded(ctx, endOut, wf, issue.Slug, to)
 	writeIssueTrace(ctx, endOut, issue)
 	queueMarkShipped(ctx, endOut, wf, issue.Slug, to)
 	postmortemAtTransition(ctx, endOut, wf, issue, to)
 	closeFinishedWorker(ctx, endOut, issue)
 	removeShippedWorktree(ctx, endOut, issue)
-	if wf.IsLastStatus(to) && !ctx.JSONOutput {
+	if ctx.JSONOutput {
+		return
+	}
+	if wf.IsLastStatus(to) {
 		printCIAfterDone(ctx, wf)
 		printMemoryReflection(ctx.Stdout, ctx, issue)
 	}
-	if !ctx.JSONOutput {
-		printCheckScriptHint(ctx.Stdout, ctx.Project, wf, issue)
-		if hint := outputsTransitionHint(ctx.Project, issue, wf, to); hint != "" {
-			fmt.Fprintln(ctx.Stdout, hint)
-		}
-		// Again last: memories and the trace line came after the first one,
-		// and `| tail -1` should still show that the issue moved.
-		fmt.Fprintln(ctx.Stdout, moveLine(from, to))
+	printCheckScriptHint(ctx.Stdout, ctx.Project, wf, issue)
+	if hint := outputsTransitionHint(ctx.Project, issue, wf, to); hint != "" {
+		fmt.Fprintln(ctx.Stdout, hint)
 	}
-	return nil
+	// Again last: memories and the trace line came after the first one,
+	// and `| tail -1` should still show that the issue moved.
+	fmt.Fprintln(ctx.Stdout, moveLine(mv.from, to))
 }
 
 // moveLine is a successful transition's first and last line.
@@ -367,7 +541,7 @@ func tickProvenBeforeGate(ctx *Context, wf *tracker.WorkflowConfig, issue *track
 		return
 	}
 	for _, o := range report.Overlaps() {
-		fmt.Fprintf(ctx.Stdout, "Warning: %s\n", o.Line())
+		fmt.Fprintf(ctx.Stdout, "⚠ %s\n", o.Line())
 	}
 	if err != nil || len(ticked) == 0 {
 		return
@@ -403,13 +577,14 @@ const dryRunHint = "Skip --dry-run next time: transition --to <status> --check <
 func runTransitionDryRun(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, issues []*tracker.Issue, slug, to string, fields map[string]string, leads []leadComment) error {
 	from := issue.Status
 	problems, yoloNote := yoloDryRun(ctx, wf, issue, from, to, collectTransitionProblems(ctx, wf, issue, slug, from, to, fields))
-	out := dryRunOutput{DryRun: true, Ready: len(problems) == 0, From: from, To: to, Slug: slug, Problems: problems, LeadComments: leads}
+	out := dryRunOutput{DryRun: true, Ready: len(problems) == 0, From: from, To: to, Slug: slug, Problems: problems, LeadComments: leads, OpenQuestions: openQuestionsAtEnd(wf, issue, to)}
 	if isShipStatus(wf, to) {
 		out.Warnings = openDepWarnings(shipDeps(ctx, issue, issues))
 	}
 	out.Warnings = append(out.Warnings, criteriaWarnings(wf, issue, from, to)...)
 	out.Warnings = append(out.Warnings, afterInstallWarnings(wf, issue, to)...)
 	out.Warnings = append(out.Warnings, wf.DecisionWarnings()...)
+	out.Warnings = append(out.Warnings, openQuestionWarnings(ctx, issue.Slug, out.OpenQuestions)...)
 	if out.Ready {
 		_, out.SideEffects = nextTransitionContract(wf, from, to)
 		out.SideEffects = sectionDryRunEffects(wf, issue, from, to, fields, out.SideEffects)
@@ -466,304 +641,27 @@ func stripFieldFlags(args []string) []string {
 	return out
 }
 
-func buildTransitionOutput(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, from, to string, result tracker.TransitionResult) transitionOutput {
-	next, nextOptional, optionals := defaultNextStep(wf, issue.Status)
-
-	guidance := []string{}
-	if prompt := strings.TrimSpace(wf.StatusPrompt(issue.Status)); prompt != "" {
-		guidance = append(guidance, prompt)
-	}
-	guidance = append(guidance, result.InjectedPrompts...)
-	if line := criteriaGuidance(wf, issue, issue.Status); line != "" {
-		guidance = append(guidance, line)
-	}
-
-	statusOptional := false
-	if s := wf.GetStatus(issue.Status); s != nil {
-		statusOptional = s.Optional
-	}
-	var nextRequires, nextSideEffects []string
-	var nextCommand, nextNote string
-	if next != "" {
-		guidance = append(guidance, wf.EntryPrompts(issue.Status, next)...)
-		nextRequires, nextSideEffects = issueTransitionContract(wf, issue, issue.Status, next)
-		nextCommand, nextNote = nextStepCommand(wf, issue.Slug, issue.Status, next)
-	}
-	checklist := collectChecklist(issue.BodyRaw, boxOwners(ctx, issue))
-	ownerChecks := ""
-	for _, it := range checklist {
-		if it.Owner != "" && !it.Checked {
-			ownerChecks = ownerChecksURL(ctx.Project, issue)
-		}
-	}
-	return transitionOutput{
-		From:                 from,
-		To:                   to,
-		Status:               issue.Status,
-		StatusOptional:       statusOptional,
-		Done:                 next == "" && !statusOptional,
-		Slug:                 issue.Slug,
-		File:                 issue.FilePath,
-		SideEffects:          transitionSideEffects(result),
-		Checklist:            checklist,
-		OwnerChecks:          ownerChecks,
-		BodyChanged:          result.BodyChanged,
-		CommentsChanged:      false,
-		Type:                 wf.ActiveType,
-		TypePath:             typePath(wf),
-		NextStatus:           next,
-		NextStatusOptional:   nextOptional,
-		OptionalNextStatuses: optionals,
-		NextRequires:         nextRequires,
-		NextSideEffects:      nextSideEffects,
-		NextCommand:          nextCommand,
-		NextCommandNote:      nextNote,
-		Guidance:             guidance,
-	}
-}
-
-// defaultNextStep picks the status to suggest after status: the next required
-// one, else the first remaining optional one (allOptional), plus the optional
-// side-paths. Side statuses (parked) are dropped when nothing required is
-// left, so a finished issue gets no next step.
-func defaultNextStep(wf *tracker.WorkflowConfig, status string) (next string, allOptional bool, optionals []string) {
-	required, optionals := wf.DefaultNextStatus(status)
-	if required != "" {
-		return required, false, optionals
-	}
-	var onPath []string
-	for _, o := range optionals {
-		if !wf.IsSideStatus(o) {
-			onPath = append(onPath, o)
-		}
-	}
-	if len(onPath) == 0 {
-		return "", false, nil
-	}
-	return onPath[0], true, onPath[1:]
-}
-
-func transitionSideEffects(result tracker.TransitionResult) []string {
-	var effects []string
-	if result.Update.Assignee != nil {
-		if *result.Update.Assignee == "" {
-			effects = append(effects, "assignee cleared")
-		} else {
-			effects = append(effects, fmt.Sprintf("assignee set to %q", *result.Update.Assignee))
-		}
-	}
-	if result.ClearedApproval {
-		effects = append(effects, "approval consumed")
-	}
-	if result.PromotedApproval != "" {
-		effects = append(effects, fmt.Sprintf("queued approval for %q is now active — run issue-cli start to continue", result.PromotedApproval))
-	}
-	sections := sectionEffects(result)
-	effects = append(effects, sections...)
-	if result.BodyAppended && len(sections) == 0 {
-		effects = append(effects, "workflow content appended to issue body")
-	} else if result.BodyChanged && !result.BodyAppended {
-		effects = append(effects, "issue body updated")
-	}
-	if len(result.InjectedPrompts) > 0 {
-		effects = append(effects, fmt.Sprintf("%d entry guidance prompt(s) injected", len(result.InjectedPrompts)))
-	}
-	return effects
-}
-
-// sectionEffects names each gate section a transition created or topped up
-// with missing boxes, so an agent sees which checklist it now has to work.
-func sectionEffects(result tracker.TransitionResult) []string {
-	var out []string
-	for _, sec := range result.Sections {
-		switch {
-		case sec.Created:
-			out = append(out, fmt.Sprintf("## %s appended", sec.Title))
-		case sec.BoxesAdded > 0:
-			out = append(out, fmt.Sprintf("## %s existed — added %s", sec.Title, missingBoxes(sec.BoxesAdded)))
-		case sec.StartersSkipped > 0:
-			out = append(out, fmt.Sprintf("## %s existed with its own boxes — kept them, left out the %d starter box(es)", sec.Title, sec.StartersSkipped))
-		}
-	}
-	return out
-}
-
-// sectionDryRunEffects rewrites the static "appends ## X section" side
-// effect for each section the issue already has: the transition adds only
-// the boxes it lacks, or leaves it as is.
-func sectionDryRunEffects(wf *tracker.WorkflowConfig, issue *tracker.Issue, from, to string, fields map[string]string, effects []string) []string {
-	probe := *issue
-	result := wf.ApplyTransitionWithFields(&probe, from, to, fields)
-	for _, sec := range result.Sections {
-		if sec.Created {
-			continue
-		}
-		line := fmt.Sprintf("Side-effect: ## %s exists with all its boxes — left as is", sec.Title)
-		if sec.BoxesAdded > 0 {
-			line = fmt.Sprintf("Side-effect: ## %s exists — adds %s", sec.Title, missingBoxes(sec.BoxesAdded))
-		}
-		if sec.StartersSkipped > 0 {
-			line = fmt.Sprintf("Side-effect: ## %s exists with its own boxes — kept, starter boxes left out", sec.Title)
-		}
-		static := fmt.Sprintf("Side-effect: appends ## %s section", sec.Title)
-		for i, e := range effects {
-			if e == static {
-				effects[i] = line
-			}
-		}
-	}
-	return effects
-}
-
-func missingBoxes(n int) string {
-	if n == 1 {
-		return "1 missing box"
-	}
-	return fmt.Sprintf("%d missing boxes", n)
-}
-
-// collectChecklist is body's boxes for a transition's output; owner (when
-// not nil) says why a box is the owner's (boxOwners).
-func collectChecklist(body string, owner func(tracker.CheckboxItem) string) []transitionChecklistItem {
-	var items []transitionChecklistItem
-	for _, it := range tracker.ListCheckboxes(body) {
-		item := transitionChecklistItem{
-			Section: it.Section,
-			Index:   it.Index,
-			ID:      it.ID,
-			Text:    it.Text,
-			Checked: it.Checked,
-		}
-		if owner != nil {
-			item.Owner = owner(it)
-		}
-		items = append(items, item)
-	}
-	return items
-}
-
-func printTransitionResult(ctx *Context, output transitionOutput) error {
-	if ctx.JSONOutput {
-		return writeJSON(ctx.Stdout, output)
-	}
-	fmt.Fprintln(ctx.Stdout, moveLine(output.From, output.To))
-	ctx.Stdout.Write(output.preMove)
-	fmt.Fprintf(ctx.Stdout, "file: %s\n", output.File)
-	statusDisp := output.Status
-	if output.StatusOptional {
-		statusDisp += " (optional)"
-	}
-	if output.Type != "" {
-		statusDisp += " | Type: " + output.Type
-	}
-	fmt.Fprintf(ctx.Stdout, "Status: %s\n", statusDisp)
-	for _, effect := range output.SideEffects {
-		fmt.Fprintf(ctx.Stdout, "✓ %s\n", capitalize(effect))
-	}
-	fmt.Fprintln(ctx.Stdout)
-
-	printWorkflowNextStepsFromData(ctx.Stdout, output)
-	return nil
-}
-
-func printWorkflowNextStepsFromData(w io.Writer, output transitionOutput) {
-	checklist, guidance := output.Checklist, output.Guidance
-	nextStatus, nextStatusOptional, optionalSidePaths := output.NextStatus, output.NextStatusOptional, output.OptionalNextStatuses
-	nextRequires, nextSideEffects, slug := output.NextRequires, output.NextSideEffects, output.Slug
-	if len(checklist) > 0 {
-		checked := 0
-		for _, item := range checklist {
-			if item.Checked {
-				checked++
-			}
-		}
-		fmt.Fprintf(w, "== Checklist (%d/%d) ==\n", checked, len(checklist))
-		const noSection = "\x00"
-		lastSection := noSection
-		hint := false
-		for _, item := range checklist {
-			if item.Section != lastSection {
-				lastSection = item.Section
-				header := item.Section
-				if header == "" {
-					header = "(no section)"
-				}
-				fmt.Fprintf(w, "## %s\n", header)
-			}
-			mark := " "
-			if item.Checked {
-				mark = "x"
-			}
-			prefix := ""
-			if item.Owner != "" {
-				prefix = ownerMark
-			}
-			if item.ID != "" {
-				fmt.Fprintf(w, "  %s [%s] %s%s\n", item.ID, mark, prefix, tracker.StripCheckboxID(item.ID, item.Text))
-				hint = hint || (!item.Checked && item.Owner == "")
-			} else {
-				fmt.Fprintf(w, "  %d. [%s] %s%s\n", item.Index, mark, prefix, item.Text)
-			}
-		}
-		if output.OwnerChecks != "" {
-			fmt.Fprintln(w, ownerFooter(output.OwnerChecks))
-		}
-		if hint {
-			fmt.Fprintf(w, "Tick done boxes by id, several at once: issue-cli check %s <id> [<id>...]\n", slug)
-			fmt.Fprintf(w, "Box text wrong? issue-cli check-edit %s <id> --text \"...\" (untick: issue-cli uncheck %s <id>; drop, other ids stay: issue-cli check-remove %s <id>)\n", slug, slug, slug)
-		}
-		fmt.Fprintln(w)
-	}
-	if len(guidance) > 0 || output.YOLORule != "" {
-		fmt.Fprintln(w, "== Guidance ==")
-		for _, prompt := range guidance {
-			fmt.Fprintf(w, "- %s\n", prompt)
-		}
-		if output.YOLORule != "" {
-			// The paragraph is in the briefing and start: one line here.
-			fmt.Fprintf(w, "- %s\n", tracker.YOLORulePointer)
-		}
-		fmt.Fprintln(w)
-	}
-	if output.Done {
-		fmt.Fprintln(w, "== Done ==")
-		fmt.Fprintf(w, "  %s is the end of the workflow: nothing is left to do on this issue.\n", output.Status)
-	}
-	if nextStatus != "" {
-		fmt.Fprintln(w, "== Next ==")
-		suffix := ""
-		if nextStatusOptional {
-			suffix = "   (optional — every remaining status is optional)"
-		}
-		cmd := output.NextCommand
-		if cmd == "" {
-			cmd = fmt.Sprintf("issue-cli transition %s --to %s", slug, shell.Quote(nextStatus))
-		}
-		fmt.Fprintf(w, "  %s%s\n", cmd, suffix)
-		if strings.HasPrefix(cmd, "issue-cli transition ") && hasOpenBox(checklist) {
-			fmt.Fprintln(w, "  (add --check <id> [<id>...] to tick the last boxes and move in one call)")
-		}
-		if output.NextCommandNote != "" {
-			fmt.Fprintf(w, "  %s\n", output.NextCommandNote)
-		}
-		renderNextTransitionContract(w, nextRequires, nextSideEffects)
-		if len(optionalSidePaths) > 0 {
-			fmt.Fprintln(w)
-			fmt.Fprintln(w, "Optional side-paths:")
-			for _, opt := range optionalSidePaths {
-				fmt.Fprintf(w, "  issue-cli transition %s --to %s\n", slug, shell.Quote(opt))
-			}
-		}
-	}
-}
-
 // markFreshSession posts the stage: mark when issue entered a session:
 // fresh status with its worker live, and tells whoever moved it what
 // happens next. It ends and starts nothing: a worker never starts an agent,
 // so the lead's dispatch --fresh does (agentrun.FreshStarts). It reports
-// whether it marked.
+// whether it marked. A tmux worker is known by ISSUE_VIEWER_ISSUE_SLUG and
+// ISSUE_VIEWER_PROJECT and its tmux session; AGENT_NAME is unset there. The
+// worker is live when its tmux session is, or when the caller is that worker
+// by AGENT_NAME (agent-<slug>), which only a bench sandbox sets: its worker
+// runs outside tmux, and bench run starts the next session.
 func markFreshSession(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, from, to string) bool {
-	if from == to || !wf.IsFreshStatus(to) || !agentrun.IsLive(ctx.Project, tracker.AgentSessionName(issue.Slug)) {
+	if from == to || !wf.IsFreshStatus(to) {
+		return false
+	}
+	// The stages' build_from needs no new session when this one already
+	// runs on the build model: a dispatch at the queue started it for the
+	// build (routing: stages:).
+	if wf.BuildHandoverOnly(to) && wf.OnBuildModel(issue) {
+		return false
+	}
+	name := tracker.AgentSessionName(issue.Slug)
+	if os.Getenv("AGENT_NAME") != name && !agentrun.IsLive(ctx.Project, name) {
 		return false
 	}
 	if err := tracker.AddCommentBy(issue.FilePath, 0, tracker.StageMarkComment(to), "cli", commentAuthor(ctx.Project, issue)); err != nil {

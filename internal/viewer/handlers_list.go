@@ -21,34 +21,6 @@ type IssueView struct {
 	WorkType string
 }
 
-// HasScore reports whether this view carries a computed score.
-func (i *IssueView) HasScore() bool {
-	return i != nil && i.Score != nil
-}
-
-func (i *IssueView) HasActiveAgent() bool {
-	return i != nil && len(i.ActiveSessions) > 0
-}
-
-type ListData struct {
-	Issues            []*IssueView
-	Statuses          []string
-	Systems           []string
-	Priorities        []string
-	Labels            []string
-	Assignees         []string
-	Filter            FilterParams
-	Total             int
-	Filtered          int
-	Prefix            string
-	ProjectName       string
-	ScoringEnabled    bool
-	Sort              string
-	CreatableStatuses []string
-	BodyTemplates     map[string]string
-	WorkTypes         []WorkTypeOption
-}
-
 type FilterParams struct {
 	Status   string
 	System   string
@@ -57,71 +29,6 @@ type FilterParams struct {
 	Assignee string
 	Search   string
 	Type     string
-}
-
-func (s *Server) handleList(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
-	issues, err := proj.LoadIssues()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	total := len(issues)
-	statuses, systems, priorities, labels, assignees := tracker.CollectFilterValues(issues)
-	systems = mergeSubdirSystems(systems, proj.IssueDir)
-
-	filter := FilterParams{
-		Status:   r.URL.Query().Get("status"),
-		System:   r.URL.Query().Get("system"),
-		Priority: r.URL.Query().Get("priority"),
-		Label:    r.URL.Query().Get("label"),
-		Assignee: r.URL.Query().Get("assignee"),
-		Search:   r.URL.Query().Get("search"),
-		Type:     r.URL.Query().Get("type"),
-	}
-
-	wf := proj.LoadWorkflow()
-	filtered := filterByType(filterIssues(issues, filter), wf, filter.Type)
-	sessionMap, _ := sessionsByIssueSlug(proj, issues)
-
-	views := issueViews(filtered, sessionMap)
-	attachWorkTypes(views, wf)
-	scoring := &wf.Scoring
-	attachScores(views, scoring)
-
-	sortKey := strings.TrimSpace(r.URL.Query().Get("sort"))
-	if sortKey == "" && scoring.Enabled && scoring.DefaultSort == "score_desc" {
-		sortKey = "score"
-	}
-	if sortKey == "score" && scoring.Enabled {
-		sortViewsByScore(views)
-	}
-
-	creatable, templates := createOptions(wf)
-
-	data := ListData{
-		Issues:            views,
-		Statuses:          statuses,
-		Systems:           systems,
-		Priorities:        priorities,
-		Labels:            labels,
-		Assignees:         assignees,
-		Filter:            filter,
-		Total:             total,
-		Filtered:          len(filtered),
-		Prefix:            prefix,
-		ProjectName:       proj.Name,
-		ScoringEnabled:    scoring.Enabled,
-		Sort:              sortKey,
-		CreatableStatuses: creatable,
-		BodyTemplates:     templates,
-		WorkTypes:         workTypeOptions(wf),
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "list.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
 }
 
 func (s *Server) handleHash(w http.ResponseWriter, r *http.Request, proj *tracker.Project) {
@@ -165,7 +72,7 @@ type issueJSON struct {
 	Type           string         `json:"type,omitempty"`
 	ActiveSessions []AgentSession `json:"active_sessions"`
 	HasActiveAgent bool           `json:"has_active_agent"`
-	// The server's colours: auto-refresh.js paints with these and keeps no
+	// The server's colours: a client paints with these and keeps no
 	// map of its own.
 	StatusColor     string `json:"status_color"`
 	StatusTextColor string `json:"status_text_color"`

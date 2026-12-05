@@ -17,8 +17,13 @@ import (
 // steps keyed by the issue's checkbox ids, setup/act/checks, and do/expect/why
 // for the owner. The action and check vocabulary is this runner's own.
 type Session struct {
-	Name     string        `yaml:"session"`
-	Issue    string        `yaml:"issue"`
+	Name  string `yaml:"session"`
+	Issue string `yaml:"issue"`
+	// IssueWas is the issue the session was written for, when that one
+	// has left the board and Issue names the one that owns the feature
+	// now: the step ids are IssueWas's boxes, so check reads them for shape
+	// only, and a branch that repoints the session adds no step.
+	IssueWas string        `yaml:"issue_was"`
 	Title    string        `yaml:"title"`
 	Scenario string        `yaml:"scenario"`
 	Checks   SessionChecks `yaml:"session_checks"`
@@ -270,7 +275,7 @@ func parseActions(nodes []yaml.Node, at errAt) []Action {
 	for i := range nodes {
 		n := &nodes[i]
 		if n.Kind != yaml.MappingNode || len(n.Content) != 2 {
-			at(n.Line, "an action is a single-key map, e.g. `click: board.search`")
+			at(n.Line, "an action is a single-key map, e.g. `click: issues.page`")
 			continue
 		}
 		out = append(out, Action{Kind: n.Content[0].Value, Arg: n.Content[1], Line: n.Line})
@@ -295,7 +300,7 @@ var pairCheck = map[string]bool{"beside": true, "below": true}
 // argument becomes {target: <string>}.
 func checksFromNode(n *yaml.Node, at errAt) []Check {
 	if n.Kind != yaml.MappingNode || len(n.Content) != 2 {
-		at(n.Line, "a check is a single-key map, e.g. `visible: board.search`")
+		at(n.Line, "a check is a single-key map, e.g. `visible: issues.page`")
 		return nil
 	}
 	kind, arg := n.Content[0].Value, n.Content[1]

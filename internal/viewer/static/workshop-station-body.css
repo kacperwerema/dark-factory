@@ -1,0 +1,33 @@
+/* The station's body: comments on a block and the data table; the stamp's optional approvals. One of the workshop stylesheets, loaded in the order css_bundles.go lists them. */
+/* ---- the station's body ---- */
+.wb-bc { position: relative; padding-right: 60px; min-height: 34px; }
+.wb-bc--head { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; padding-right: 60px; }
+.wb-bc-btn { position: absolute; right: 0; top: 0; min-width: 48px; min-height: 30px; padding: 0 8px; border: 1.5px solid var(--line); border-radius: 9px; background: #fff; font: inherit; font-size: 12px; font-weight: 700; color: var(--muted-2); cursor: pointer; }
+.wb-bc-btn--on, .wb-bc-btn[aria-pressed="true"] { border-color: var(--ink); background: var(--page); color: var(--ink); }
+.wb-bc-thread { flex: 1 1 100%; margin: 6px -60px 14px 0; padding: 12px; border: 2px solid var(--ink); border-radius: 12px; background: var(--page); display: flex; flex-direction: column; gap: 10px; }
+.wb-bc-thread[hidden], [data-bc-count][hidden] { display: none; }
+.wb .wb-bd-table tr[hidden] { display: none; } /* over the phone's stacked rows */
+.wb-bc-item { padding: 8px 10px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; font-size: 13.5px; }
+.wb-bc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; }
+.wb-bc-date { flex: 1; color: var(--muted-2); }
+.wb-bc-text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-bc-item--done .wb-bc-text { text-decoration: line-through; color: var(--muted-2); }
+.wb-bd { margin: 0 0 14px; }
+.wb-bd-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.wb-st-input.wb-bd-filter { width: auto; }
+.wb-md .wb-bd-table { display: table; width: 100%; margin: 0; }
+.wb-bd-table td { white-space: normal; }
+.wb-bd-desc, .wb-bd-comment { min-width: 140px; overflow-wrap: anywhere; }
+.wb-bd-text { min-height: 34px; padding: 5px 8px; border: 1.5px dashed var(--line); border-radius: 8px; }
+.wb-bd-table td .wb-bd-text a { display: inline; min-width: 0; overflow-wrap: anywhere; }
+.wb-bd-empty { color: var(--muted-2); }
+.wb-stamp-divert { padding-top: 8px; border-top: 1.5px dashed #E8C9A8; }
+.wb-stamp-divert > summary { min-height: 32px; font-size: 13.5px; font-weight: 700; cursor: pointer; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .wb .wb-bc-btn { min-height: 44px; }
+  .wb .wb-bc { min-height: 50px; }
+  .wb .wb-stamp-divert > summary { min-height: 44px; line-height: 32px; }
+  .wb .wb-bc:has(> .wb-bd) { padding: 50px 0 0; }
+  .wb .wb-bc:has(> .wb-bd) .wb-bc-thread { margin-right: 0; }
+  .wb .wb-bd .wb-st-input { min-height: 44px; }
+}

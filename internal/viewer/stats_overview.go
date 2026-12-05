@@ -31,10 +31,8 @@ type OverviewData struct {
 	// Privacy counts every project's work-files marker (privacy_view.go):
 	// "2 private · 1 in code repo".
 	Privacy string
-	// Classic is the classic page (?classic=1), kept across its links;
 	// Header is the Workshop Board page's (stats_overview_wb.html).
-	Classic bool
-	Header  WbHeader
+	Header WbHeader
 }
 
 // overviewHeader is the Workshop Board header across projects: Map › Stats,
@@ -49,16 +47,6 @@ func (s *Server) overviewHeader(now time.Time) WbHeader {
 // NoneLine says which projects have no snapshot and how one comes.
 func (d OverviewData) NoneLine() string {
 	return "No snapshot yet: " + strings.Join(d.None, ", ") + ". A project in git gets one daily while the viewer runs, or now with this command; history with health backfill."
-}
-
-// ClassicURL is the classic overview with the same range and sort.
-func (d OverviewData) ClassicURL() string {
-	for _, s := range d.Sorts {
-		if s.On {
-			return "/stats?" + url.Values{"classic": {"1"}, "range": {d.Range}, "sort": {s.Key}}.Encode()
-		}
-	}
-	return "/stats?classic=1"
 }
 
 // OverviewCell is one value and its sparkline.
@@ -99,18 +87,11 @@ func (s *Server) handleStatsOverview(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	q := r.URL.Query()
 	now := time.Now()
-	data := buildOverview(s.projects, q, now)
-	page := "stats_overview.html"
-	if q.Get("classic") == "1" {
-		data.Classic = true
-	} else {
-		page = "stats_overview_wb.html"
-		data.Header = s.overviewHeader(now)
-	}
+	data := buildOverview(s.projects, r.URL.Query(), now)
+	data.Header = s.overviewHeader(now)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, page, data); err != nil {
+	if err := s.tmpl.ExecuteTemplate(w, "stats_overview_wb.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
@@ -129,11 +110,7 @@ func buildOverview(projects []tracker.Project, q url.Values, now time.Time) Over
 		}
 	}
 	link := func(rng, sort string) string {
-		v := url.Values{"range": {rng}, "sort": {sort}}
-		if q.Get("classic") == "1" {
-			v.Set("classic", "1")
-		}
-		return "/stats?" + v.Encode()
+		return "/stats?" + url.Values{"range": {rng}, "sort": {sort}}.Encode()
 	}
 	for _, r := range statsRanges[:3] {
 		d.Ranges = append(d.Ranges, statsOption{Key: r.Key, Label: r.Label, On: r.Key == d.Range, Href: link(r.Key, sortKey)})

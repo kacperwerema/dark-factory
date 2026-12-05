@@ -23,6 +23,14 @@ type Subject struct {
 	Status     string
 	Department string
 	Lead       bool
+	// Stage is the routing: stages: stage of Status for this issue
+	// (tracker.StagePlan, StageBuild), "" when the stages don't cover it.
+	// Escalated says why a build start goes back to the plan model
+	// (tracker.BuildEscalation), "" for none.
+	Stage     string
+	Escalated string
+	// BuildFrom is the stages' first build status, for the why.
+	BuildFrom string
 }
 
 // IssueSubject is issue's subject in proj.
@@ -32,6 +40,7 @@ func IssueSubject(proj *tracker.Project, issue *tracker.Issue) Subject {
 		if d := proj.DepartmentOf(issue); d != "" {
 			s.Department = tracker.DepartmentKey(d)
 		}
+		withStage(&s, proj.LoadWorkflowForIssue(issue), issue)
 	}
 	return s
 }
@@ -56,6 +65,9 @@ type Choice struct {
 	// ModelWhy says which rule or default chose it.
 	Model    string
 	ModelWhy string
+	// Stage is the routing: stages: stage that picked Model
+	// (tracker.StagePlan, StageBuild), "" when another rule did.
+	Stage string
 }
 
 // DefaultModels are the models a worker starts on when no rule names one,
@@ -75,9 +87,16 @@ func ValidModel(m string) bool { return modelName.MatchString(m) }
 // ModelFor is the model a start of s on agent runs on, and why. The first
 // rule that matches s and names agent decides: its model:, or ModelDefault
 // for the project's own (""). When that rule names no model, or none
-// matches, a worker of a type in DefaultModels[agent] gets that model; leads
-// never do. "" with why "" is the project's own model, unchanged.
+// matches, a worker in a routing: stages: stage on the stages' agent gets
+// that stage's model (stageModel), else a worker of a type in
+// DefaultModels[agent] gets that model; leads never do. "" with why "" is the project's own model, unchanged.
 func ModelFor(cfg *tracker.RoutingConfig, s Subject, agent string) (model, why string) {
+	model, why, _ = modelFor(cfg, s, agent)
+	return model, why
+}
+
+// modelFor is ModelFor with the stage that picked the model, "" for none.
+func modelFor(cfg *tracker.RoutingConfig, s Subject, agent string) (model, why, stage string) {
 	agent = strings.TrimSpace(agent)
 	if cfg != nil {
 		for _, r := range cfg.Rules {
@@ -86,28 +105,31 @@ func ModelFor(cfg *tracker.RoutingConfig, s Subject, agent string) (model, why s
 			}
 			m := strings.TrimSpace(r.Model)
 			if strings.EqualFold(m, tracker.ModelDefault) {
-				return "", "model: default for " + r.Describe()
+				return "", "model: default for " + r.Describe(), ""
 			}
 			if m != "" {
-				return m, "model for " + r.Describe()
+				return m, "model for " + r.Describe(), ""
 			}
 			break // first match wins: a later rule's model doesn't reach it
 		}
 	}
 	if s.Lead {
-		return "", ""
+		return "", "", ""
+	}
+	if m, why, ok := stageModel(cfg, s, agent); ok {
+		return m, why, s.Stage
 	}
 	if m := DefaultModels[agent][strings.ToLower(strings.TrimSpace(s.Type))]; m != "" {
-		return m, "default for " + s.Type
+		return m, "default for " + s.Type, ""
 	}
-	return "", ""
+	return "", "", ""
 }
 
 // Pick is the agent the next start for s runs (pickAgent), with the model
 // ModelFor gives that agent.
 func Pick(cfg *tracker.RoutingConfig, s Subject, explicit string, st *State, now time.Time) Choice {
 	c := pickAgent(cfg, s, explicit, st, now)
-	c.Model, c.ModelWhy = ModelFor(cfg, s, c.Agent)
+	c.Model, c.ModelWhy, c.Stage = modelFor(cfg, s, c.Agent)
 	return c
 }
 

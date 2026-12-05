@@ -1,0 +1,19 @@
+{
+  "command": "autostart next",
+  "keys": {
+    ".": "object",
+    "below": "number",
+    "cap": "number",
+    "cores": "number",
+    "load": "number",
+    "load5": "number",
+    "load_found": "bool",
+    "max_load": "number",
+    "memory": "number",
+    "slug": "string",
+    "start": "bool",
+    "waiting": "bool",
+    "weight": "number",
+    "workers": "number"
+  }
+}

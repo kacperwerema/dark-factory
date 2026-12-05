@@ -36,11 +36,11 @@ steps:
   - id: TP1
     title: Known ids pass, unknown ones are named
     setup:
-      - open: /p/{project}/board?classic=1
-      - click: board.colum.backlog
+      - open: /p/{project}/
+      - click: issues.shelv.backlog
     checks:
-      - visible: [board.column.backlog, nope.not.here]
-      - text_equals: { target: board.column.backlog.count, text: "2" }
+      - visible: [issues.shelf.backlog, nope.not.here]
+      - text_equals: { target: issues.crate.ui/x.title, text: "2" }
       - http: { path: "/p/{project}/stats", contains: 'data-testid="gone.http.marker"' }
   - id: TP2
     title: Overlay targets
@@ -58,12 +58,12 @@ steps:
   - id: TP1
     title: Listed ids, urls, CLI and requests
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/
       - post: { path: "/p/{project}/x", json: { target: not.an.id, a: b } }
       - cli: [show, x/y, --target, whatever]
     checks:
-      - visible: board.column.backlog
-      - count: { pattern: board.card.*, within: board.column.backlog.cards, equals: 2 }
+      - visible: issues.shelf.backlog
+      - count: { pattern: issues.crate.*, within: issues.shelf.backlog, equals: 2 }
       - url: { contains: /board }
       - http: { path: "/p/{project}/board", contains: "class=\"wb-card\"" }
       - issue: { slug: x/y, status: backlog }
@@ -74,7 +74,7 @@ func TestTestIDsCheck(t *testing.T) {
 	withSessions(t, env, true, map[string]string{"bad.yaml": badSession, "good.yaml": goodSession})
 	got := run(t, env, "testids")
 	for _, want := range [][]string{
-		{"playtest/sessions/bad.yaml:10", "step TP1", `"board.colum.backlog"`, `did you mean "board.column.*"`},
+		{"playtest/sessions/bad.yaml:10", "step TP1", `"issues.shelv.backlog"`, `did you mean "issues.shelf.*"`},
 		{"playtest/sessions/bad.yaml:12", "step TP1", `"nope.not.here"`, "internal/testids"},
 		{"playtest/sessions/bad.yaml:14", "step TP1", `"gone.http.marker"`},
 		{"playtest/sessions/bad.yaml:18", "step TP2", `"ghost.overlay.target"`},
@@ -122,8 +122,8 @@ func TestLintTestIDsSeesAnEditedSession(t *testing.T) {
 	}
 
 	// Same size, same mtime: the kept parse stands, so the file isn't read.
-	edited := strings.Replace(goodSession, "visible: board.column.backlog", "visible: board.column.nothing", 1)
-	edited = strings.Replace(edited, "column.nothing\n", "colum.backlog1\n", 1)
+	edited := strings.Replace(goodSession, "visible: issues.shelf.backlog", "visible: issues.shelf.nothing", 1)
+	edited = strings.Replace(edited, "shelf.nothing\n", "shelv.nothing\n", 1)
 	if len(edited) != len(goodSession) {
 		t.Fatalf("the edit changed the size: %d, %d", len(edited), len(goodSession))
 	}
@@ -141,7 +141,7 @@ func TestLintTestIDsSeesAnEditedSession(t *testing.T) {
 	if err := os.Chtimes(path, old.Add(time.Minute), old.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if got := run(t, env, "testids"); !has(got, `"board.colum.backlog1"`) || len(got) != 1 {
+	if got := run(t, env, "testids"); !has(got, `"issues.shelv.nothing"`) || len(got) != 1 {
 		t.Errorf("an edit of the same size under a new mtime: %+v", got)
 	}
 
@@ -155,7 +155,7 @@ func TestLintTestIDsSeesAnEditedSession(t *testing.T) {
 	if err := os.WriteFile(path, []byte(edited+"# a comment\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := run(t, env, "testids"); !has(got, `"board.colum.backlog1"`) {
+	if got := run(t, env, "testids"); !has(got, `"issues.shelv.nothing"`) {
 		t.Errorf("a second edit straight after: %+v", got)
 	}
 }
@@ -218,8 +218,8 @@ var notAnID = "fresh.page.titel"
 		t.Errorf("want one finding, the misspelt id with the tree's suggestion: %+v", got)
 	}
 	// An id the binary carries but the tree doesn't list is a finding.
-	withSessions(t, env, true, map[string]string{"fresh.yaml": strings.Replace(session, "fixture.extra.marker", "board.column.backlog", 1)})
-	if got := run(t, env, "testids"); !has(got, `"board.column.backlog"`) {
+	withSessions(t, env, true, map[string]string{"fresh.yaml": strings.Replace(session, "fixture.extra.marker", "issues.shelf.backlog", 1)})
+	if got := run(t, env, "testids"); !has(got, `"issues.shelf.backlog"`) {
 		t.Errorf("an id only the binary lists: %+v", got)
 	}
 }

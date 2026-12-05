@@ -1,6 +1,7 @@
 session: lead-agents
-issue: workflow/lead-engineer-agents-a-project-lead-and-sub-leads-that-stabilise-an-epic
-title: Lead agents from the CLI, dispatch routing, the agents canvas and its spawn buttons
+issue: ui/one-crew-page-across-every-project-start-a-lead-stop-or-nudge-a-worker-pause-auto-start-from-the-phone
+issue_was: workflow/lead-engineer-agents-a-project-lead-and-sub-leads-that-stabilise-an-epic
+title: Lead agents from the CLI, dispatch routing and the spawn button
 scenario: leads
 
 # Live agents are faked with `cat` sessions on the scenario's private tmux
@@ -11,7 +12,7 @@ scenario: leads
 #
 # Every cli: call passes --project crew: in a directory with ./issues the CLI
 # otherwise builds a project from the folder name and ignores the config.
-# CLI-only steps open the canvas at the end, so the layout rules have a page.
+# The Crew page itself is the crew session. CLI-only steps open it at the end, so the layout rules have a page.
 
 session_checks:
   viewports: [1440x900, 390x844]
@@ -25,7 +26,7 @@ steps:
       - tmux: [new-session, -d, -s, lead-crew, cat]
     act:
       - cli: [--project, crew, lead, spawn]
-      - open: /p/{project}/agents?classic=1
+      - open: /p/{project}/agents
     checks:
       - cli: { args: [--project, crew, lead, spawn], contains: "Already live: CEO lead-crew" }
       - tmux: { session: lead-crew, present: true }
@@ -34,7 +35,7 @@ steps:
   - id: TP4
     title: approve without the human's words is refused with a hint
     setup:
-      - open: /p/{project}/agents?classic=1
+      - open: /p/{project}/agents
     checks:
       - cli: { args: [--project, crew, approve, ui/child, --to, testing], exit: 1, contains: "--quote" }
 
@@ -43,7 +44,7 @@ steps:
     setup:
       - tmux: [new-session, -d, -s, lead-crew, cat]
       - tmux: [new-session, -d, -s, agent-ui-child, cat]
-      - open: /p/{project}/agents?classic=1
+      - open: /p/{project}/agents
     checks:
       - cli: { args: [--project, crew, lead, list], contains: "CEO  live" }
       - cli: { args: [--project, crew, lead, list], contains: "ui/epic (in progress) · children running 1/2" }
@@ -59,7 +60,7 @@ steps:
       - tmux: [new-session, -d, -s, agent-ui-child, cat]
     act:
       - cli: [--project, crew, lead, message, project, ping from the human]
-      - open: /p/{project}/agents?classic=1
+      - open: /p/{project}/agents
     checks:
       - tmux: { pane: lead-crew, contains: "[from human] ping from the human" }
       - cli: { args: [--project, crew, lead, message, ui/child, ping from the human], exit: 1, contains: "SendMessage({to: \"agent-ui-child\"" }
@@ -71,86 +72,16 @@ steps:
       - tmux: [new-session, -d, -s, agent-ui-child, cat]
     act:
       - post: { path: "/p/{project}/issue/ui/child/dispatch", json: { agent: claude }, status: 200 }
-      - open: /p/{project}/agents?classic=1
+      - open: /p/{project}/agents
     checks:
       - http: { path: "/p/{project}/issue/ui/child/dispatch-prompt", contains: "You report to the project lead lead-crew (live). Your issue is part of epic ui/epic." }
       - cli: { args: [--project, crew, dispatch-prompt, ui/child], not_contains: "## Base branch" }
       - http: { path: "/p/{project}/agents/detail?session=agent-ui-child&issue=ui/child", json: { "branch": work/ui/child, "against": main } }
 
-  - id: TP8
-    title: The canvas shows the hierarchy You → lead → workers, their states, and the unfinished jobs
-    setup:
-      - tmux: [new-session, -d, -s, lead-crew, cat]
-      - tmux: [new-session, -d, -s, agent-ui-child, cat]
-      - tmux: [new-session, -d, -s, agent-ui-legacy, cat]
-      - open: /p/{project}/agents?classic=1
-    checks:
-      - visible: [agents.you, agents.node.lead-crew]
-      - count: { pattern: agents.node.agent-ui-child, within: agents.tree, equals: 1 }
-      - http: { path: "/p/{project}/agents.json", json: { "epics.0.children_running": 2, "epics.0.children_total": 2 } }
-      - text_contains: { target: agents.node.agent-ui-child.state, text: "at gate · testing" }
-      - text_contains: { target: agents.node.agent-ui-legacy.state, text: question }
-      - visible: agents.node.agent-ui-child.issue
-      - count: { pattern: agents.node.agent-cli-loner, within: agents.unfinished, equals: 1 }
-      - text_contains: { target: agents.node.agent-cli-loner.state, text: stopped }
-      - text_contains: { target: agents.live, text: "live · tmux ls" }
-      - hidden: agents.spawn_lead
-      # The tree's shape: toolbar over the canvas, each level under the
-      # one above it, nodes with real size.
-      - below: [agents.toolbar, agents.canvas]
-      - below: [agents.you, agents.node.lead-crew]
-      - below: [agents.node.lead-crew, agents.node.agent-ui-child]
-      - below: [agents.tree, agents.unfinished]
-      - size: { target: agents.node.lead-crew, min_width: 100, min_height: 20 }
-
-  - id: TP9
-    title: Show stopped and the Radial layout re-render the canvas
-    from: TP8
-    act:
-      - click: agents.opt.stopped
-      - check: { absent: agents.unfinished }
-      - click: agents.layout.radial
-    checks:
-      - visible: agents.radial
-      - absent: agents.tree
-      - selected: agents.layout.radial
-
-  - id: TP10
-    title: Clicking a live agent opens its tmux session and shows its issue and branch; a stopped one opens nothing
-    from: TP8
-    act:
-      - click: agents.node.agent-ui-child
-      - wait_for: agents.panel.branch
-      - check: { text_equals: { target: agents.panel.title, text: agent-ui-child } }
-      - check: { visible: [agents.panel.open, agents.panel.copy, agents.panel.issue] }
-      - check: { text_contains: { target: agents.panel.branch, text: "work/ui/child vs main" } }
-      # The scenario is headless (terminal: none), so opening reports the
-      # switch and attach commands instead of a window; with a terminal set it
-      # opens one. The board runs on the scenario's private tmux server, so
-      # the attach command names it (TMUX_TMPDIR=…) and works when pasted
-      # into any shell.
-      - check: { text_contains: { target: agents.panel.open_status, text: "From a shell: TMUX_TMPDIR=" } }
-      - check: { text_contains: { target: agents.panel.open_status, text: "tmux attach -t agent-ui-child" } }
-      - click: agents.node.agent-cli-loner
-    checks:
-      - text_equals: { target: agents.panel.title, text: agent-cli-loner }
-      - absent: [agents.panel.open, agents.panel.open_status]
-      - visible: agents.panel.copy
-
-  - id: TP11
-    title: Approve gate on an at-gate worker sets human_approval, and the worker turns working
-    from: TP8
-    act:
-      - click: agents.node.agent-ui-child
-      - click: agents.panel.approve
-    checks:
-      - issue: { slug: ui/child, field: human_approval, equals: testing }
-      - text_contains: { target: agents.node.agent-ui-child.state, text: working }
-
   - id: TP12
     title: Spawn lead in the Actions bar starts the project lead
     setup:
-      - open: /p/{project}/?classic=1
+      - open: /p/{project}/graph
       # Make lead-crew live after the page loaded, so the click re-attaches
       # instead of starting a real agent.
       - tmux: [new-session, -d, -s, lead-crew, cat]
@@ -160,27 +91,3 @@ steps:
     checks:
       - text_contains: { target: actions.modal.steps, text: "Existing session — attaching" }
       - tmux: { session: lead-crew, present: true }
-
-  - id: TP15
-    title: The canvas reads well at desktop and phone width, in Tree and Radial
-    from: TP8
-    targets:
-      - { id: agents.tree, note: "The hierarchy: you, the project lead and the workers (no epic boxes)" }
-      - { id: agents.unfinished, note: "Issues with work in flight and no live agent" }
-      - { id: agents.layout.radial, note: "Switch layouts here" }
-    checks:
-      - visible: [agents.node.lead-crew, agents.tree]
-    do: |
-      1. Look over the Tree at this window size: who leads whom, each worker's
-         state, the dashed links to issue cards, the Unfinished jobs lane.
-      2. Click agent-ui-child and read the panel. Clicking a live agent opens its
-         tmux session; this scenario has no terminal, so the panel shows the
-         attach command instead.
-      3. Switch to Radial and back.
-      4. Make the window narrow (about phone width, or DevTools at 390px) and
-         look again.
-    expect: |
-      The hierarchy (you → lead-crew → the workers) is
-      clear at a glance, states and issue cards are readable, the panel is easy
-      to use, and nothing you need is cut off at phone width.
-    why: ux-test checks the structure and layout rules; only you can say whether the canvas reads well.

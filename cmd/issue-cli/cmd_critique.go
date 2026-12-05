@@ -100,44 +100,7 @@ func runCritique(ctx *Context, args []string) error {
 	}
 
 	if *show || *override {
-		runs, err := critique.Load(issuesDir, slug)
-		if err != nil {
-			return err
-		}
-		latest := critique.Latest(runs, slug, issue.Status)
-		if latest == nil {
-			return fmt.Errorf("no critique run for %s from %s yet:\n\n  issue-cli critique %s", slug, issue.Status, slug)
-		}
-		if *show {
-			fmt.Fprintln(ctx.Stdout, critique.CommentText(latest))
-			for _, f := range latest.Report.Of(critique.Note) {
-				if !f.Malformed {
-					fmt.Fprintln(ctx.Stdout, "- "+f.String())
-				}
-			}
-			return nil
-		}
-		me := guardWho(ctx, issues, "critique --override")
-		if me.Role == tracker.RoleWorker {
-			return fmt.Errorf("an override is the owner's (you are %s, detected from %s): fix the blocks findings and run issue-cli critique %s again, or ask on your trail:\n  %s",
-				valueOr(me.Name, "a worker"), me.Signal, slug,
-				tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli comment %s \"question: ...\"", slug)))
-		}
-		quote := strings.TrimSpace(normalizeEscapedText(*quoteFlag))
-		if quote == "" {
-			return &usageError{msg: "critique --override needs --quote: the owner's words that let the gate pass. Nothing was recorded."}
-		}
-		if latest.ByHand() || !latest.Holds() {
-			fmt.Fprintf(ctx.Stdout, "Run %s is %s: nothing to override.\n", latest.ID, latest.Edge()+" "+latest.Verdict())
-			return nil
-		}
-		o := critique.Override{At: ctx.Now(), Quote: quote, By: valueOr(me.Name, "owner")}
-		if err := critique.RecordOverride(issuesDir, latest.ID, o); err != nil {
-			return err
-		}
-		_ = tracker.AddComment(issue.FilePath, 0, fmt.Sprintf("critique: run %s overridden by the owner: %q", latest.ID, quote), "issue-cli")
-		fmt.Fprintf(ctx.Stdout, "✓ Run %s overridden: the critique gate out of %s passes.\n", latest.ID, issue.Status)
-		return nil
+		return critiqueShowOrOverride(ctx, issue, issues, *show, *quoteFlag)
 	}
 
 	// No gate out of this status: the run is by hand, to stays "".
@@ -151,47 +114,18 @@ func runCritique(ctx *Context, args []string) error {
 		return nil
 	}
 
-	// Held runs are red rounds of the critique check: while its cap
-	// question is open the critic is not run again.
-	if rr, err := loadRedRounds(ctx, wf, issue); gated && err == nil {
-		check := redrounds.CritiqueCheck(issue.Status, to)
-		if q, open := rr.Open[check]; open {
-			return &redrounds.HoldError{Slug: slug, Question: q, Streak: rr.Streak(check), Max: rr.Max}
-		}
-	}
-
-	timeout, err := critique.Timeout(wf.Critique)
+	timeout, err := critiqueCanStart(ctx, wf, issue, to, gated)
 	if err != nil {
 		return err
 	}
-	if mem := autostart.ReadMemory(); mem.Found && !mem.CanStart {
-		return fmt.Errorf("mem-guard says no new agent now (%s); nothing started — run issue-cli critique %s again when memory is lower", mem.Note, slug)
-	}
-	if cpu := autostart.ReadLoad(); autostart.LoadHold(cpu, 0) != "" {
-		return fmt.Errorf("%s: the machine is busy; nothing started — run issue-cli critique %s again when the load is under %d", autostart.LoadHold(cpu, 0), slug, cpu.Cores)
-	}
 
 	pick := critiqueAgent(ctx.Project, wf, issue, *agentFlag, ctx.Now())
-	var command string
+	r := &critiqueRunner{ctx: ctx, wf: wf, slug: slug, from: issue.Status, to: to, dir: dir, timeout: timeout}
 	if wf.Critique != nil && strings.TrimSpace(wf.Critique.Command) != "" {
-		command = wf.Critique.Command
+		r.command = wf.Critique.Command
 		pick.Why, pick.Same = "critique: command:", false
 	}
-	argvFor := func(agent string) ([]string, error) {
-		if command != "" {
-			return nil, nil
-		}
-		argv, err := critiqueArgv(agent)
-		argv = critique.WithName(argv, critique.SessionName(slug))
-		if err != nil {
-			return nil, err
-		}
-		if !routing.Installed(agent) {
-			return nil, fmt.Errorf("%s is not on PATH; install it, pass --agent, or set critique: command: in %s", agent, issueWorkflowFileLabel(ctx.Project, wf))
-		}
-		return argv, nil
-	}
-	argv, err := argvFor(pick.Agent)
+	argv, err := r.argv(pick.Agent)
 	if err != nil {
 		return err
 	}
@@ -201,60 +135,177 @@ func runCritique(ctx *Context, args []string) error {
 			in.Diff = ""
 		}
 	}
-	brief := critique.Brief(in)
-	env := []string{"CRITIQUE_SLUG=" + slug, "CRITIQUE_FROM=" + issue.Status, "CRITIQUE_TO=" + to, "CRITIQUE_PATHS=" + strings.Join(in.Paths(), "\n")}
-	// took is the critics' wall time, both runs when one falls back: real
-	// time, not the context's clock, which a test may pin.
-	var took time.Duration
-	runCritic := func(agent, why string, argv []string) (string, error) {
-		edge := (&critique.Run{From: issue.Status, To: to}).Edge()
-		fmt.Fprintf(ctx.Stdout, "Critic: %s (%s), read-only in %s, %s; up to %s…\n", agent, why, dir, edge, timeout)
-		start := time.Now()
-		defer func() { took += time.Since(start) }()
-		return critique.Exec(context.Background(), dir, command, argv, brief, env, timeout)
-	}
-	out, runErr := runCritic(pick.Agent, pick.Why, argv)
+	r.brief = critique.Brief(in)
+	r.env = []string{"CRITIQUE_SLUG=" + slug, "CRITIQUE_FROM=" + issue.Status, "CRITIQUE_TO=" + to, "CRITIQUE_PATHS=" + strings.Join(in.Paths(), "\n")}
+	out, runErr := r.run(pick.Agent, pick.Why, argv)
+	out, fallback, runErr := r.fallback(&pick, out, runErr)
 
-	// A critic stopped by its usage limit: that subscription rests
-	// (routing's state, as for a worker) and the critic runs once more on
-	// the other installed agent that isn't resting.
-	var fallback string
-	if lim, ok := critiqueLimit(pick.Agent, command, out, runErr, ctx.Now()); ok {
-		_, _ = routing.Mark(routing.Dir(), lim, ctx.Project.Slug, "critique:"+slug, ctx.Now())
-		fallback = fmt.Sprintf("%s hit its usage limit (resting until %s)", lim.Agent, routing.RestUntilText(routing.Rest{Until: lim.Until, KnownReset: lim.KnownReset}, ctx.Now()))
-		fmt.Fprintf(ctx.Stdout, "%s: marked resting.\n", fallback)
-		next := ""
-		if command == "" && !pick.Chosen {
-			st, _ := routing.Load(routing.Dir())
-			next, _ = routing.Other(st, lim.Agent, ctx.Now())
-		}
-		if pick.Chosen {
-			fmt.Fprintf(ctx.Stdout, "%s was chosen by %s, so no other agent is tried; the run is recorded as failed.\n", lim.Agent, pick.Why)
-		} else if next == "" {
-			fmt.Fprintln(ctx.Stdout, "No other agent to run the critic on (installed and not resting); the run is recorded as failed.")
-		} else if nargv, err := argvFor(next); err != nil {
-			fmt.Fprintf(ctx.Stdout, "No fallback run on %s: %v; the run is recorded as failed.\n", next, err)
-			fallback += "; no fallback run on " + next + ": " + err.Error()
-		} else {
-			pick.Agent, pick.Why, pick.Same = next, lim.Agent+" at its usage limit", next == pick.writer
-			fallback += "; ran on " + next
-			out, runErr = runCritic(next, "fallback: "+pick.Why, nargv)
-			// Only one fallback; a second limit is marked, not run again.
-			if lim2, ok := critiqueLimit(next, command, out, runErr, ctx.Now()); ok {
-				_, _ = routing.Mark(routing.Dir(), lim2, ctx.Project.Slug, "critique:"+slug, ctx.Now())
-				fmt.Fprintf(ctx.Stdout, "%s hit its usage limit too: marked resting; the run is recorded as failed.\n", next)
-			}
-		}
-	}
-
-	run := &critique.Run{Slug: slug, From: issue.Status, To: to, At: ctx.Now(), Agent: pick.Agent, Worker: pick.Worker, Why: pick.Why, SameAgent: pick.Same, Head: head, Report: critique.Parse(out), Fallback: fallback, TookMS: max(took.Milliseconds(), 1)}
-	if command != "" {
+	run := &critique.Run{Slug: slug, From: issue.Status, To: to, At: ctx.Now(), Agent: pick.Agent, Worker: pick.Worker, Why: pick.Why, SameAgent: pick.Same, Head: head, Report: critique.Parse(out), Fallback: fallback, TookMS: max(r.took.Milliseconds(), 1)}
+	if r.command != "" {
 		run.Agent = "" // nobody knows which CLI the command runs
 	}
 	if runErr != nil {
 		run.Failed, run.Error = true, runErr.Error()
 	}
-	if err := critique.RecordWithRaw(issuesDir, run, out); err != nil {
+	return critiqueReport(ctx, wf, issue, run, out, gated)
+}
+
+// critiqueShowOrOverride prints the newest run from the issue's status
+// (show), or records the owner's override of it.
+func critiqueShowOrOverride(ctx *Context, issue *tracker.Issue, issues []*tracker.Issue, show bool, quoteFlag string) error {
+	slug, issuesDir := issue.Slug, ctx.Project.IssueDir
+	runs, err := critique.Load(issuesDir, slug)
+	if err != nil {
+		return err
+	}
+	latest := critique.Latest(runs, slug, issue.Status)
+	if latest == nil {
+		return fmt.Errorf("no critique run for %s from %s yet:\n\n  issue-cli critique %s", slug, issue.Status, slug)
+	}
+	if show {
+		fmt.Fprintln(ctx.Stdout, critique.CommentText(latest))
+		for _, f := range latest.Report.Of(critique.Note) {
+			if !f.Malformed {
+				fmt.Fprintln(ctx.Stdout, "- "+f.String())
+			}
+		}
+		return nil
+	}
+	me := guardWho(ctx, issues, "critique --override")
+	if me.Role == tracker.RoleWorker {
+		return fmt.Errorf("an override is the owner's (you are %s, detected from %s): fix the blocks findings and run issue-cli critique %s again, or ask on your trail:\n  %s",
+			valueOr(me.Name, "a worker"), me.Signal, slug,
+			tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli comment %s \"question: ...\"", slug)))
+	}
+	quote := strings.TrimSpace(normalizeEscapedText(quoteFlag))
+	if quote == "" {
+		return &usageError{msg: "critique --override needs --quote: the owner's words that let the gate pass. Nothing was recorded."}
+	}
+	if latest.ByHand() || !latest.Holds() {
+		fmt.Fprintf(ctx.Stdout, "Run %s is %s: nothing to override.\n", latest.ID, latest.Edge()+" "+latest.Verdict())
+		return nil
+	}
+	o := critique.Override{At: ctx.Now(), Quote: quote, By: valueOr(me.Name, "owner")}
+	if err := critique.RecordOverride(issuesDir, latest.ID, o); err != nil {
+		return err
+	}
+	_ = tracker.AddComment(issue.FilePath, 0, fmt.Sprintf("critique: run %s overridden by the owner: %q", latest.ID, quote), "issue-cli")
+	fmt.Fprintf(ctx.Stdout, "✓ Run %s overridden: the critique gate out of %s passes.\n", latest.ID, issue.Status)
+	return nil
+}
+
+// critiqueCanStart refuses a critic run while the critique check's cap
+// question is open or the machine has no room for an agent, and returns
+// the critic's timeout.
+func critiqueCanStart(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, to string, gated bool) (time.Duration, error) {
+	slug := issue.Slug
+	// Held runs are red rounds of the critique check: while its cap
+	// question is open the critic is not run again.
+	if rr, err := loadRedRounds(ctx, wf, issue); gated && err == nil {
+		check := redrounds.CritiqueCheck(issue.Status, to)
+		if q, open := rr.Open[check]; open {
+			return 0, &redrounds.HoldError{Slug: slug, Question: q, Streak: rr.Streak(check), Max: rr.Max}
+		}
+	}
+
+	timeout, err := critique.Timeout(wf.Critique)
+	if err != nil {
+		return 0, err
+	}
+	if mem := autostart.ReadMemory(); mem.Found && !mem.CanStart {
+		return 0, fmt.Errorf("mem-guard says no new agent now (%s); nothing started — run issue-cli critique %s again when memory is lower", mem.Note, slug)
+	}
+	if cpu := autostart.ReadLoad(); autostart.LoadHold(cpu, 0) != "" {
+		return 0, fmt.Errorf("%s: the machine is busy; nothing started — run issue-cli critique %s again when the load is under %d", autostart.LoadHold(cpu, 0), slug, cpu.Cores)
+	}
+	return timeout, nil
+}
+
+// critiqueRunner runs the critic: the workflow's command or an agent CLI,
+// on the brief and env it gets, in dir.
+type critiqueRunner struct {
+	ctx            *Context
+	wf             *tracker.WorkflowConfig
+	slug, from, to string
+	dir, command   string
+	brief          string
+	env            []string
+	timeout        time.Duration
+	// took is the critics' wall time, both runs when one falls back: real
+	// time, not the context's clock, which a test may pin.
+	took time.Duration
+}
+
+// argv is the command line the critic runs on agent, nil under a
+// critique: command:.
+func (r *critiqueRunner) argv(agent string) ([]string, error) {
+	if r.command != "" {
+		return nil, nil
+	}
+	argv, err := critiqueArgv(agent)
+	argv = critique.WithName(argv, critique.SessionName(r.slug))
+	if err != nil {
+		return nil, err
+	}
+	if !routing.Installed(agent) {
+		return nil, fmt.Errorf("%s is not on PATH; install it, pass --agent, or set critique: command: in %s", agent, issueWorkflowFileLabel(r.ctx.Project, r.wf))
+	}
+	return argv, nil
+}
+
+// run runs the critic once on agent and adds its wall time to took.
+func (r *critiqueRunner) run(agent, why string, argv []string) (string, error) {
+	edge := (&critique.Run{From: r.from, To: r.to}).Edge()
+	fmt.Fprintf(r.ctx.Stdout, "Critic: %s (%s), read-only in %s, %s; up to %s…\n", agent, why, r.dir, edge, r.timeout)
+	start := time.Now()
+	defer func() { r.took += time.Since(start) }()
+	return critique.Exec(context.Background(), r.dir, r.command, argv, r.brief, r.env, r.timeout)
+}
+
+// fallback handles a critic stopped by its usage limit: that subscription
+// rests (routing's state, as for a worker) and the critic runs once more
+// on the other installed agent that isn't resting. It returns the run's
+// output, the fallback's or the first's, what happened, and the run's
+// error.
+func (r *critiqueRunner) fallback(pick *criticPick, out string, runErr error) (string, string, error) {
+	ctx, slug := r.ctx, r.slug
+	lim, ok := critiqueLimit(pick.Agent, r.command, out, runErr, ctx.Now())
+	if !ok {
+		return out, "", runErr
+	}
+	_, _ = routing.Mark(routing.Dir(), lim, ctx.Project.Slug, "critique:"+slug, ctx.Now())
+	fallback := fmt.Sprintf("%s hit its usage limit (resting until %s)", lim.Agent, routing.RestUntilText(routing.Rest{Until: lim.Until, KnownReset: lim.KnownReset}, ctx.Now()))
+	fmt.Fprintf(ctx.Stdout, "%s: marked resting.\n", fallback)
+	next := ""
+	if r.command == "" && !pick.Chosen {
+		st, _ := routing.Load(routing.Dir())
+		next, _ = routing.Other(st, lim.Agent, ctx.Now())
+	}
+	if pick.Chosen {
+		fmt.Fprintf(ctx.Stdout, "%s was chosen by %s, so no other agent is tried; the run is recorded as failed.\n", lim.Agent, pick.Why)
+	} else if next == "" {
+		fmt.Fprintln(ctx.Stdout, "No other agent to run the critic on (installed and not resting); the run is recorded as failed.")
+	} else if nargv, err := r.argv(next); err != nil {
+		fmt.Fprintf(ctx.Stdout, "No fallback run on %s: %v; the run is recorded as failed.\n", next, err)
+		fallback += "; no fallback run on " + next + ": " + err.Error()
+	} else {
+		pick.Agent, pick.Why, pick.Same = next, lim.Agent+" at its usage limit", next == pick.writer
+		fallback += "; ran on " + next
+		out, runErr = r.run(next, "fallback: "+pick.Why, nargv)
+		// Only one fallback; a second limit is marked, not run again.
+		if lim2, ok := critiqueLimit(next, r.command, out, runErr, ctx.Now()); ok {
+			_, _ = routing.Mark(routing.Dir(), lim2, ctx.Project.Slug, "critique:"+slug, ctx.Now())
+			fmt.Fprintf(ctx.Stdout, "%s hit its usage limit too: marked resting; the run is recorded as failed.\n", next)
+		}
+	}
+	return out, fallback, runErr
+}
+
+// critiqueReport records run with its raw output, comments it on the
+// issue and prints whether the critique gate holds.
+func critiqueReport(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Issue, run *critique.Run, out string, gated bool) error {
+	slug, to := issue.Slug, run.To
+	if err := critique.RecordWithRaw(ctx.Project.IssueDir, run, out); err != nil {
 		return fmt.Errorf("recording the critique run: %w", err)
 	}
 	text := critique.CommentText(run)

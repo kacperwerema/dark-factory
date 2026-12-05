@@ -1,0 +1,43 @@
+session: leads-page
+issue: pslughallci-and-leads-have-a-playtest-session-of-their-own
+title: /leads - a live chip on each running lead's row, the CEO's and a department's, and none when nothing runs
+scenario: departments
+
+# Live leads are faked with `cat` sessions on the scenario's private tmux
+# server, so no real agent starts.
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP1
+    title: The CEO and the Marketing lead run; each has one row with a live chip, Product has no lead
+    proves: [AC2]
+    setup:
+      - tmux: [new-session, -d, -s, lead-acme, cat]
+      - tmux: [new-session, -d, -s, lead-acme-marketing, cat]
+      - open: /leads
+    checks:
+      - visible: [leads.page, leads.grid, leads.row.acme, leads.dept_leads]
+      - count: { pattern: leads.row.*, equals: 1 }
+      - count: { pattern: leads.row.*.live, equals: 1 }
+      - count: { pattern: leads.dept_lead.*.live, equals: 1 }
+      - visible: [leads.row.acme.live, leads.dept_lead.marketing, leads.dept_lead.marketing.live]
+      - count: { pattern: leads.dept_lead.*, equals: 1 }
+      - absent: leads.empty
+      - text_equals: { target: leads.row.acme.chat, text: "Talk to the CEO" }
+
+  - id: TP2
+    title: With no lead running no row has a live chip and each says not running
+    proves: [AC2]
+    setup:
+      - open: /leads
+    checks:
+      - visible: [leads.page, leads.row.acme]
+      - count: { pattern: leads.row.*.live, equals: 0 }
+      - count: { pattern: leads.dept_lead.*.live, equals: 0 }
+      - text_contains: { target: leads.row.acme, text: "not running" }
+      - text_contains: { target: leads.dept_lead.marketing, text: "lead" }
+      - absent: leads.empty

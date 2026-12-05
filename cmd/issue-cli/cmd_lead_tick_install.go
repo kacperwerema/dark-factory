@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -34,7 +33,7 @@ var installLagFixPaths = []string{"cmd/issue-cli", "internal", ":(exclude)intern
 var installLagFixes = func(root, version, branch string) []string {
 	rev := strings.TrimSuffix(strings.TrimSpace(version), "-dirty")
 	args := append([]string{"-C", root, "log", "--no-merges", "--format=%s", rev + "^{commit}.." + branch, "--"}, installLagFixPaths...)
-	out, err := exec.Command("git", args...).Output()
+	out, err := tickGitOutput(args...)
 	if err != nil {
 		return nil
 	}

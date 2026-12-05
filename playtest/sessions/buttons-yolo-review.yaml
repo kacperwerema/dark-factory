@@ -10,9 +10,9 @@ session_checks:
 
 steps:
   - id: TP3
-    title: YOLO review shows at most 11 actions, one primary per card or row
+    title: YOLO review shows at most 9 actions, one primary per card or row
     proves: [AC1, AC3]
     setup:
       - open: /p/{project}/yolo/review
     checks:
-      - buttons: { max: 11 }
+      - buttons: { max: 9 }

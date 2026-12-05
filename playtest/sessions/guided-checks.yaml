@@ -1,46 +1,50 @@
 session: guided-checks
-issue: workflow/guided-check-scripts-as-a-workflow-feature-scriptschecksname-sh-walk-the-owner-through-manual-checks
-title: An issue with a guided check script offers ▶ Run checks on its page and the Status page
+issue: ui/pages-that-count-owner-checks-read-each-guided-check-script-once-per-request-not-once-per-issue-per-worktree
+issue_was: workflow/guided-check-scripts-as-a-workflow-feature-scriptschecksname-sh-walk-the-owner-through-manual-checks
+title: An issue with a guided check script offers Run the checks on its station and the Status page
 scenario: checks
 
 session_checks:
   viewports: [1440x900, 390x844]
   layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
   console: no_errors
+  # wb-stampcard is a JS hook on the station's stamp form (not this issue's).
+  layout_ignore: [station.stamp]
 
 steps:
   - id: TP4
-    title: The band offers ▶ Run checks, and the click starts window check-script-<slug>
+    title: The station offers Run the checks, and the click starts window check-script-<slug>
     setup:
-      - open: /p/{project}/issue/cli/checks-due?classic=1
+      - open: /p/{project}/issue/cli/checks-due
     act:
-      - check: { text_contains: { target: detail.needs, text: "Run the guided checks: 1 script." } }
-      - check: { text_contains: { target: detail.needs, text: "tmux window check-script-cli-checks-due" } }
-      - check: { text_contains: { target: detail.needs.command, text: "issue-cli --project ck check-script cli/checks-due" } }
-      - check: { visible: [detail.needs.run_checks, detail.needs.copy] }
-      - click: detail.needs.run_checks
-      - wait_for: { text_contains: { target: detail.toast, text: "Started check-script-cli-checks-due" } }
-      - open: /p/{project}/issue/cli/checks-done?classic=1
+      - check: { text_contains: { target: station.move.task.checks, text: "tmux window, check-script-cli-checks-due" } }
+      - check: { text_contains: { target: station.move.task.checks, text: "issue-cli --project ck check-script cli/checks-due" } }
+      - check: { text_contains: { target: station.move.task.checks, text: "Copy the command" } }
+      - click: station.move.run_checks
+      - wait_for: { text_contains: { target: station.move.task.checks, text: "Started check-script-cli-checks-due" }, ms: 8000 }
+      - open: /p/{project}/issue/cli/checks-done
     checks:
-      - absent: detail.needs.run_checks
+      - absent: station.move.run_checks
     targets:
-      - { id: detail.needs, note: Needs you with ▶ Run checks }
+      - { id: station.move.task.checks, note: Your move with Run the checks }
     do: |
-      1. On Checks due, read the band.
-      2. Press ▶ Run checks. The scenario is headless, so the toast names
+      1. On Checks due, read your move.
+      2. Press Run the checks. The scenario is headless, so the line names
          the window and how to reach it instead of opening a terminal.
     expect: |
-      The band says a script walks you through the checks, names the tmux
-      window, and ▶ Run checks reads as the one action; Copy command is the
-      fallback. The toast says the window started.
-    why: ux-test sees the button and the toast; only you can say the band reads as one clear ask.
+      The step says a script walks you through the checks, names the tmux
+      window, and Run the checks reads as the one action; Copy the command is
+      the fallback. The line under it says the window started.
+    why: ux-test sees the button and the line; only you can say the step reads as one clear ask.
 
   - id: TP5
-    title: The Status page lists the issue under Checks
+    title: The Report counts the issue to check and Needs you lists it
     setup:
-      - open: /p/{project}/status?classic=1
-      - click: status.waiting.pop
+      - open: /p/{project}/status
+    act:
+      - check: { text_contains: { target: report.card.waiting, text: "1 to check" } }
+      - click: report.action.needs_you
     checks:
-      - visible: status.waiting.checks.cli/checks-due
-      - text_contains: { target: status.waiting.checks.cli/checks-due, text: "script checks-due · no run by you" }
-      - absent: status.waiting.checks.cli/checks-done
+      - http: { path: "/p/{project}/needs-you", contains: 'data-kind="checks" data-slug="cli/checks-due"' }
+      # The done one waits only at its gate.
+      - http: { path: "/p/{project}/needs-you", contains: 'data-kind="gate" data-slug="cli/checks-done"' }

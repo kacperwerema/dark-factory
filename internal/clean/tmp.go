@@ -35,12 +35,15 @@ var FactoryTmp = []TmpName{
 	// a removed worktree's stay behind.
 	{Prefix: "dark-factory-cover-", Suffix: ".out"}, {Prefix: "dark-factory-cover-", Suffix: ".guard.out"},
 	{Prefix: "dark-factory-cover-", Suffix: ".guard.out.merged"},
-	{Prefix: "issue-cli-help-"}, {Prefix: "issue-cli-introspect-"}, {Prefix: "issue-cli-test-xdg-"},
+	{Prefix: "issue-cli-help-"}, {Prefix: "issue-cli-output-"}, {Prefix: "issue-cli-introspect-"}, {Prefix: "issue-cli-test-xdg-"},
 	{Prefix: "issue-viewer-test-xdg-"}, {Prefix: "agentrun-test-xdg-"}, {Prefix: "lint-test-xdg-"},
 	{Prefix: "prove-run-results-"}, {Prefix: "check-script-"}, {Prefix: "experiment-revert-"},
 	{Prefix: "awe-bench-verify-"}, {Prefix: "bench-test-"}, // internal/bench test binary's shared fixtures
 	{Prefix: "issue-nudge-", Suffix: ".txt"}, {Prefix: "issue-approval-", Suffix: ".txt"},
 	{Prefix: "issue-edit-", Suffix: ".md"}, {Prefix: "issue-edit-status-", Suffix: ".txt"},
+	// cmd/viewer-memory's replay sandboxes (samples, dumps the heap's size),
+	// a heapdump viewer's dump file, internal/heapdump's test dump.
+	{Prefix: "viewer-memory-"}, {Prefix: "issue-viewer-heapdump-"}, {Prefix: "heapdump-test-"},
 }
 
 // Match reports whether name has this shape.

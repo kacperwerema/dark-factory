@@ -186,24 +186,60 @@ func TestDescendants(t *testing.T) {
 // test's t.TempDir after its cleanup. StopTree takes the whole tree: once it
 // returns, the grandchild writes nothing.
 func TestStopTreeStopsGrandchildren(t *testing.T) {
+	stop := func(cmd *exec.Cmd) {
+		if !procs.StopTree(cmd.Process.Pid, 30*time.Second) {
+			t.Error("StopTree: the tree is still running")
+		}
+	}
+	if grandchildWritesAfter(t, stop, 2*time.Second) {
+		t.Error("the grandchild wrote after StopTree returned")
+	}
+}
+
+// The check above has to see a grandchild that outlives its kill: a plain
+// kill of the child leaves the grandchild running, and it writes.
+func TestStopTreeCheckSeesAGrandchildThatOutlivesTheKill(t *testing.T) {
+	plain := func(cmd *exec.Cmd) { _ = cmd.Process.Kill() }
+	if !grandchildWritesAfter(t, plain, 20*time.Second) {
+		t.Error("a grandchild left running by a plain kill never wrote: the check can't tell a StopTree that leaves grandchildren running")
+	}
+}
+
+// grandchildWritesAfter starts a child whose own child waits for a go file
+// the test creates only after kill(child) returned, then writes. It reports
+// whether the grandchild wrote within wait. A loaded machine can't make it
+// write before the kill: StopTree took 1.6-2.5 s under 80 busy loops, and
+// the grandchild's old one-second sleep ran out before the kill reached it.
+func grandchildWritesAfter(t *testing.T, kill func(child *exec.Cmd), wait time.Duration) bool {
+	t.Helper()
 	dir := t.TempDir()
-	started, late := filepath.Join(dir, "started"), filepath.Join(dir, "late")
-	cmd := exec.Command("sh", "-c", `(: > `+started+`; sleep 1; echo late > `+late+`) & wait`)
+	started, goFile, late := filepath.Join(dir, "started"), filepath.Join(dir, "go"), filepath.Join(dir, "late")
+	// The grandchild gives up after about 60 s, so one nothing killed never
+	// outlives its test by much.
+	script := `(: > ` + started + `; i=0; while [ ! -e ` + goFile + ` ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; [ -e ` + goFile + ` ] && echo late > ` + late + `) & wait`
+	cmd := exec.Command("sh", "-c", script)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 400; i++ {
 		if _, err := os.Stat(started); err == nil {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if !procs.StopTree(cmd.Process.Pid, 5*time.Second) {
-		t.Error("StopTree: the tree is still running")
+	if _, err := os.Stat(started); err != nil {
+		procs.StopTree(cmd.Process.Pid, 5*time.Second)
+		t.Fatal("the grandchild never started")
 	}
+	kill(cmd)
 	_ = cmd.Wait()
-	time.Sleep(1500 * time.Millisecond)
-	if _, err := os.Stat(late); err == nil {
-		t.Error("the grandchild wrote after StopTree returned")
+	if err := os.WriteFile(goFile, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(late); err == nil {
+			return true
+		}
+	}
+	return false
 }

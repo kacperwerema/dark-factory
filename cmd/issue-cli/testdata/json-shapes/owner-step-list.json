@@ -1,0 +1,16 @@
+{
+  "command": "owner-step list",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].body": "string",
+    "[].by": "string",
+    "[].due": "string",
+    "[].id": "string",
+    "[].issue": "string",
+    "[].overdue": "bool",
+    "[].repeat_days": "number",
+    "[].state": "string",
+    "[].title": "string"
+  }
+}

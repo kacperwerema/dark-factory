@@ -88,6 +88,9 @@ type Event struct {
 	Issue  string `json:"issue,omitempty"`
 	Job    string `json:"job,omitempty"`
 	Note   string `json:"note,omitempty"`
+	// First (revise): a --path output's first revise copies the path's
+	// file onto the shelf as v1, under FilesDir; File is then v2.
+	First string `json:"first,omitempty"`
 	// review
 	State string `json:"state,omitempty"`
 	Quote string `json:"quote,omitempty"`
@@ -105,7 +108,9 @@ type Output struct {
 	Name       string `json:"department_name"`
 	Title      string `json:"title"`
 	Kind       string `json:"kind"`
-	// One of URL, File (under FilesDir) and Path (from the project root).
+	// One of URL, File (under FilesDir) and Path (from the project root);
+	// a revised --path output has File too (its newest version) and keeps
+	// Path as where v1 came from.
 	URL  string `json:"url,omitempty"`
 	File string `json:"file,omitempty"`
 	Path string `json:"path,omitempty"`
@@ -135,7 +140,8 @@ type Output struct {
 	// Uses are who recorded using it (issue-cli output use), oldest first.
 	Uses []Use `json:"uses,omitempty"`
 	// Versions are a file output's versions, oldest first: v1 is the file
-	// output add copied, each output revise adds one. File is the newest.
+	// output add copied (for a --path output, the path's file as its first
+	// revise found it), each output revise adds one. File is the newest.
 	Versions []Version `json:"versions,omitempty"`
 	// OpenComments is how many of the owner's comment threads on it are
 	// not resolved (comments.go).
@@ -399,11 +405,14 @@ func apply(byID map[string]*Output, e Event) error {
 		if !ok {
 			return fmt.Errorf("revise of unknown output %s", e.ID)
 		}
-		if o.File == "" || e.File == "" {
+		if e.File == "" || (o.File == "" && (o.Path == "" || e.First == "")) {
 			return fmt.Errorf("revise of %s names no shelf file", e.ID)
 		}
 		if o.State == StatePublished {
 			return fmt.Errorf("revise of published output %s", e.ID)
+		}
+		if o.File == "" { // a --path output's first revise: v1 is the path's copy
+			o.Versions = []Version{{N: 1, File: e.First, Date: o.Added, By: o.By}}
 		}
 		o.Versions = append(o.Versions, Version{N: o.Version() + 1, File: e.File, Poster: e.Poster, Date: when, By: e.By, Note: e.Note})
 		o.File, o.Poster, o.Report, o.State = e.File, e.Poster, e.Report, StateReview
@@ -715,37 +724,63 @@ func copyFile(p *tracker.Project, dept, id, src string) (string, error) {
 	return rel, out.Close()
 }
 
-// Revise records a new version of a file output: src is copied onto the
-// shelf next to the earlier ones and the output goes back in review (the
-// owner looks again). A published output, or one that isn't a shelf file,
-// can't be revised.
+// Revise records a new version of a file or --path output: src is copied
+// onto the shelf next to the earlier ones and the output goes back in review
+// (the owner looks again). A --path output's first revise copies the path's
+// file onto the shelf as v1 (the repo file is never written). A published
+// output, or a link, can't be revised.
 func Revise(p *tracker.Project, id, src, note, by string, now time.Time) (*Output, error) {
 	list, _ := Load(p)
 	o, err := Find(list, id)
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case o.State == StatePublished:
-		return nil, fmt.Errorf("output %s is published: it went out as it is; add a new output for a new version", o.ID)
-	case o.File == "":
-		return nil, fmt.Errorf("output %s is not a file on the shelf (%s): only file outputs (output add --file) have versions", o.ID, o.Where())
-	case strings.TrimSpace(src) == "":
+	if err := checkRevisable(p, o); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(src) == "" {
 		return nil, errors.New("output revise needs --file, the new version")
 	}
+	return revise(p, o, src, note, by, now)
+}
+
+// checkRevisable refuses an output that takes no new version.
+func checkRevisable(p *tracker.Project, o *Output) error {
+	switch {
+	case o.State == StatePublished:
+		return fmt.Errorf("output %s is published: it went out as it is; add a new output for a new version", o.ID)
+	case o.File == "" && o.Path == "":
+		return fmt.Errorf("output %s is a link (%s), not a file: only file and --path outputs have versions; add a new output for a new version", o.ID, o.Where())
+	case o.File == "" && !fileExists(PathFile(p, o)):
+		return fmt.Errorf("output %s's file %s is gone, so its v1 can't be kept: add the new version as a new output (output add --file)", o.ID, o.Path)
+	}
+	return nil
+}
+
+// revise copies src onto the shelf as o's next version and records it.
+func revise(p *tracker.Project, o *Output, src, note, by string, now time.Time) (*Output, error) {
 	if o.IsVideo() && VideoType(src) == "" {
 		return nil, fmt.Errorf("output %s is a video: the new version must be .mp4 or .webm too, got %s", o.ID, filepath.Base(src))
 	}
+	var first string
+	if o.File == "" { // a --path output: keep the path's file as v1
+		var err error
+		if first, err = copyFile(p, o.Department, o.ID+"-v1", PathFile(p, o)); err != nil {
+			return nil, fmt.Errorf("keeping %s as v1: %w", o.Path, err)
+		}
+	}
 	rel, err := copyFile(p, o.Department, fmt.Sprintf("%s-v%d", o.ID, o.Version()+1), src)
 	if err != nil {
+		removeShelf(p, first)
 		return nil, err
 	}
 	poster, posterErr := posterFor(p, rel)
-	e := Event{Op: OpRevise, ID: o.ID, Date: now.UTC().Format(time.RFC3339Nano), File: rel, Poster: poster, Note: strings.TrimSpace(note), By: by}
+	e := Event{Op: OpRevise, ID: o.ID, Date: now.UTC().Format(time.RFC3339Nano), File: rel, First: first, Poster: poster, Note: strings.TrimSpace(note), By: by}
 	if err := Append(p, e); err != nil {
+		removeShelf(p, first)
 		return nil, fmt.Errorf("recording the revision: %w", err)
 	}
-	list, _ = Load(p)
+	list, _ := Load(p)
 	out, err := Find(list, o.ID)
 	if out != nil {
 		out.PosterErr = posterErr
@@ -753,13 +788,20 @@ func Revise(p *tracker.Project, id, src, note, by string, now time.Time) (*Outpu
 	return out, err
 }
 
+// removeShelf removes a file copyFile made (rel under FilesDir; "" none).
+func removeShelf(p *tracker.Project, rel string) {
+	if rel != "" {
+		os.Remove(filepath.Join(FilesDir(p), filepath.FromSlash(rel)))
+	}
+}
+
 // SameTitle is the newest output of issue titled title (any case) that
-// Revise would take, or nil: a published or non-file one can't get a new
+// Revise would take, or nil: a published one or a link can't get a new
 // version, so naming it would send the caller to a refusal.
 func SameTitle(list []*Output, issue, title string) *Output {
 	title = strings.TrimSpace(title)
 	for _, o := range Select(list, Filter{Issue: issue}) {
-		if issue != "" && strings.EqualFold(strings.TrimSpace(o.Title), title) && o.File != "" && o.State != StatePublished {
+		if issue != "" && strings.EqualFold(strings.TrimSpace(o.Title), title) && (o.File != "" || o.Path != "") && o.State != StatePublished {
 			return o
 		}
 	}

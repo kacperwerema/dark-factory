@@ -99,17 +99,17 @@ func TestExperimentInitLabelsAProposalAtIdea(t *testing.T) {
 	}
 }
 
-// Every issue-cli command a hint in cmd_experiment.go names exists, and so
+// Every issue-cli command a hint in cmd_experiment*.go names exists, and so
 // does each --flag it gives that command (in the command's help).
 func TestExperimentHintsNameRealFlags(t *testing.T) {
-	src, err := os.ReadFile("cmd_experiment.go")
+	src, err := experimentSource()
 	if err != nil {
 		t.Fatal(err)
 	}
 	hintRe := regexp.MustCompile(`issue-cli ([a-z][a-z-]*)((?: [^\s"()]+)*)`)
 	flagRe := regexp.MustCompile(`--([a-z][a-z-]*)`)
 	n := 0
-	for _, m := range hintRe.FindAllStringSubmatch(string(src), -1) {
+	for _, m := range hintRe.FindAllStringSubmatch(src, -1) {
 		cmd := lookupCommand(m[1])
 		if cmd == nil {
 			t.Errorf("hint %q: no command %s", m[0], m[1])
@@ -541,4 +541,25 @@ func TestExperimentGuardSkipsTheTrackerInTheRepo(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	assertContains(t, out.String(), "Guard: ok")
+}
+
+// experimentSource is the experiment command's code: cmd_experiment.go and
+// its subcommands' files, tests left out.
+func experimentSource() (string, error) {
+	files, err := filepath.Glob("cmd_experiment*.go")
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return "", err
+		}
+		b.Write(data)
+	}
+	return b.String(), nil
 }

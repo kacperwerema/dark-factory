@@ -79,7 +79,7 @@ func printStatsSpecFlow(ctx *Context, proj *tracker.Project, issues []*tracker.I
 
 	pm := rep.PostMortem
 	pt := pm.Totals
-	fmt.Fprintf(w, "\nPost-mortem actions: %d proposed in %d post-mortems · %d applied, %d refused, %d overtaken, %d waiting\n", pt.Proposed, pt.PostMortems, pt.Applied, pt.Refused, pt.Overtaken, pt.Waiting)
+	fmt.Fprintf(w, "\nPost-mortem actions: %d proposed in %d post-mortems · %d applied, %d refused (%d by default), %d overtaken, %d waiting\n", pt.Proposed, pt.PostMortems, pt.Applied, pt.Refused, pt.Defaulted, pt.Overtaken, pt.Waiting)
 	if pt.PostMortems == 0 {
 		fmt.Fprintf(w, "  No post-mortem in range. One is written when an issue closes; every one: %s\n", cmd("issue-cli postmortem list"))
 	} else {

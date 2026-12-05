@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kacperwerema/dark-factory/internal/agentrun"
 	"github.com/kacperwerema/dark-factory/internal/leadstate"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 	"github.com/kacperwerema/dark-factory/internal/viewerstate"
@@ -130,6 +131,79 @@ func TestLeadTickWatchCarriesHeldOfAKilledTick(t *testing.T) {
 	}
 }
 
+// A tick that took a killed tick's lines is killed in its first pass, before
+// it holds anything of its own: the store has the lines as its own the
+// whole pass, so the next tick says them. Before, the lines were only in
+// its memory until the pass ended, and a kill there lost them.
+func TestLeadTickWatchKeepsCarriedLinesInItsFirstPass(t *testing.T) {
+	proj, _, _ := tickProject(t)
+	stubStart(t)
+	stubOldTicks(t)
+	stubTickSignals(t, true)
+	lead := tracker.LeadSessionName(proj)
+	s, _ := leadstate.Load(lead)
+	s.Held = &leadstate.HeldLines{PID: 4242, At: time.Now(), Lines: []string{"status: alpha moved to testing"}}
+	if err := s.Save(lead); err != nil {
+		t.Fatal(err)
+	}
+	origSweep, origSleep := sweepFinished, leadTickSleep
+	t.Cleanup(func() { sweepFinished, leadTickSleep = origSweep, origSleep })
+	leadTickSleep = func(time.Duration) bool { return false }
+	var inPass *leadstate.HeldLines
+	sweepFinished = func(*tracker.Project, []*tracker.Issue, map[string]bool) []agentrun.Finished {
+		s, _ := leadstate.Load(lead)
+		inPass = s.Held
+		return nil
+	}
+	tick(t, proj, "--watch", "--exit-on-news", "--every", "1m")
+	if inPass == nil || inPass.PID != os.Getpid() || !strings.Contains(strings.Join(inPass.Lines, "\n"), "status: alpha moved to testing") {
+		t.Fatalf("the store in the first pass doesn't keep the carried lines as this tick's: %+v", inPass)
+	}
+
+	// Killed there: the store stays as it was, with a pid that is gone.
+	sweepFinished = origSweep
+	s, _ = leadstate.Load(lead)
+	s.Held = &leadstate.HeldLines{PID: 4343, At: inPass.At, Lines: inPass.Lines}
+	if err := s.Save(lead); err != nil {
+		t.Fatal(err)
+	}
+	if out := tick(t, proj, "--watch", "--exit-on-news", "--every", "1m"); !strings.Contains(out, "(pid 4343) ended without a word") || !strings.Contains(out, "status: alpha moved to testing") {
+		t.Fatalf("the next tick doesn't say the carried lines:\n%s", out)
+	}
+}
+
+// A --watch tick listens for its stop signals before it records itself in
+// the lead's store and takes what a killed tick left: a signal sent as soon
+// as the store names the tick is caught, not the end of the process.
+func TestLeadTickWatchListensBeforeItRegisters(t *testing.T) {
+	proj, _, _ := tickProject(t)
+	stubStart(t)
+	stubOldTicks(t)
+	sigs, _ := stubTickSignals(t, true)
+	lead := tracker.LeadSessionName(proj)
+	s, _ := leadstate.Load(lead)
+	s.Held = &leadstate.HeldLines{PID: 4242, At: time.Now(), Lines: []string{"status: alpha moved to testing"}}
+	if err := s.Save(lead); err != nil {
+		t.Fatal(err)
+	}
+	orig := leadTickSleep
+	leadTickSleep = func(time.Duration) bool { return false }
+	t.Cleanup(func() { leadTickSleep = orig })
+	listened := false
+	leadTickSignals = func() (<-chan os.Signal, func()) {
+		listened = true
+		s, _ := leadstate.Load(lead)
+		if len(s.Watches) != 0 || s.Held == nil || s.Held.PID != 4242 {
+			t.Errorf("the tick registered before it listens for a signal: watches %+v held %+v", s.Watches, s.Held)
+		}
+		return sigs, func() {}
+	}
+	tick(t, proj, "--watch", "--exit-on-news", "--every", "1m")
+	if !listened {
+		t.Error("the tick never listened for a signal")
+	}
+}
+
 // The lead's next call names a stop as such, and a dead pid as killed or
 // a session gone, not only the session.
 func TestLeadTickMissingNamesAStop(t *testing.T) {
@@ -171,11 +245,36 @@ func tickProcess(t *testing.T, proj *tracker.Project) (*exec.Cmd, *bytes.Buffer)
 	cmd.Env = append(env, "ISSUE_CLI_TEST_AS_MAIN=1", "ISSUE_CLI_TEST_LEAD_SCOPE=project", "TMUX_TMPDIR="+t.TempDir())
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
+	startGroup(t, cmd)
+	return cmd, &out
+}
+
+// startGroup starts cmd as the leader of its own process group and ends
+// that group when the test does. A tick a signal stops exits where it is,
+// so a tmux client its pass started can outlive it and make
+// $TMUX_TMPDIR/tmux-<uid> while the test's TempDir is being removed
+// ("directory not empty"), or after, leaving the folder behind.
+func startGroup(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	return cmd, &out
+	t.Cleanup(func() { cmd.Process.Kill(); endGroup(t, cmd) })
+}
+
+// endGroup waits for cmd, a process startGroup started, then kills what
+// is left of its group and waits until none of it runs.
+func endGroup(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	cmd.Wait()
+	pgid := cmd.Process.Pid
+	syscall.Kill(-pgid, syscall.SIGKILL)
+	for until := time.Now().Add(time.Minute); syscall.Kill(-pgid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatalf("process group %d still runs a minute after its leader ended", pgid)
+		}
+	}
 }
 
 // waitTick polls cond until it holds, failing after a minute (a loaded
@@ -189,8 +288,10 @@ func waitTick(t *testing.T, what string, out *bytes.Buffer, cond func() bool) {
 	}
 }
 
-// tickedOnce: pid's watch is in some lead's store and its first observe
-// tick has written its state; it returns that lead.
+// tickedOnce: pid's watch is in some lead's store and an observe tick has
+// written its state; it returns that lead. Only for a project's first
+// tick: after it the state file is there already (heldBy waits for a later
+// one).
 func tickedOnce(pid int) (string, bool) {
 	files, _ := filepath.Glob(filepath.Join(leadstate.Dir(), "*.json"))
 	ticked, _ := filepath.Glob(filepath.Join(viewerstate.Dir(), "lead-tick", "*observe*.json"))
@@ -209,12 +310,19 @@ func tickedOnce(pid int) (string, bool) {
 	return "", false
 }
 
+// heldBy: lead's store says pid holds a line: one it held at the end of a
+// pass, or what it took from an earlier tick before its first one.
+func heldBy(lead string, pid int) bool {
+	s, err := leadstate.Load(lead)
+	return err == nil && s.Held != nil && s.Held.PID == pid
+}
+
 // The real process: SIGTERM makes the tick say its stop and exit 143; a
 // tick killed with SIGKILL leaves what it held, and the next tick's stop
 // says it.
 func TestLeadTickProcessSaysItsStopAndCarriesAKilledTicksLines(t *testing.T) {
 	if testing.Short() {
-		t.Skip("starts issue-cli processes")
+		t.Skip("-short: starts issue-cli processes")
 	}
 	proj := makeAutostartProject(t)
 
@@ -224,7 +332,7 @@ func TestLeadTickProcessSaysItsStopAndCarriesAKilledTicksLines(t *testing.T) {
 	if err := a.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	a.Wait()
+	endGroup(t, a)
 	if code := a.ProcessState.ExitCode(); code != 143 {
 		t.Errorf("exit code %d, want 143; output:\n%s", code, outA)
 	}
@@ -235,22 +343,33 @@ func TestLeadTickProcessSaysItsStopAndCarriesAKilledTicksLines(t *testing.T) {
 		t.Fatalf("store after the stop: %+v %+v", s.Tick, s.Watches)
 	}
 
+	// b's first pass sees base move, a line it holds for the next news.
+	// A line the test put in the store itself would be lost to b's own
+	// write at the end of that pass.
+	writeIssue(t, proj, "base", "done")
 	b, outB := tickProcess(t, proj)
-	waitTick(t, "the second tick to register", outB, func() bool { _, ok := tickedOnce(b.Process.Pid); return ok })
-	s, _ := leadstate.Load(lead)
-	s.Held = &leadstate.HeldLines{PID: b.Process.Pid, At: time.Now(), Lines: []string{"status: base in progress → done"}}
-	if err := s.Save(lead); err != nil {
-		t.Fatal(err)
-	}
+	waitTick(t, "the second tick to hold the move", outB, func() bool { return heldBy(lead, b.Process.Pid) })
 	b.Process.Signal(syscall.SIGKILL)
-	b.Wait()
+	endGroup(t, b)
 
 	c, outC := tickProcess(t, proj)
-	waitTick(t, "the third tick to register", outC, func() bool { _, ok := tickedOnce(c.Process.Pid); return ok })
+	waitTick(t, "the third tick to take the held move", outC, func() bool { return heldBy(lead, c.Process.Pid) })
 	c.Process.Signal(syscall.SIGTERM)
-	c.Wait()
+	endGroup(t, c)
 	want := fmt.Sprintf("lead tick: the tick before this one (pid %d) ended without a word", b.Process.Pid)
-	if out := outC.String(); !strings.Contains(out, want) || !strings.Contains(out, "\nstatus: base in progress → done\nlead tick: stopped by SIGTERM") {
+	if out := outC.String(); !strings.Contains(out, want) || !strings.Contains(out, "status: base in progress → done\nlead tick: stopped by SIGTERM") {
 		t.Fatalf("the killed tick's lines didn't come out:\n%s", out)
+	}
+}
+
+// endGroup leaves nothing of a process's group running: a child the
+// leader left behind when it ended (as a signalled tick leaves its tmux
+// client) is gone once endGroup returns.
+func TestEndGroupEndsWhatTheLeaderLeftBehind(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "sleep 60 & exit 0")
+	startGroup(t, cmd)
+	endGroup(t, cmd)
+	if err := syscall.Kill(-cmd.Process.Pid, 0); err != syscall.ESRCH {
+		t.Fatalf("process group %d after endGroup: %v, want ESRCH", cmd.Process.Pid, err)
 	}
 }

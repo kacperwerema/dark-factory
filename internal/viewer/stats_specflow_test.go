@@ -89,7 +89,7 @@ func TestStatsSpecFlowSection(t *testing.T) {
 	for key, want := range map[string]string{
 		"specflow-clarify":    "1 design (0 with nothing to ask) · 1 question, 1.0 per design: 0 owner-answered, 1 assumed, 0 open",
 		"specflow-redrounds":  "1 question on 1 issue · 1 open, 0 resolved",
-		"specflow-postmortem": "1 action proposed in 1 post-mortem · 0 applied, 1 refused, 0 overtaken, 0 waiting",
+		"specflow-postmortem": "1 action proposed in 1 post-mortem · 0 applied, 1 refused (0 by default), 0 overtaken, 0 waiting",
 	} {
 		card := specFlowCard(t, page, key)
 		if !strings.Contains(card, want) || !strings.Contains(card, `href="/p/test-project/issue/widget"`) {

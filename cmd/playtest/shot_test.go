@@ -73,7 +73,7 @@ func TestShotUnrollsTheScrollingFloor(t *testing.T) {
 	defer srv.Close()
 	b, err := NewBrowser(false, 800, 600)
 	if err != nil {
-		t.Skip(err)
+		t.Skip("no Chrome:", err)
 	}
 	defer b.Close()
 	dir := t.TempDir()

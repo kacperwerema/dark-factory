@@ -1,0 +1,11 @@
+{
+  "command": "owner-step add --title 'Request indexing' --due +3d --repeat 1w --body …",
+  "keys": {
+    ".": "object",
+    "due": "string",
+    "id": "string",
+    "issue": "string",
+    "repeat_days": "number",
+    "url": "string"
+  }
+}

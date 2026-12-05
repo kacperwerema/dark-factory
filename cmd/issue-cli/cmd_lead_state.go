@@ -222,6 +222,9 @@ func leadStateView(ctx *Context, lead string, issues []*tracker.Issue, now time.
 	if steps, err := ownerstep.LoadOpen(proj.IssueDir, now); err == nil {
 		v.OwnerSteps = ownerstep.Lines(steps, now)
 	}
+	if e, ok := leadstate.LastExit(lead); ok {
+		v.LastExit = &e
+	}
 	dept := ""
 	if d := proj.DepartmentOfLead(lead); d != nil {
 		dept = d.Name
@@ -260,15 +263,9 @@ func leadStateView(ctx *Context, lead string, issues []*tracker.Issue, now time.
 
 	if queue.Exists(proj.IssueDir) {
 		if q, err := queue.Load(proj.IssueDir); err == nil {
-			for _, it := range q.ActiveItems() {
-				if it.State != queue.Open {
+			for _, it := range openQueueItems(proj, q, issues) {
+				if is, ok := issueExists(issues, it.Slug); ok && !in(is) {
 					continue
-				}
-				if it.Slug != "" {
-					is, ok := issueExists(issues, it.Slug)
-					if !ok || proj.IssueClosed(is) || !in(is) {
-						continue
-					}
 				}
 				v.QueueOpen++
 				v.Queue = append(v.Queue, leadstate.QueueItem{ID: it.ID, Label: it.Label(), Quote: it.Quote})

@@ -15,7 +15,7 @@ session_checks:
 
 steps:
   - id: TP4
-    title: The Station shows 7 actions; the title's ⋯ More holds Rename, Classic view, Edit in nvim and Delete…, the agent's holds Codex, Open in tmux, Send the prompt and the dispatch prompt
+    title: The Station shows 7 actions; the title's ⋯ More holds Rename, Edit in nvim and Delete…, the agent's holds Codex, Open in tmux, Send the prompt and the dispatch prompt
     proves: [AC1, AC2, AC3]
     setup:
       - open: /p/{project}/issue/ui/folded-brief
@@ -24,7 +24,7 @@ steps:
       - check: { visible: [station.menu, station.agent.menu, station.dispatch.claude] }
       - check: { hidden: [station.rename, station.delete, station.body.nvim, station.agent.prompt, station.dispatch.codex] }
       - click: station.menu
-      - check: { visible: [station.rename, station.classic, station.body.nvim, station.delete] }
+      - check: { visible: [station.rename, station.body.nvim, station.delete] }
       - key: Escape
       - check: { hidden: station.rename }
       - click: station.agent.menu

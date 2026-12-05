@@ -238,7 +238,7 @@ func TestAddFollowsASymlink(t *testing.T) {
 	path, proj := sandbox(t, commentedConfig)
 	link := filepath.Join(filepath.Dir(path), "link.yaml")
 	if err := os.Symlink(path, link); err != nil {
-		t.Skip(err)
+		t.Skip("no symlinks:", err)
 	}
 	if err := AddEntry(link, "acme", "Marketing", "- name: Marketing\n"); err != nil {
 		t.Fatal(err)

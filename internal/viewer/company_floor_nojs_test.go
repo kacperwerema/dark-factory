@@ -40,7 +40,7 @@ func testChrome() string {
 // targets (#room-<box>, or #dept-<key> inside an inspector), never two.
 func TestCompanyFloorWithoutJSOpensOneRoom(t *testing.T) {
 	if testing.Short() {
-		t.Skip("starts Chrome")
+		t.Skip("-short: starts Chrome")
 	}
 	chrome := testChrome()
 	if chrome == "" {

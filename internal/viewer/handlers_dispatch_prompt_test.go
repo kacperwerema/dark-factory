@@ -185,9 +185,16 @@ func TestHandleDispatchReprompt_PastesIntoLiveSession(t *testing.T) {
 	proj, tmpDir := setupTestProject(t)
 	proj.WorkDir = tmpDir
 	session := tmuxSessionName("bug-in-login")
-	if out, err := testTmux(t, "new-session", "-d", "-s", session, "-x", "200", "-y", "50", "cat").CombinedOutput(); err != nil {
+	if out, err := testTmux(t, "new-session", "-d", "-s", session, "-x", "200", "-y", "50", "exec cat").CombinedOutput(); err != nil {
 		t.Fatalf("start stand-in agent: %v: %s", err, out)
 	}
+	// exec: dash would fork cat and stay the pane's process (crewSession).
+	// Until the pane's shell has exec'd cat it is a bare shell, which
+	// Reprompt refuses as an agent that exited (main went red at 9c88cf4).
+	waitPaneRuns(t, func(args ...string) (string, error) {
+		out, err := testTmux(t, args...).Output()
+		return string(out), err
+	}, session, "cat")
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 

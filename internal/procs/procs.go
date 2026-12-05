@@ -13,7 +13,9 @@
 package procs
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,15 +38,48 @@ type Proc struct {
 // an Apple binary on macOS, or a system with neither sysctl nor /proc).
 var ErrNoEnv = errors.New("environment not readable")
 
-// ps runs ps; a var for tests.
-var ps = func() (string, error) {
-	out, err := exec.Command("ps", "-axww", "-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "etime=", "-o", "command=").Output()
-	return string(out), err
+// psTimeout caps a ps call whose caller names no limit of its own.
+const psTimeout = 60 * time.Second
+
+// runPS runs ps and returns within limit, the process started or not: a
+// context alone stops a ps that runs, but on a machine too loaded to
+// schedule the fork, Start itself can block, so the call runs beside the
+// timer.
+func runPS(limit time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	type result struct {
+		out []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "ps", args...)
+		cmd.WaitDelay = time.Second
+		out, err := cmd.Output()
+		done <- result{out, err}
+	}()
+	select {
+	case r := <-done:
+		return string(r.out), r.err
+	case <-ctx.Done():
+		// The call may have ended at the same moment (its cancel is the
+		// other way ctx ends).
+		select {
+		case r := <-done:
+			return string(r.out), r.err
+		default:
+			return "", fmt.Errorf("ps did not answer in %s", limit)
+		}
+	}
 }
 
-// List is every process on the machine.
-func List() ([]Proc, error) {
-	out, err := ps()
+// List is every process on the machine. It fails when ps doesn't answer
+// in psTimeout.
+func List() ([]Proc, error) { return list(psTimeout) }
+
+func list(limit time.Duration) ([]Proc, error) {
+	out, err := runPS(limit, "-axww", "-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "etime=", "-o", "command=")
 	if err != nil {
 		return nil, err
 	}
@@ -57,6 +92,13 @@ func Mine() ([]Proc, error) {
 	if err != nil {
 		return nil, err
 	}
+	return MineOf(all), nil
+}
+
+// MineOf is this user's processes in all, without this one. A caller that
+// stops some of them and needs their Ancestors too takes both from one
+// list: a second call can fail, and Ancestors of no list spares nobody.
+func MineOf(all []Proc) []Proc {
 	uid, self := os.Getuid(), os.Getpid()
 	var out []Proc
 	for _, p := range all {
@@ -64,7 +106,7 @@ func Mine() ([]Proc, error) {
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // ParsePS reads `ps -o pid= -o ppid= -o uid= -o etime= -o command=`.
@@ -203,14 +245,13 @@ func UnderHome(env []string, dir string) (string, bool) {
 // `CODEX_HOME=<dir> go test …` names the folder on its own command line
 // and carries it in its environment.
 func StopHomes(dirs []string, grace time.Duration) []int {
-	mine, err := Mine()
+	all, err := List()
 	if err != nil {
 		return nil
 	}
-	all, _ := List()
 	skip := Ancestors(all, os.Getpid())
 	var targets []int
-	for _, p := range mine {
+	for _, p := range MineOf(all) {
 		if !skip[p.PID] && matchesHome(p, dirs) {
 			targets = append(targets, p.PID)
 		}
@@ -301,8 +342,11 @@ func Descendants(procs []Proc, pid int) []int {
 	return out
 }
 
-// StopTree kills pid and every process under it and waits up to wait for
-// them to be gone; it reports whether they are. The tree is frozen first
+// StopTree kills pid and every process under it and reports whether they
+// are gone. The whole call, its reads of the process list included, returns
+// at about wait: when ps doesn't answer in that time, StopTree kills what
+// it had frozen (nothing, when not even the first list came) and reports
+// false, since a child it never saw may still run. The tree is frozen first
 // (SIGSTOP, listed again until no new child shows up), so a process can't
 // fork a child past the kill, and then sent SIGKILL: nothing in it writes
 // again, which a SIGHUP or SIGTERM (a closed tmux pane) doesn't promise.
@@ -311,7 +355,8 @@ func StopTree(pid int, wait time.Duration) bool {
 	if pid <= 1 {
 		return true
 	}
-	all, err := List()
+	deadline := time.Now().Add(wait)
+	all, err := list(time.Until(deadline))
 	if err != nil {
 		return false
 	}
@@ -333,7 +378,7 @@ func StopTree(pid int, wait time.Duration) bool {
 		if !grew {
 			break
 		}
-		if all, err = List(); err != nil {
+		if all, err = list(time.Until(deadline)); err != nil {
 			break
 		}
 		tree = append([]int{pid}, Descendants(all, pid)...)
@@ -341,17 +386,17 @@ func StopTree(pid int, wait time.Duration) bool {
 	for p := range frozen {
 		_ = syscall.Kill(p, syscall.SIGKILL)
 	}
-	deadline := time.Now().Add(wait)
+	seen := err == nil // else the list broke off: a child may have been missed
 	for {
 		live := false
 		for p := range frozen {
-			if Alive(p) && !zombie(p) {
+			if Alive(p) && !zombie(p, time.Until(deadline)) {
 				live = true
 				break
 			}
 		}
 		if !live {
-			return true
+			return seen
 		}
 		if time.Now().After(deadline) {
 			return false
@@ -361,8 +406,8 @@ func StopTree(pid int, wait time.Duration) bool {
 }
 
 // zombie reports whether pid has exited and only waits to be reaped: it
-// writes nothing more.
-func zombie(pid int) bool {
-	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+// writes nothing more. A ps that doesn't answer in limit says no.
+func zombie(pid int, limit time.Duration) bool {
+	out, err := runPS(limit, "-o", "stat=", "-p", strconv.Itoa(pid))
+	return err == nil && strings.HasPrefix(strings.TrimSpace(out), "Z")
 }

@@ -166,3 +166,75 @@ func TestTransitionToCurrentStatusSaysAlready(t *testing.T) {
 		t.Fatalf("dry-run: %v\n%s", err, out)
 	}
 }
+
+// unassignSample clears the fixture issue's assignee.
+func unassignSample(t *testing.T, path string) {
+	t.Helper()
+	empty := ""
+	if err := tracker.UpdateIssueFrontmatter(path, tracker.IssueUpdate{Assignee: &empty}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A dispatched worker that moves its own unclaimed issue before start claims
+// it by that move; a dry run says it is ready and claims nothing.
+func TestOwnWorkerClaimsItsUnclaimedIssueByMovingIt(t *testing.T) {
+	path := newOwnAssigneeProject(t, "backlog", "in progress", "")
+	unassignSample(t, path)
+	if out, err := runOwn(t, "transition", "--to", "in progress", "--dry-run"); err != nil {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	if got := readSample(t, path).Assignee; got != "" {
+		t.Fatalf("a dry run claimed the issue as %q", got)
+	}
+	out, err := runOwn(t, "transition", "--to", "in progress")
+	if err != nil {
+		t.Fatalf("to in progress with no start: %v\n%s", err, out)
+	}
+	me := tracker.AgentSessionName("cli/sample")
+	assertContains(t, out, fmt.Sprintf("Assignee set to %q", me))
+	if got := readSample(t, path); got.Assignee != me || got.Status != "in progress" {
+		t.Fatalf("assignee %q, status %q; want %q, in progress", got.Assignee, got.Status, me)
+	}
+}
+
+// An unclaimed issue is refused for the lead and another issue's worker, a
+// claimed one keeps its assignee, and a refused move claims nothing.
+func TestOnlyTheOwnWorkerClaimsByMoving(t *testing.T) {
+	path := newOwnAssigneeProject(t, "backlog", "in progress", "")
+	unassignSample(t, path)
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "")
+	t.Setenv("ISSUE_VIEWER_LEAD_SCOPE", "project")
+	if out, err := runOwn(t, "transition", "cli/sample", "--to", "in progress"); err == nil || !strings.Contains(err.Error(), "no assignee") {
+		t.Fatalf("lead: err = %v, want no assignee\n%s", err, out)
+	}
+	t.Setenv("ISSUE_VIEWER_LEAD_SCOPE", "")
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "cli/other")
+	if out, err := runOwn(t, "transition", "cli/sample", "--to", "in progress"); err == nil || !strings.Contains(err.Error(), "you work on cli/other only") {
+		t.Fatalf("another worker: err = %v\n%s", err, out)
+	}
+	if got := readSample(t, path); got.Assignee != "" || got.Status != "backlog" {
+		t.Fatalf("assignee %q, status %q after two refusals", got.Assignee, got.Status)
+	}
+
+	path = newOwnAssigneeProject(t, "backlog", "", "")
+	unassignSample(t, path)
+	if out, err := runOwn(t, "transition", "--to", "in progress"); err == nil {
+		t.Fatalf("unapproved move passed\n%s", out)
+	}
+	if got := readSample(t, path).Assignee; got != "" {
+		t.Fatalf("a refused move claimed the issue as %q", got)
+	}
+
+	path = newOwnAssigneeProject(t, "backlog", "in progress", "")
+	other := "someone-else"
+	if err := tracker.UpdateIssueFrontmatter(path, tracker.IssueUpdate{Assignee: &other}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runOwn(t, "transition", "--to", "in progress"); err != nil {
+		t.Fatalf("claimed issue: %v\n%s", err, out)
+	}
+	if got := readSample(t, path).Assignee; got != other {
+		t.Fatalf("assignee = %q, want %q kept", got, other)
+	}
+}

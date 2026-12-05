@@ -12,35 +12,34 @@ session_checks:
 
 steps:
   - id: TP4
-    title: The band runs the playtest, lists the judged steps, and ticks on a click
+    title: The station runs the playtest, lists the judged steps, and ticks on a click
     proves: [AC1, AC3, AC4]
     setup:
-      - open: /p/{project}/issue/ui/play-due?classic=1
+      - open: /p/{project}/issue/ui/play-due
     act:
-      - check: { text_contains: { target: detail.needs, text: "Run the playtest: 1 session." } }
-      - check: { text_contains: { target: detail.needs.command, text: "sh tools/fake-playtest.sh ui/play-due" } }
-      - check: { visible: [detail.needs.run_playtest, detail.needs.copy] }
-      - check: { hidden: detail.needs.playtest_tick }
-      - click: detail.needs.run_playtest
-      - wait_for: { text_contains: { target: detail.needs.playtest_result, text: "Running in playtest-ui-play-due" }, ms: 10000 }
+      - check: { text_contains: { target: station.move.task.playtest, text: "sh tools/fake-playtest.sh ui/play-due" } }
+      - check: { visible: [station.move.task.playtest, station.move.run_playtest] }
+      - check: { hidden: station.move.playtest_tick }
+      - click: station.move.run_playtest
+      - wait_for: { text_contains: { target: station.move.playtest_result, text: "Running in playtest-ui-play-due" }, ms: 10000 }
       - check: { tmux: { session: playtest-ui-play-due, present: true } }
       - wait_for: { tmux: { pane: playtest-ui-play-due, contains: "Press Enter to close" }, ms: 15000 }
       - tmux: [send-keys, -t, playtest-ui-play-due, Enter]
-      - wait_for: { text_contains: { target: detail.needs.playtest_result, text: "Playtest done: 1 passed, 1 failed." }, ms: 15000 }
-      - check: { text_contains: { target: detail.needs.playtest_result, text: "TP2 · fail · The phone layout holds" } }
-      - check: { visible: detail.needs.playtest_tick }
+      - wait_for: { text_contains: { target: station.move.playtest_result, text: "Playtest done: 1 passed, 1 failed." }, ms: 15000 }
+      - check: { text_contains: { target: station.move.playtest_result, text: "TP2 · fail · The phone layout holds" } }
+      - check: { visible: station.move.playtest_tick }
     checks:
-      - visible: detail.needs.playtest_tick
-      - text_contains: { target: detail.needs.playtest_result, text: "TP1 · pass · The band reads well" }
+      - visible: station.move.playtest_tick
+      - text_contains: { target: station.move.playtest_result, text: "TP1 · pass · The band reads well" }
     targets:
-      - { id: detail.needs, note: the band after the run, with the result and Tick passed boxes }
+      - { id: station.move.task.playtest, note: the step after the run, with the result and Tick passed boxes }
     do: |
-      1. On Play due, read the band and press ▶ Run playtest. The scenario's
+      1. On Play due, read your move and press ▶ Run playtest. The scenario's
          stand-in writes a judge run (TP1 pass, TP2 fail) instead of opening
          the overlay; the session presses Enter in its window.
       2. Read the result under the button.
     expect: |
-      While it runs the band names the window. When it closes, the band says
+      While it runs the step names the window. When it closes, it says
       1 passed, 1 failed, lists TP1 and TP2 with their verdicts, and offers
       Tick passed boxes as the next action; nothing has been ticked yet.
     why: ux-test sees the text and the button; only you can say the result reads as one clear next step.
@@ -50,12 +49,12 @@ steps:
     from: TP4
     proves: [AC4]
     setup:
-      - click: detail.needs.playtest_tick
+      - click: station.move.playtest_tick
       - wait_for: { tmux: { pane: playtest-ui-play-due, contains: "Press Enter to close" }, ms: 15000 }
       - tmux: [send-keys, -t, playtest-ui-play-due, Enter]
-      - wait_for: { absent: detail.needs.run_playtest, ms: 20000 }
+      - wait_for: { absent: station.move.run_playtest, ms: 20000 }
     checks:
-      - absent: detail.needs.run_playtest
+      - absent: station.move.run_playtest
       - issue: { slug: ui/play-due, comment_contains: "playtest: stand-in report ran" }
 
   - id: TP5

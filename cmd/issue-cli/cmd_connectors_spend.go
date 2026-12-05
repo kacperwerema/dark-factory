@@ -437,11 +437,8 @@ func spendEntryWords(r connectors.SpendRecord) string {
 func runConnectorSpendList(ctx *Context, args []string) error {
 	fs := newFlagSet("connector spend", ctx)
 	asJSON := fs.Bool("json", false, "print the entries as JSON")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(1, &usageError{msg: connectorSpendUsage})); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 {
-		return &usageError{msg: connectorSpendUsage}
 	}
 	p := ctx.Project
 	match := func(string) bool { return true }
@@ -510,11 +507,8 @@ func runConnectorSpendAdd(ctx *Context, args []string) error {
 	forID := fs.String("for", "", "the entry id of the call this prices (connector spend lists them)")
 	ref := fs.String("ref", "", "the vendor's id of the call this prices (Kling's generationId)")
 	outside := fs.Bool("outside", false, "spend made outside the engine, for no call it ran")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(2, &usageError{msg: connectorSpendUsage})); err != nil {
 		return err
-	}
-	if fs.NArg() != 2 {
-		return &usageError{msg: connectorSpendUsage}
 	}
 	if *outside && (*forID != "" || *ref != "") {
 		return &usageError{msg: "--outside is spend for no call: leave --for and --ref out\n" + connectorSpendUsage}
@@ -627,10 +621,10 @@ func spendDuplicate(addr, what string, prev connectors.SpendRecord) error {
 func runConnectorSpendRemove(ctx *Context, args []string) error {
 	fs := newFlagSet("connector spend remove", ctx)
 	reason := fs.String("reason", "", "why the entry is wrong, in a few words")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: connectorSpendUsage})); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 || strings.TrimSpace(*reason) == "" {
+	if strings.TrimSpace(*reason) == "" {
 		return &usageError{msg: connectorSpendUsage}
 	}
 	p := ctx.Project

@@ -4,35 +4,74 @@
 # consults the sandbox pass) and so fail on any branch that adds a command, a
 # rule or a doc number without the matching line. make test runs them too;
 # make validate skips them in its test step (GUARD_SKIP), so they run once.
-# One line per test: <package> <TestName>. TestGuardCheckListsEveryGuardTest
-# (internal/viewer) fails when a TestEvery*, Test*ListedInDocs or
-# TestDocNumbers* test is missing here, or a listed test doesn't exist.
+# One line per test: <package> <TestName>. The order doesn't matter and a line
+# listed twice counts once, so the file merges with merge=union
+# (.gitattributes). TestGuardCheckListsEveryGuardTest
+# (internal/viewer) fails when a test that walks the repo (under any name), or a
+# TestEvery*, Test*ListedInDocs or TestDocNumbers* test, is missing here, or a
+# listed test doesn't exist. A walk that is no guard says so in a comment on the
+# test: not a guard test: <why>.
 ./cmd/issue-cli TestCommandWideTestsListsEveryTestOverAllCommands
 ./cmd/issue-cli TestCommandsTableNamesOnlyCommands
 ./cmd/issue-cli TestEveryCleanAreaIsInTheGrowthTable
-./cmd/issue-cli TestEveryCommandJoinsEveryRegistry
 ./cmd/issue-cli TestEveryCommandHelpNeedsNoProject
+./cmd/issue-cli TestEveryJSONCommandHasAShape
+./cmd/issue-cli TestCLISurfaceIsPinned
+./cmd/issue-cli TestEveryCommandInWorkflowPromptsParses
+./cmd/issue-cli TestEveryCommandJoinsEveryRegistry
 ./cmd/issue-cli TestEveryCommandRejectsUnknownFlags
 ./cmd/issue-cli TestEveryHelpHintNamesRealFlags
 ./cmd/issue-cli TestEveryWorkerGuardConsultsTheSandboxPass
+./cmd/issue-cli TestMainBranchResolvedOnce
 ./cmd/issue-cli TestPlaytestGuidesInSync
+./cmd/issue-cli TestPositionalCountsAreCheckedInTheParse
 ./internal/agentrun TestEveryPaneSenderIsListed
+./internal/agentrun TestNoTmuxFormatUsesATab
+./internal/autostart TestOneMemoryLineRule
+./internal/clean TestFactoryTmpNamesEveryTempPattern
+./internal/depttemplate TestEarlierWorkflowsDifferInWordingOnly
 ./internal/docnumbers TestDocNumbersCopiesAgree
 ./internal/docnumbers TestDocNumbersInSync
+./internal/gitdir TestOneShortSHA
+./internal/jsonfile TestOneJSONWrite
+./internal/jsonfile TestOneTempName
 ./internal/lint TestLintChecksListedInDocs
 ./internal/memguard TestEveryCallerGoesThroughThePackage
+./internal/period TestOneDayWindow
+./internal/period TestOneWeekBoundary
+./internal/procs TestChromedpPrefixDefinedOnce
+./internal/shell TestOneShellQuote
+./internal/standin TestAdoptedTestsWriteStandInsThroughTheHelper
 ./internal/testbin TestEveryGoBuildInATestGoesThroughTestbin
 ./internal/timing TestEveryTimeLimitGoesThroughTheHelper
+./internal/timing TestEveryTimingSelfCheckReadsMissed
+./internal/tokens TestOneTokenFormatter
+./internal/tracker TestActiveCheckHasOneHome
 ./internal/tracker TestCloneCopiesEveryField
 ./internal/tracker TestEveryRuleHasASummary
 ./internal/tracker TestEveryRuleIsInTheDocs
+./internal/tracker TestEveryYOLODroppedSentenceIsListed
+./internal/tracker TestLeadDutiesHaveOneSource
+./internal/tracker TestNoClosedStatusLiteralsOutsideTracker
+./internal/tracker TestNoStatusNameLiterals
+./internal/tracker TestRuleSplitHasOneSource
 ./internal/tracker TestSettledRulesTableMatchesDoc
+./internal/viewer TestDocImagesReferenced
+./internal/viewer TestEveryJSONRouteIsClassified
 ./internal/viewer TestEveryRouteIsInTheSecurityInventory
 ./internal/viewer TestEveryTestBinaryDropsTMUX
 ./internal/viewer TestGuardCheckListsEveryGuardTest
 ./internal/viewer TestGuardTestsTableNamesEveryGuardTest
 ./internal/viewer TestOwnerRoutesListedInSecurityDoc
+./internal/viewer TestProfileOutputsNotTracked
 ./internal/workflowupgrade TestEveryEntryDetectsItsOwnSnippet
 ./internal/workflowupgrade TestEveryEntryHasSourcesThatExist
 ./internal/workflowupgrade TestEveryWorkflowFeatureHasACatalogEntry
 ./tools/test-shards TestEveryTestPackageIsInTheCacheList
+./internal/health TestNoGoFileOverAThousandLines
+./internal/jsonfile TestEveryStateFileIsClassified
+./internal/testskip TestEverySkipNamesAReason
+./cmd/playtest TestEverySessionNamesAnExistingIssue
+./cmd/playtest TestWindowedPageScenariosDoNotRot
+./internal/health TestEveryFuzzTargetIsInFuzzSmoke
+./internal/procs TestEveryExecCommandHasADeadlineOrIsListed

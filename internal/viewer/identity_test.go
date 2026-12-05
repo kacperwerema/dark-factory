@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -273,18 +275,78 @@ func TestSecurityHeaders_OnEveryAnswer(t *testing.T) {
 	}
 }
 
-func TestSecurityHeaders_CapsRequestBody(t *testing.T) {
-	proj, _ := setupTestProject(t)
-	srv, err := NewServer([]tracker.Project{proj})
-	if err != nil {
-		t.Fatal(err)
+// The body cap is the 413 from MaxBytesReader, not a handler's own refusal:
+// the handler here reads the whole body and reports the read error. Sizes
+// are the documented ones (docs/API/security.md: 4 MiB, 12 MiB for image
+// uploads), written out so a changed constant fails the test.
+func TestSecurityHeaders_BodyCapPerMethodAndPath(t *testing.T) {
+	const bodyCap, uploadCap = 4 << 20, 12 << 20
+	var readErr error
+	h := securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, readErr = io.ReadAll(r.Body)
+	}))
+	send := func(method, path string, n int64) error {
+		readErr = nil
+		req := httptest.NewRequest(method, path, io.LimitReader(zeros{}, n))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return readErr
 	}
-	big := `{"title":"` + strings.Repeat("a", maxBodyBytes+1) + `"}`
-	req := httptest.NewRequest("POST", "/p/test-project/issues/create", strings.NewReader(big))
-	req.Host = "localhost"
-	rec := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rec, req)
-	if rec.Code < 400 {
-		t.Errorf("a %d-byte body = %d, want refused", len(big), rec.Code)
+	capped := func(err error) bool {
+		var mbe *http.MaxBytesError
+		return errors.As(err, &mbe)
+	}
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		if err := send(method, "/p/test-project/issues/create", bodyCap+1); !capped(err) {
+			t.Errorf("%s with a %d-byte body: read error %v, want *http.MaxBytesError", method, bodyCap+1, err)
+		}
+		if err := send(method, "/p/test-project/issues/create", bodyCap); err != nil {
+			t.Errorf("%s with a %d-byte body: read error %v, want none", method, bodyCap, err)
+		}
+	}
+	for _, path := range []string{"/p/test-project/x/upload", "/p/test-project/lead/image"} {
+		if err := send("POST", path, bodyCap+1); err != nil {
+			t.Errorf("POST %s with a %d-byte body: read error %v, want none (upload cap)", path, bodyCap+1, err)
+		}
+		if err := send("POST", path, uploadCap+1); !capped(err) {
+			t.Errorf("POST %s with a %d-byte body: read error %v, want *http.MaxBytesError", path, uploadCap+1, err)
+		}
+	}
+}
+
+// zeros reads as an endless run of zero bytes.
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// nbf in the future but within the 30 s clock leeway still verifies; past
+// it, the token is refused. The leeway is written out (not clockLeeway) so a
+// changed constant fails too.
+func TestVerifyAllowsNbfWithinClockLeeway(t *testing.T) {
+	const leeway = 30 * time.Second
+	f := newAccessFixture(t)
+	within := f.token(t, func(_, c map[string]any) { c["nbf"] = f.now.Add(leeway / 2).Unix() })
+	if _, err := f.checker.Verify(t.Context(), within); err != nil {
+		t.Errorf("nbf = now+%s: %v, want it verified (within the clock leeway)", leeway/2, err)
+	}
+	past := f.token(t, func(_, c map[string]any) { c["nbf"] = f.now.Add(leeway + time.Second).Unix() })
+	if _, err := f.checker.Verify(t.Context(), past); err == nil || !strings.Contains(err.Error(), "not valid yet") {
+		t.Errorf("nbf = now+%s: err %v, want \"not valid yet\"", leeway+time.Second, err)
+	}
+}
+
+// aud as a list must hold this application's audience; any other list is
+// refused, however long.
+func TestVerifyAudienceListMustContainOurs(t *testing.T) {
+	f := newAccessFixture(t)
+	without := f.token(t, func(_, c map[string]any) { c["aud"] = []string{"other-app", "another-app"} })
+	if _, err := f.checker.Verify(t.Context(), without); err == nil || !strings.Contains(err.Error(), "audience") {
+		t.Errorf("aud list without ours: err %v, want the audience refusal", err)
+	}
+	among := f.token(t, func(_, c map[string]any) { c["aud"] = []string{"other-app", testAudience, "another-app"} })
+	if _, err := f.checker.Verify(t.Context(), among); err != nil {
+		t.Errorf("aud list holding ours among others: %v, want it verified", err)
 	}
 }

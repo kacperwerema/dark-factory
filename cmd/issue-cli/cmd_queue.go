@@ -54,8 +54,9 @@ Subcommands:
   move <item> --top | --bottom | --before <item> | --after <item>
   block <item> --on <item|slug> [--merged]   /   unblock <item> [--on <item|slug>]
       A blocker waits for the blocker's last status; --merged only until
-      its work is on main (its merge sha, or its branch head on main):
-      "waits for <slug> on main", then "cleared: <slug> on main at <sha>".
+      its work is on main (its merge sha, or a branch head past its base
+      on main): "waits for <slug> on main", then "cleared: <slug> on main
+      at <sha>". Refused for a blocker whose branch: is the main branch.
   link <item> <slug>              the idea's issue was filed
   quote <item> --quote "<owner's words>" [--how ...]
   drop <item> [--reason ...]      /   done <item> [--sha ...]
@@ -105,7 +106,12 @@ func runQueue(ctx *Context, args []string) error {
 	case "next":
 		return runQueueNext(ctx, args[1:])
 	}
-	return &usageError{msg: fmt.Sprintf("unknown queue subcommand %q (list, add, move, block, unblock, link, quote, drop, done, limits, next)", args[0])}
+	hint := ""
+	if isFlagToken(args[0]) {
+		// queue --all: list's flags go after list.
+		hint = "\n\nDid you mean: issue-cli queue list " + strings.Join(args, " ")
+	}
+	return &usageError{msg: fmt.Sprintf("unknown queue subcommand %q (list, add, move, block, unblock, link, quote, drop, done, limits, next)%s", args[0], hint)}
 }
 
 // queueWriter refuses a worker: the queue is the lead's plan.
@@ -130,7 +136,7 @@ func queueUpdate(ctx *Context, what string, fn func(q *queue.Queue, issues []*tr
 	}
 	return queue.Update(ctx.Project.IssueDir, func(q *queue.Queue) error {
 		agentrun.QueueReconcile(ctx.Project, issues, q, ctx.now())
-		queueFillSHAs(ctx.Project, q)
+		queueFillSHAs(ctx.Project, issues, q)
 		return fn(q, issues, by)
 	})
 }
@@ -138,16 +144,11 @@ func queueUpdate(ctx *Context, what string, fn func(q *queue.Queue, issues []*tr
 // queueRef is the first positional argument after the flags: the item
 // reference. The rest are returned too.
 func queueRef(ctx *Context, fs *flag.FlagSet, args []string, sub string, extra int) (string, []string, error) {
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	needsItem := minArgs(1, &usageError{msg: fmt.Sprintf("queue %s needs an item: its number (12) or its slug", sub)})
+	if err := parseFlagsArgs(ctx, fs, args, needsItem, maxArgs(1+extra)); err != nil {
 		return "", nil, err
 	}
 	pos := fs.Args()
-	if len(pos) == 0 {
-		return "", nil, &usageError{msg: fmt.Sprintf("queue %s needs an item: its number (12) or its slug", sub)}
-	}
-	if len(pos) > 1+extra {
-		return "", nil, unexpectedArgError(fs, pos[1+extra])
-	}
 	return pos[0], pos[1:], nil
 }
 
@@ -167,15 +168,27 @@ func loadQueue(ctx *Context, issues []*tracker.Issue) (*queue.Queue, error) {
 		return nil, err
 	}
 	agentrun.QueueReconcile(ctx.Project, issues, q, ctx.now())
-	if len(queueFillSHAs(ctx.Project, q)) > 0 {
+	if len(queueFillSHAs(ctx.Project, issues, q)) > 0 {
 		// Save what the branches now say; a failed save only means the
 		// next read fills it again.
 		_ = queue.Update(ctx.Project.IssueDir, func(sq *queue.Queue) error {
-			queueFillSHAs(ctx.Project, sq)
+			queueFillSHAs(ctx.Project, issues, sq)
 			return nil
 		})
 	}
 	return q, nil
+}
+
+// openQueueItems is the queue's open items in order (agentrun.QueueStands).
+func openQueueItems(proj *tracker.Project, q *queue.Queue, issues []*tracker.Issue) []queue.Item {
+	stands := agentrun.QueueStands(proj, issues)
+	var open []queue.Item
+	for _, it := range q.Items {
+		if stands(it) == agentrun.StandsOpen {
+			open = append(open, it)
+		}
+	}
+	return open
 }
 
 // queueLine is the one-line "Queue:" summary status, start and whoami
@@ -188,22 +201,15 @@ func queueLine(ctx *Context, issues []*tracker.Issue) string {
 	if err != nil {
 		return "Queue: can't read it: " + err.Error()
 	}
-	active := q.ActiveItems()
-	next := ""
-	for _, it := range active {
-		if it.State == queue.Open {
-			next = it.Label()
-			break
-		}
-	}
-	if next == "" {
-		line := fmt.Sprintf("Queue: %d active, nothing open: ∞ think up more and add items (%s)", len(active), tracker.InjectProject(ctx.Project, "issue-cli queue add"))
+	open := openQueueItems(ctx.Project, q, issues)
+	if len(open) == 0 {
+		line := fmt.Sprintf("Queue: nothing open: ∞ think up more and add items (%s)", tracker.InjectProject(ctx.Project, "issue-cli queue add"))
 		if look := goalGaps(ctx, issues).LookFirst(ctx.Project, lookFirstMax); look != "" {
 			line += "; " + look
 		}
 		return line
 	}
-	return fmt.Sprintf("Queue: %d active, next %s. At each check-in: %s (it runs queue next --start)", len(active), next, tracker.InjectProject(ctx.Project, "issue-cli lead tick"))
+	return fmt.Sprintf("Queue: %d open, next %s. At each check-in: %s (it runs queue next --start)", len(open), open[0].Label(), tracker.InjectProject(ctx.Project, "issue-cli lead tick"))
 }
 
 // issueLeadWait is a criterion of an open issue waiting on the lead's

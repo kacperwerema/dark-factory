@@ -53,6 +53,9 @@ func (w *WorkflowConfig) previewTransition(issue *Issue, fromStatus, toStatus, s
 	}
 
 	working := *issue
+	if claim := w.claimFor(issue, fromStatus, toStatus); claim != "" {
+		working.Assignee = claim
+	}
 	preview.Fields = w.TransitionFields(fromStatus, toStatus)
 	actions := w.transitionActions(fromStatus, toStatus)
 	for _, action := range actions {

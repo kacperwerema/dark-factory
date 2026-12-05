@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,8 +100,28 @@ func TestTheFixturesTasksAreProposedWithAReferencePerStage(t *testing.T) {
 		}
 	}
 	// Each is solvable from its base: the hidden tests fail there and pass
-	// on the replayed branch.
-	CheckCandidates(context.Background(), cands, nil, ReplayEnv{}, func(int, int, Candidate) {})
+	// on the replayed branch. CheckCandidates replays one after another;
+	// here each candidate gets its own copy of the repo (the same commits)
+	// and the three replay at once: two go test runs to wait for, not six.
+	fxRepo, err := filepath.EvalSymlinks(f.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range cands {
+		if got, _ := filepath.EvalSymlinks(cands[i].repo); got != fxRepo {
+			t.Fatalf("%s repo = %s, want the fixture's %s", cands[i].Slug, cands[i].repo, f.Repo)
+		}
+		own := filepath.Join(t.TempDir(), "repo")
+		copyTree(t, f.Repo, own)
+		cands[i].repo = own
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			CheckCandidates(context.Background(), cands[i:i+1], nil, ReplayEnv{}, func(int, int, Candidate) {})
+		}()
+	}
+	wg.Wait()
 	for _, c := range cands {
 		if c.Replay != ReplaySolvable {
 			t.Errorf("%s replay: %s — %s", c.Slug, c.Replay, c.ReplayWhy)
@@ -115,7 +136,9 @@ func TestTheFixturesTasksAreProposedWithAReferencePerStage(t *testing.T) {
 				issue = is
 			}
 		}
-		task, warnings, err := NewTask(context.Background(), p, issue, AddOptions{Verify: true, DocsRubric: []string{"Says the fixture's own words"}}, time.Now())
+		// No Verify: CheckCandidates above ran the hidden tests, and bench
+		// smoke verifies these same three tasks (TestBenchSmokePassesOnTheFixture).
+		task, warnings, err := NewTask(context.Background(), p, issue, AddOptions{DocsRubric: []string{"Says the fixture's own words"}}, time.Now())
 		if err != nil {
 			t.Fatalf("%s: %v (warnings %q)", slug, err, warnings)
 		}

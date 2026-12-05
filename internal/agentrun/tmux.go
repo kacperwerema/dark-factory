@@ -28,6 +28,31 @@ type Session struct {
 	Path string `json:"path,omitempty"`
 }
 
+// ReadLimit bounds a tmux, ps or other call that only reads (a list, a
+// capture, a display-message) on the lead tick or a viewer request: one
+// that answers in milliseconds, so a server that stopped answering costs
+// the tick or the request this long instead of holding it for good.
+const ReadLimit = 5 * time.Second
+
+// ReadOutput is name args' stdout, killed after ReadLimit.
+func ReadOutput(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ReadLimit)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
+// GitReadLimit bounds a git read of the worktree sweep (worktree list,
+// for-each-ref, status, tag, rev-list), which the lead tick and the leak
+// scan run: longer than ReadLimit, since git status walks a whole tree.
+const GitReadLimit = 30 * time.Second
+
+// gitRead is git args' stdout, killed after GitReadLimit.
+func gitRead(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), GitReadLimit)
+	defer cancel()
+	return exec.CommandContext(ctx, "git", args...).Output()
+}
+
 // The exec-backed tmux calls are package vars so tests (here and in the
 // server) can stub them.
 var (
@@ -78,7 +103,8 @@ func defaultHasSession(session string) bool {
 			return live
 		}
 	}
-	return exec.Command("tmux", "has-session", "-t", session).Run() == nil
+	_, err := ReadOutput("tmux", "has-session", "-t", session)
+	return err == nil
 }
 
 // SharedSession returns the project's shared tmux session, or "" when the
@@ -110,7 +136,7 @@ func Target(proj *tracker.Project, name string) string {
 // Check IsLive first: for a name that isn't live tmux answers for some other
 // pane.
 func SessionAgent(proj *tracker.Project, name string) string {
-	out, err := exec.Command("tmux", "display-message", "-p", "-t", Target(proj, name), "#{pane_start_command}").Output()
+	out, err := ReadOutput("tmux", "display-message", "-p", "-t", Target(proj, name), "#{pane_start_command}")
 	if err != nil {
 		return ""
 	}
@@ -261,14 +287,14 @@ func traceLaunch(target, desc, agentType string) {
 	}
 	restrace.Start(restrace.KindTmuxSession, 0, target, desc)
 	pid := 0
-	if out, err := exec.Command("tmux", "display-message", "-p", "-t", target, "#{pane_pid}").Output(); err == nil {
+	if out, err := ReadOutput("tmux", "display-message", "-p", "-t", target, "#{pane_pid}"); err == nil {
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(out)))
 	}
 	restrace.Start(restrace.KindAgentCLI, pid, target, agentType)
 }
 
 func defaultSessionAttached(session string) bool {
-	out, err := exec.Command("tmux", "display-message", "-p", "-t", "="+session+":", "#{session_attached}").Output()
+	out, err := ReadOutput("tmux", "display-message", "-p", "-t", "="+session+":", "#{session_attached}")
 	if err != nil {
 		return false
 	}
@@ -325,7 +351,7 @@ func defaultListSessions() []Session {
 }
 
 func readSessions() []Session {
-	out, err := exec.Command("tmux", "list-sessions", "-F", sessionsFormat).Output()
+	out, err := ReadOutput("tmux", "list-sessions", "-F", sessionsFormat)
 	if err != nil {
 		return nil
 	}
@@ -411,7 +437,7 @@ func underDir(path, dir string) bool {
 // issue matching and approval notifications find them like regular sessions.
 // Windows of per-agent sessions are skipped — those are already listed.
 func ListSharedWindows() []Session {
-	out, err := exec.Command("tmux", "list-windows", "-a", "-F", Format("session_name", "window_name")).Output()
+	out, err := ReadOutput("tmux", "list-windows", "-a", "-F", Format("session_name", "window_name"))
 	if err != nil {
 		return nil
 	}
@@ -455,7 +481,7 @@ func defaultCapturePane(target string) (string, error) {
 }
 
 func capturePane(target string) (string, error) {
-	out, err := exec.Command("tmux", "capture-pane", "-p", "-J", "-t", target).Output()
+	out, err := ReadOutput("tmux", "capture-pane", "-p", "-J", "-t", target)
 	return string(out), err
 }
 

@@ -29,6 +29,13 @@ provider_settings:
 // checkout and returns the kit's URL and the payment's id.
 func paidKit(t *testing.T) (string, string) {
 	t.Helper()
+	u, co := startKit(t, "", payments.ModeOneOff, "")
+	return u, co.PaymentID
+}
+
+// startKit is paidKit with more provider settings and any checkout mode.
+func startKit(t *testing.T, settings string, mode payments.Mode, iv payments.Interval) (string, payments.Checkout) {
+	t.Helper()
 	setSecrets(t)
 	t.Setenv("PK_TEST_READ_TOKEN", "read-for-the-test")
 	app := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
@@ -36,7 +43,7 @@ func paidKit(t *testing.T) (string, string) {
 	var h http.Handler
 	kit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(kit.Close)
-	path := writeConfig(t, strings.NewReplacer("%PUBLIC%", kit.URL, "%EVENTS%", app.URL+"/ev", "%STATE%", t.TempDir()).Replace(readConfig))
+	path := writeConfig(t, strings.NewReplacer("%PUBLIC%", kit.URL, "%EVENTS%", app.URL+"/ev", "%STATE%", t.TempDir()).Replace(readConfig+settings))
 	cfg, err := payments.LoadConfig(path)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +54,7 @@ func paidKit(t *testing.T) (string, string) {
 	}
 	h = svc.Handler()
 	body, _ := json.Marshal(payments.CheckoutRequest{
-		Mode: payments.ModeOneOff, Reference: "order-7",
+		Mode: mode, Interval: iv, Reference: "order-7",
 		Items:      []payments.Item{{Name: "Plan", Quantity: 1, UnitPrice: payments.Money{Amount: 4999, Currency: "PLN"}}},
 		SuccessURL: "https://app.example/ok", CancelURL: "https://app.example/no",
 	})
@@ -67,7 +74,7 @@ func paidKit(t *testing.T) (string, string) {
 	}
 	pay.Body.Close()
 	t.Setenv(envURL, kit.URL)
-	return kit.URL, co.PaymentID
+	return kit.URL, co
 }
 
 func runSplit(args ...string) (int, string, string) {
@@ -136,5 +143,48 @@ func TestCheckPrintsMode(t *testing.T) {
 	path = writeConfig(t, strings.Replace(config("127.0.0.1:8787", "http://127.0.0.1:3000/ev"), "mode: sandbox", "mode: live", 1))
 	if _, out := runKit("check", "-config", path); !strings.HasPrefix(out, "mode: live (real money)\n") {
 		t.Errorf("check, live: first line\n%s", out)
+	}
+}
+
+// TestClientSubscription: with renewals: app the read token shows a
+// subscription and can't cancel it; a kit whose provider renews says so, and
+// check prints who renews.
+func TestClientSubscription(t *testing.T) {
+	u, co := startKit(t, "  renewals: app\n", payments.ModeSubscription, payments.IntervalMonth)
+	t.Setenv(envToken, "read-for-the-test")
+	code, out, errs := runSplit("subscription", co.SubscriptionID)
+	var s payments.Subscription
+	if code != 0 || json.Unmarshal([]byte(out), &s) != nil || s.State != payments.SubscriptionActive || s.NextChargeAt == nil {
+		t.Errorf("subscription with the read token: exit %d\n%s%s", code, out, errs)
+	}
+	req, _ := http.NewRequest("POST", u+"/v1/subscriptions/"+co.SubscriptionID+"/cancel", nil)
+	req.Header.Set("Authorization", "Bearer read-for-the-test")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("cancel with the read token: %d, want 403", resp.StatusCode)
+	}
+	if code, _, errs := runSplit("subscription", "sub_none"); code != 1 || !strings.Contains(errs, "404") {
+		t.Errorf("unknown subscription: exit %d\n%s", code, errs)
+	}
+	if code, _, errs := runSplit("subscription"); code != 2 || !strings.Contains(errs, "wants <subscription-id>") {
+		t.Errorf("no id: exit %d\n%s", code, errs)
+	}
+
+	_, co = startKit(t, "", payments.ModeSubscription, payments.IntervalMonth)
+	if code, _, errs := runSplit("subscription", co.SubscriptionID); code != 1 || !strings.Contains(errs, "the provider runs renewals here") {
+		t.Errorf("a provider that renews: exit %d\n%s", code, errs)
+	}
+
+	conf := config("127.0.0.1:8787", "http://127.0.0.1:3000/ev")
+	if _, out := runKit("check", "-config", writeConfig(t, conf)); !strings.Contains(out, "renewals: run by the provider\n") {
+		t.Errorf("check:\n%s", out)
+	}
+	app := strings.Replace(conf, "provider_settings:\n", "provider_settings:\n  renewals: app\n", 1)
+	if _, out := runKit("check", "-config", writeConfig(t, app)); !strings.Contains(out, "renewals: run by the kit") {
+		t.Errorf("check, renewals: app:\n%s", out)
 	}
 }

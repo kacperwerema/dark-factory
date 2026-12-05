@@ -1,9 +1,10 @@
 session: decisions-index
-issue: ui/workbench-decisions-index-generated-from-decisions
-title: Decisions index - recorded decisions, a direction change, stale citations, filters
+issue: ui/remove-the-classic-decisions-updates-health-stats-retros-docs-and-systems-pages-classic1
+issue_was: ui/workbench-decisions-index-generated-from-decisions
+title: Decisions log - recorded decisions, a direction change, stale citations, filters
 scenario: workbench
 
-# Desktop: decisions-phone checks the phone layout.
+# Desktop: buttons-decisions and phone-fold check the phone layout.
 session_checks:
   viewports: [1440x900]
   layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
@@ -13,87 +14,78 @@ steps:
   - id: TP4
     title: Every project page has a Decisions tab; the List landing page is unchanged
     setup:
-      - open: /p/{project}/?classic=1
+      - open: /p/{project}/graph
     act:
-      - check: { selected: nav.tab.list }
+      - check: { selected: nav.tab.graph }
       - check: { visible: [nav.tab.hall, nav.tab.docs, nav.tab.decisions] }
-      - check: { exists: [nav.tab.board, nav.tab.workboard, nav.tab.graph, nav.tab.canvas] }
-      - open: /p/{project}/board?classic=1
-      - check: { visible: nav.tab.decisions }
+      - check: { exists: [nav.tab.graph, nav.tab.canvas] }
       - open: /p/{project}/canvas
       - check: { visible: nav.tab.decisions }
-      - open: /p/{project}/docs?classic=1
       - click: nav.tab.decisions
+      # The tab opens the Workshop Board's Decisions log, which has no sidebar.
       - wait_for: { url: { contains: /decisions } }
-      # The tab opens the Workshop Board's Decisions page, which has no
-      # sidebar; the classic table keeps it.
-      - open: /p/{project}/decisions?classic=1
     checks:
-      - selected: nav.tab.decisions
-      - visible: [nav.tab.list, nav.tab.hall]
-      - exists: nav.tab.canvas
+      - visible: decisions.log
 
   - id: TP5
     title: The index lists the 5 recorded decisions; fenced and free-form lines are not listed
     setup:
-      - open: /p/{project}/decisions?classic=1
+      - open: /p/{project}/decisions
     checks:
       - count: { pattern: decisions.row.*.*, equals: 5 }
-      - text_equals: { target: decisions.stat.total, text: 5 DECISIONS }
-      - text_equals: { target: decisions.stat.active, text: 4 ACTIVE }
-      - text_equals: { target: decisions.stat.stale, text: 0 STALE CITATIONS }
-      - text_contains: { target: decisions.row.economy/gold-and-items-shop.d-1.text, text: "→ B. Carry over, capped at 300, \"B, but revisit after the economy pass\"" }
-      - text_contains: { target: decisions.row.economy/gold-and-items-shop.d-1.how, text: "answered in lead chat (Q-1) · also considered: A Reset to the stage's starting gold; C Carry over in full" }
-      - text_equals: { target: decisions.row.economy/gold-and-items-shop.d-1.cited, text: none yet }
-      - text_contains: { target: decisions.row.sim/lane-formations-morale-waves-and-mixing.d-5.how, text: · deferred }
+      - text_contains: { target: decisions.count, text: "5" }
+      - text_equals: { target: filter.state_active, text: Active · 4 }
+      - text_equals: { target: summary.decisions, text: 0 superseded · 0 stale citations }
+      - text_contains: { target: decisions.row.economy/gold-and-items-shop.d-1.text, text: "→ B. Carry over, capped at 300" }
+      - text_contains: { target: decisions.row.economy/gold-and-items-shop.d-1.quote, text: "B, but revisit after the economy pass" }
+      - text_contains: { target: decisions.row.economy/gold-and-items-shop.d-1, text: "also considered: A Reset to the stage's starting gold; C Carry over in full" }
+      - text_equals: { target: decisions.row.economy/gold-and-items-shop.d-1.cited, text: "cited by: nobody yet" }
       - text_equals: { target: decisions.row.sim/lane-formations-morale-waves-and-mixing.d-5.state, text: deferred }
-      - text_equals: { target: decisions.row.ui/company-lineup-panel.d-2.cited, text: 1 issue }
+      - text_contains: { target: decisions.row.ui/company-lineup-panel.d-2.cited, text: "cited by: " }
       - text_equals: { target: decisions.row.sim/gdd-match-phases.d-1.state, text: active }
       - absent: decisions.row.ui/company-lineup-panel.d-9
 
   - id: TP6
-    title: A direction change recorded with decide --replaces reloads the page and marks the old decisions stale
+    title: A direction change recorded with decide --replaces marks the old decisions stale
     setup:
-      - open: /p/{project}/decisions?classic=1
+      - open: /p/{project}/decisions
     act:
       - cli: [decide, sim/et-style-objective-format-6v6, --text, "The continuous raid becomes an ET-style objective format, 6v6.", --how, chat, --quote, "The old continuous raid had no readable tension.", --replaces, "sim/gdd-match-phases#D-1", --replaces, "sim/gdd-match-format-and-length#D-1"]
+      # A change within 4 s of the load is before the live poll's first reading.
+      - reload: true
       - wait_for: { visible: decisions.row.sim/et-style-objective-format-6v6.d-1, ms: 12000 }
     checks:
       - count: { pattern: decisions.row.*.*, equals: 6 }
-      - text_equals: { target: decisions.stat.active, text: 3 ACTIVE }
-      - text_equals: { target: decisions.stat.replaced, text: 2 REPLACED }
-      - text_equals: { target: decisions.stat.stale, text: 2 STALE CITATIONS }
-      - text_equals: { target: decisions.row.sim/gdd-match-phases.d-1.state, text: replaced · stale }
-      - text_equals: { target: decisions.row.sim/gdd-match-format-and-length.d-1.state, text: replaced · stale }
+      - text_equals: { target: filter.state_active, text: Active · 3 }
+      - text_equals: { target: summary.decisions, text: "! 2 superseded · 2 stale citations" }
+      - text_equals: { target: decisions.row.sim/gdd-match-phases.d-1.state, text: superseded · still cited }
+      - text_equals: { target: decisions.row.sim/gdd-match-format-and-length.d-1.state, text: superseded · still cited }
       - text_contains: { target: decisions.row.sim/gdd-match-phases.d-1.cited, text: 2 open issues still cite it }
       - text_contains: { target: decisions.row.sim/gdd-match-phases.d-1.cited, text: sim/neutral-pve-creeps-and-camps }
-      - text_contains: { target: decisions.row.sim/gdd-match-phases.d-1.cited, text: + 1 closed issue }
       - text_contains: { target: decisions.row.sim/gdd-match-format-and-length.d-1.cited, text: 1 open issue still cites it }
-      - text_contains: { target: decisions.row.sim/gdd-match-phases.d-1.how, text: replaced by sim/et-style-objective-format-6v6#D-1 }
-      - text_contains: { target: decisions.row.sim/et-style-objective-format-6v6.d-1.how, text: "replaces sim/gdd-match-phases#D-1, sim/gdd-match-format-and-length#D-1" }
+      - text_contains: { target: decisions.row.sim/gdd-match-phases.d-1, text: superseded by sim/et-style-objective-format-6v6#D-1 }
       - issue: { slug: sim/et-style-objective-format-6v6, body_contains: "- **D-1** ·" }
 
   - id: TP7
-    title: Stale and system chips combine in the URL; no match shows Clear filters
+    title: The stale pill keeps the system filter in the URL; no match shows Clear them
     from: TP6
     act:
-      - click: decisions.filter.state.stale
+      - open: /p/{project}/decisions?system=Sim
+      - click: filter.state_stale
       - wait_for: { url: { contains: state=stale } }
-      - click: decisions.filter.system.sim
-      - wait_for: { url: { contains: system=Sim } }
-      - check: { url: { contains: state=stale } }
+      - check: { url: { contains: system=Sim } }
       - check: { count: { pattern: decisions.row.*.*, equals: 2 } }
-      - click: decisions.filter.system.economy
+      - open: /p/{project}/decisions?system=Economy&state=stale
       - wait_for: decisions.nomatch
       - click: decisions.nomatch.clear
     checks:
       - count: { pattern: decisions.row.*.*, equals: 6 }
-      - url: { matches: "^/p/[^/]+/decisions\\?classic=1$" }
+      - url: { matches: "^/p/[^/]+/decisions$" }
 
   - id: TP8
     title: copy ref shows the decision's ref in a toast
     setup:
-      - open: /p/{project}/decisions?classic=1
+      - open: /p/{project}/decisions
     act:
       - click: decisions.row.ui/company-lineup-panel.d-2.copy
     checks:
@@ -109,21 +101,18 @@ steps:
       - cli: { args: [decisions, --state, stale], contains: "sim/gdd-match-format-and-length#D-1" }
 
   - id: TP11
-    title: The index reads well and replaced and stale rows stand out in every theme
+    title: The log reads well and superseded and stale rows stand out
     from: TP6
     targets:
       - { id: decisions.row.sim/gdd-match-phases.d-1, note: A replaced decision that open issues still cite }
       - { id: decisions.row.sim/et-style-objective-format-6v6.d-1, note: The direction change that replaced it }
-      - { id: decisions.filters, note: Filter chips }
+      - { id: search.decisions, note: Search and filter pills }
     do: |
-      1. Read down the table: the direction change on top, the two dimmed
+      1. Read down the log: the direction change on top, the two faded
          GDD rows it replaced, and the deferred and answered decisions.
-      2. Open and close a "Cited by" list.
-      3. Switch the theme (Dark, Dracula, Light) in the sidebar.
+      2. Follow a "cited by" link and come back.
     expect: |
-      Each decision reads as one line you can quote. Replaced rows are
-      clearly dimmed, and the red "replaced · stale" chip and the open
-      citers catch the eye. The state chips stay green (active), blue
-      (deferred), grey (replaced) and red (stale) in every theme, and all
-      text stays readable.
+      Each decision reads as one line you can quote. Superseded rows are
+      clearly faded, and the red "superseded · still cited" chip and the open
+      citers catch the eye. All text stays readable.
     why: ux-test checks counts, states and filters; only you can say whether the index reads well at a glance.

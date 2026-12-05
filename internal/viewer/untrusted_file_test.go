@@ -156,7 +156,7 @@ func TestEvidenceTabListsFiles(t *testing.T) {
 	for _, want := range []string{
 		`data-testid="evidence.files"`, "Files · 1", `data-testid="evidence.file.0"`,
 		`href="/p/test-project/files/issues/_evidence/bug-in-login/AC1-top.txt"`,
-		`<span class="chip ev-mono">AC1</span>`, ">2 KB<",
+		`<span class="wb-chip wb-stt-chip--gray wb-ste-mono">AC1</span>`, ">2 KB<",
 	} {
 		if !strings.Contains(ev, want) {
 			t.Errorf("evidence tab: missing %s", want)

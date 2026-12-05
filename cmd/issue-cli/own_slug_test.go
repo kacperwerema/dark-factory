@@ -149,3 +149,59 @@ func TestOwnSlugNoteMarker(t *testing.T) {
 		t.Fatalf("marker = %q", m)
 	}
 }
+
+// set-meta, claim, unclaim, done, close and approve take the worker's own
+// slug too; what each refuses a worker stays refused.
+func TestOwnSlugDefaultsTheFieldAndGateCommands(t *testing.T) {
+	proj, slug, issuePath := makeSimpleProject(t, "in progress")
+	asWorkerOn(t, slug)
+	run := func(f func(*Context, []string) error, args ...string) (string, error) {
+		ctx, stdout, _ := newTestContext(proj, false)
+		err := f(ctx, args)
+		return stdout.String(), err
+	}
+	for _, c := range []struct {
+		run  func(*Context, []string) error
+		args []string
+		want string
+	}{
+		{runSetMeta, []string{"--key", "waiting", "--value", "design review"}, `✓ Set waiting = "design review" on cli/sample`},
+		{runClaim, []string{"--assignee", "me"}, "✓ Claimed: cli/sample (assignee: me)"},
+		{runUnclaim, nil, "✓ Unclaimed: cli/sample"},
+	} {
+		out, err := run(c.run, c.args...)
+		if err != nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		assertContains(t, out, c.want)
+	}
+
+	before := readFile(t, issuePath)
+	for _, c := range []struct {
+		name string
+		run  func(*Context, []string) error
+		args []string
+		want string
+	}{
+		{"approve", runApprove, []string{"--to", "in progress", "--quote", "go"}, "workers never tick gates"},
+		{"close", runClose, []string{"--fixed-by", slug}, "can't be a fixed by itself"},
+	} {
+		if _, err := run(c.run, c.args...); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	if readFile(t, issuePath) != before {
+		t.Error("a refused command changed the issue")
+	}
+	if _, err := run(runDone); err != nil && strings.Contains(err.Error(), "requires <slug>") {
+		t.Errorf("done asked for a slug: %v", err)
+	}
+
+	// Without the env each still asks.
+	t.Setenv(tracker.OwnSlugEnv, "")
+	for name, f := range map[string]func(*Context, []string) error{"set-meta": runSetMeta, "claim": runClaim, "unclaim": runUnclaim, "close": runClose, "done": runDone, "approve": runApprove} {
+		if _, err := run(f); err == nil || !strings.Contains(err.Error(), name+" requires <slug>") {
+			t.Errorf("%s with no env: %v", name, err)
+		}
+	}
+}

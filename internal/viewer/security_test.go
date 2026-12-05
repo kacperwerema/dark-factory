@@ -161,7 +161,7 @@ func TestSecurity_IssueBodyRendersNoScript(t *testing.T) {
 	srv, proj, _ := secServer(t)
 	body := "hi <img src=x onerror=alert(1)>\n\n<script>alert(2)</script>\n\n[l](javascript:alert(3))\n\n<!-- x --><script>alert(4)</script>\n\n<!-- note to agents -->\n"
 	os.WriteFile(filepath.Join(proj.IssueDir, "xss.md"), []byte("---\ntitle: \"Xss probe\"\nstatus: \"backlog\"\n---\n\n"+body), 0644)
-	for _, path := range []string{"/p/test-project/issue/xss-probe", "/p/test-project/issue/xss-probe?classic=1"} {
+	for _, path := range []string{"/p/test-project/issue/xss-probe"} {
 		rec := secDo(t, srv, "GET", path, "", nil)
 		html := rec.Body.String()
 		if rec.Code != http.StatusOK {
@@ -203,7 +203,7 @@ func TestSecurity_ApproveTakesOnlyAWorkflowStatus(t *testing.T) {
 
 // Text the page writes with innerHTML from server data is escaped first.
 func TestSecurity_TemplatesEscapeDispatchSteps(t *testing.T) {
-	for _, f := range []string{"templates/detail.html", "templates/board.html", "templates/_project_actions.html", "static/auto-refresh.js"} {
+	for _, f := range []string{"static/station.js", "templates/_project_actions.html"} {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -221,6 +221,7 @@ func TestSecurity_TemplatesEscapeDispatchSteps(t *testing.T) {
 // take the place of go, curl, tmux and mem-guard, so this runs the script's
 // real env line without a build.
 func TestSecurityCheckViewerRunsWithoutTheClilog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	record := filepath.Join(dir, "viewer.env")
 	// The record sits beside bin/ ("${0%/bin/*}"), so every body is the same

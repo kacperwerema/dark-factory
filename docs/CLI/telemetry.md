@@ -149,7 +149,7 @@ Key files: `internal/telemetry/share/` (`batch.go` schema, vocabulary, Build and
 
 ## The clilog
 
-Every `issue-cli` call also writes one line to the clilog, the log the issue page's Timeline tab, the agents canvas, `report-bug` and the repeated-failure hint read. Since v0.54 the line is written **when the call ends**, so it carries the result:
+Every `issue-cli` call also writes one line to the clilog, the log the issue page's Timeline tab, the Crew page, `report-bug` and the repeated-failure hint read. Since v0.54 the line is written **when the call ends**, so it carries the result:
 
 ```json
 {"ts":"2026-10-23T08:37:12Z","pid":1437994,"ppid":1437795,
@@ -161,6 +161,7 @@ Every `issue-cli` call also writes one line to the clilog, the log the issue pag
 - `exit` is the process exit code (2 for a panic), `err_class` the same class telemetry uses (`approval_missing`, `validation`, `invalid_transition`, `usage`, …), left out on success.
 - A call killed outright (SIGKILL, power loss) leaves no line.
 - Lines written before v0.54 have no `exit`, `err_class` or `dur_ms`; readers treat them as calls of unknown result.
+- `rule` names the rule that refused the call, only on a non-zero exit: a refused transition's workflow rule as written in workflow.yaml (`section_checkboxes_checked: Design`, `has_comment_prefix: tests:`), `require_human_approval` for a missing approval, and fixed ids for the refusals commands make themselves: `transition/check_script`, `transition/na_boxes`, `transition/build_plan`, `ship/land_status`, `ship/changelog`, `ship/na_boxes`, `ship/by_hand`, `check/criteria_by_proof`, `check/na`, `owner_box` (an agent ticking the owner's box, from check, transition --check and the other tick paths), `postmortem/actions`, `memory/issue_note` (memory add refused as a note on one issue) and, for a refused `memory add --updates <id>`, `memory/updates_<why>`: `unknown_id`, `not_valid` (superseded, forgotten or expired), `lead_scope`, `scope` (a scope the caller can't read), `private` (a private project's words into a machine memory) and `unrelated` (under a third of the words in common, no --yes). A dry run refuses nothing and names none. `telemetry report` and `stats` count them (below).
 
 **No free text.** `args` keep the command and subcommand, flag names, the slug, box ids, statuses, and the values of structural flags (`--to`, `--section`, `--status`, `--how`, `--key`, `--type`, `--priority`, `--system`, `--epic`, `--since`, `--project`, `--config`, `--body-file`, …). Everything else is replaced by `‹text n=<characters> h=<6 hex of its SHA-256>›`: the values of `--text`, `--body`, `--quote`, `--title`, `--value` and any flag not on the structural list, the value part of `--field key=value`, and positionals with spaces or over 100 characters. The text is already in the issue; the hash lets identical calls compare equal and lets the timeline match a `comment` call to its comment. The rule lives in `internal/clilog/redact.go` (`Redact`); a test keeps its list of value-less flags in step with `cmd/issue-cli`.
 
@@ -217,7 +218,7 @@ Titles, comment and append bodies, retrospective text, `set-meta` values, `--fie
 
 ### Error classes
 
-`unknown_command`, `unknown_subcommand`, `unknown_topic`, `unknown_flag` (including a removed flag such as `--wait`), `flag_parse`, `usage` (missing positional or required flag), `project_resolution`, `approval_missing`, `issue_not_found`, `invalid_transition` (target status not reachable), `validation` (a workflow rule, a missing field answer, or `--dry-run` reporting unmet requirements), `hold` (a non-zero exit that is the expected answer, not a failure: `queue next --start` found nothing ready, or a hold stopped `queue next --start`, `dispatch --autostart` or `job run` (a job not due or waiting for the owner included); it still exits 1 for the lead's tick), `panic`, `other`. Events recorded before v0.49.0 may also hold `wait_timeout` (exit 3, from the removed `--wait`).
+`unknown_command`, `unknown_subcommand`, `unknown_topic`, `unknown_flag` (including a removed flag such as `--wait`), `flag_parse` (a flag that did not parse: no value, a bad value, or a flag and its value quoted as one word), `usage` (missing positional or required flag, or another of a command's own usage refusals, such as `append --replace` with a multi-line body), `project_resolution`, `approval_missing`, `issue_not_found`, `invalid_transition` (target status not reachable), `validation` (a workflow rule, a missing field answer, or `--dry-run` reporting unmet requirements), `hold` (a non-zero exit that is the expected answer, not a failure: `queue next --start` found nothing ready, or a hold stopped `queue next --start`, `dispatch --autostart` or `job run` (a job not due or waiting for the owner included); it still exits 1 for the lead's tick), `panic`, `other`. Events recorded before v0.49.0 may also hold `wait_timeout` (exit 3, from the removed `--wait`).
 
 ## `issue-cli telemetry report`
 
@@ -240,6 +241,7 @@ The text output is agent-facing, with stable section headings:
 | `== Errors ==` | Top `err_class` × command |
 | `== Unknown ==` | Top unknown command, subcommand, topic and flag tokens: what bots *expect* to exist |
 | `== Retry sequences ==` | A failed call (not a hold) paired with the next call from the same `ppid` within 120 s, e.g. `transition (validation) ⇒ same args again` or `?add-comment (unknown_command) ⇒ comment --text → ok` |
+| `== Top refusing rules (last 7 days) ==` | The rules that refused calls most over the last 7 calendar days, whatever `--since` says, capped by `--top`: read from the clilog's `rule` field (the project's, the machine one with `--global`), since telemetry events carry no rule; records naming another `--project` are skipped. Plain `issue-cli stats` prints the same section (`refusing_rules` in its `--json`) |
 
 ### How "never used" knows every flag
 
@@ -258,7 +260,8 @@ Commands define their flags inside `Run`, so there's no static flag list. Every 
                  "global_flags": [], "flags": {"list": ["sort"]}},
   "errors": [{"class": "validation", "command": "transition", "count": 2}],
   "unknown": [{"class": "unknown_command", "token": "add-comment", "count": 1}],
-  "retry_sequences": [{"failed": "transition (validation)", "next": "same args again", "count": 2}]
+  "retry_sequences": [{"failed": "transition (validation)", "next": "same args again", "count": 2}],
+  "refusing_rules": [{"rule": "section_checkboxes_checked: Design", "count": 4}]
 }
 ```
 

@@ -306,3 +306,21 @@ func TestPricedByPrefixCostsTheSameInBenchAndSpend(t *testing.T) {
 		}
 	}
 }
+
+// IssueTokenPoints keeps each counted record's time, so a caller can split
+// an issue's tokens by the stage model that ran then.
+func TestIssueTokenPoints(t *testing.T) {
+	f := newFixture(t)
+	t1, t2 := now.Add(-3*time.Hour), now.Add(-time.Hour)
+	f.write(f.worktree("ui/button"), "w.jsonl", "agent-ui/button",
+		msg("m1", t1, "claude-test", 10, 0, 0, 0),
+		msg("m2", t2, "claude-test", 0, 5, 0, 0))
+	rep := Load(f.p, f.issues, now, Options{ProjectsDir: f.projects, Prices: prices})
+	pts := rep.IssueTokenPoints()["ui/button"]
+	if len(pts) != 2 || !pts[0].At.Equal(t1) || pts[0].Tokens != 10 || !pts[1].At.Equal(t2) || pts[1].Tokens != 5 {
+		t.Fatalf("points %+v", pts)
+	}
+	if got := rep.IssueTokens()["ui/button"]; got != 15 {
+		t.Fatalf("IssueTokens %d, want the points' sum 15", got)
+	}
+}

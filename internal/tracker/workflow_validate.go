@@ -22,7 +22,7 @@ func (w *WorkflowConfig) ValidateTransition(issue *Issue, fromStatus, toStatus s
 			key, isCheck := CheckKey(action)
 			if isCheck && w.CheckHold != nil {
 				if err := w.CheckHold(key); err != nil {
-					return err
+					return refusedBy(action.Rule, err)
 				}
 			}
 			err := w.checkValidateAction(action, issue, comments)
@@ -30,7 +30,7 @@ func (w *WorkflowConfig) ValidateTransition(issue *Issue, fromStatus, toStatus s
 				w.CheckDone(key, err)
 			}
 			if err != nil {
-				return err
+				return refusedBy(action.Rule, err)
 			}
 		case "require_human_approval":
 			status := strings.TrimSpace(action.Status)
@@ -245,7 +245,10 @@ func validationSummary(rule string) string {
 		return "Validate the issue cites every hard decision whose paths: the branch changes, with no open challenge of its own on it (issue-cli decisions --touched <slug>)"
 	case "has_assignee":
 		return "Validate issue has assignee"
-	case "all_checkboxes_checked":
+	case allCheckboxesRule:
+		if arg == exceptOwnerArg {
+			return "Validate all checkboxes are checked, the owner's aside"
+		}
 		return "Validate all checkboxes are checked"
 	case "section_checkboxes_checked":
 		if arg == "" {
@@ -316,11 +319,18 @@ func (w *WorkflowConfig) checkRule(rule string, issue *Issue, comments []Comment
 			// assignee); claim only sets the name.
 			return failRule("no assignee", fmt.Sprintf("re-claim the issue with:\n\n  issue-cli start %s\n\n(or only set the name: issue-cli claim %s --assignee \"your-name\")", issue.Slug, issue.Slug))
 		}
-	case "all_checkboxes_checked":
-		items := ListCheckboxes(issue.BodyRaw)
-		if open := openCheckboxes(items); len(open) > 0 {
-			return openCheckboxesError(issue.Slug, "", open, len(items))
+	case allCheckboxesRule:
+		if err := checkAllCheckboxesArg(ruleArg); err != nil {
+			return err
 		}
+		open := RuleOpenBoxes(rule, issue.BodyRaw)
+		if len(open) == 0 {
+			return nil
+		}
+		if ruleArg == exceptOwnerArg {
+			return openBoxesExceptOwnerError(issue.Slug, open)
+		}
+		return openCheckboxesError(issue.Slug, "", open, len(ListCheckboxes(issue.BodyRaw)))
 	case "section_checkboxes_checked":
 		if ruleArg == "" {
 			return fmt.Errorf("section_checkboxes_checked rule requires a section name argument")

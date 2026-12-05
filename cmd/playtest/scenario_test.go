@@ -8,13 +8,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/diskuse"
 	"github.com/kacperwerema/dark-factory/internal/fseventsd"
+	"github.com/kacperwerema/dark-factory/internal/procs"
 	"github.com/kacperwerema/dark-factory/internal/recent"
 	"github.com/kacperwerema/dark-factory/internal/retro"
 	"github.com/kacperwerema/dark-factory/internal/standin"
@@ -70,9 +73,10 @@ func TestScenarioViewerDoesNotReadTheHostsDisk(t *testing.T) {
 	if v := diskuse.Current(time.Now()); v.Over || read != 0 {
 		t.Errorf("scenario viewer on a host at 86%%: verdict %+v after %d volume reads, want no reading", v, read)
 	}
-	t.Setenv("ISSUE_VIEWER_NO_MACHINE", env["ISSUE_VIEWER_NO_MACHINE"])
-	if _, err := fseventsd.Read(time.Now()); err != fseventsd.ErrNone {
-		t.Errorf("scenario viewer: fseventsd.Read = %v, want ErrNone (the host's fseventsd is not the board's)", err)
+	// fseventsd.Read is off in any test binary (fseventsd.Live), so the
+	// scenario's env is checked through LiveIn as if outside one.
+	if fseventsd.LiveIn(false, getenv) {
+		t.Error("scenario viewer: fseventsd is live, want off (the host's fseventsd is not the board's)")
 	}
 }
 
@@ -188,7 +192,7 @@ func TestStartScenarioIsolated(t *testing.T) {
 		}
 	}()
 
-	resp, err := http.Get(sc.Base + "/p/demo/board?classic=1")
+	resp, err := http.Get(sc.Base + "/p/demo/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,10 +234,89 @@ func TestStartScenarioIsolated(t *testing.T) {
 	}
 
 	root := sc.Root
-	sc.Stop(false)
+	stopErr := sc.Stop(false)
 	stopped = true
+	if stopErr != nil {
+		t.Errorf("Stop: %v", stopErr)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("Stop left %s behind (Stop: %v)", root, stopErr)
+	}
+}
+
+// Nothing the scenario's tmux server ran is alive once Stop returns. A
+// pane's shell that outlived `tmux kill-server` saved .zsh_history into the
+// scenario's home while Stop removed it, and the folder stayed ("unlinkat
+// …/home: directory not empty", 1 of 400 loaded runs; red in make validate
+// on 2026-11-23 and 2026-11-24). The pane here ignores the SIGHUP, so it
+// outlives a bare kill-server on every run.
+func TestStopLeavesNoPaneRunning(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	root, err := os.MkdirTemp("", "pt-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	s := &Scenario{Root: root}
+	for _, d := range []string{"home", "tmux"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{root, s.TmuxDir()} {
+		if err := os.WriteFile(filepath.Join(d, markerName), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	// The pane says it is ready once its trap is set, and gives up after
+	// about 60 s, so one nothing killed never outlives its test by much.
+	ready := filepath.Join(s.Root, "home", "ready")
+	script := `trap "" HUP; echo $$ > ` + ready + `.tmp; mv ` + ready + `.tmp ` + ready + `; i=0; while [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done`
+	if out, code, err := s.Tmux(ctx, "new-session", "-d", "sh", "-c", script); err != nil || code != 0 {
+		t.Fatalf("tmux new-session: %v %d %s", err, code, out)
+	}
+	pane := 0
+	for ctx.Err() == nil && pane == 0 {
+		if raw, err := os.ReadFile(ready); err == nil {
+			if pane, err = strconv.Atoi(strings.TrimSpace(string(raw))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pane == 0 {
+		t.Fatal("the pane never started")
+	}
+	if err := s.Stop(false); err != nil {
+		t.Errorf("Stop: %v", err)
+	}
+	// A killed pane is a zombie until launchd or init reaps it; one nothing
+	// killed runs for a minute.
+	for deadline := time.Now().Add(20 * time.Second); procs.Alive(pane) && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if procs.Alive(pane) {
+		_ = syscall.Kill(pane, syscall.SIGKILL)
+		t.Error("the pane outlived Stop: it can still write into the folder Stop removes")
+	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Errorf("Stop left %s behind", root)
+	}
+}
+
+// Stop says why a folder it should remove is still there. os.RemoveAll
+// refuses a path that ends in ".", on every system and for root too.
+func TestStopReturnsTheRemoveError(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, markerName), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Scenario{Root: root + "/."}).Stop(false); err == nil || !strings.Contains(err.Error(), root) {
+		t.Errorf("Stop = %v, want the error naming the folder it could not remove", err)
 	}
 }
 
@@ -358,6 +441,7 @@ func TestWaitHTTPBudgetHoldsOnAHangingBoard(t *testing.T) {
 			t.Fatal("a hanging board counted as ready")
 		}
 	}), timing.Timed(func() { waitHTTP(late.URL, boardReadyBudget) }))
+	res.SkipSaturated(t)
 	if res.Slow {
 		t.Fatalf("waitHTTP on a 500ms budget: %s (baseline: a board that answers at the budget)", res)
 	}

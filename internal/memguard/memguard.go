@@ -5,12 +5,14 @@
 package memguard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/recent"
 )
@@ -57,13 +59,29 @@ func read() Reading {
 	return m
 }
 
+// runLimit bounds one mem-guard call: it reads vm_stat and answers in well
+// under a second, and auto-start asks it on every lead tick.
+const runLimit = 10 * time.Second
+
+// run is mem-guard with args, killed after runLimit; combined takes stderr too.
+func run(path string, combined bool, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), runLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.WaitDelay = time.Second
+	if combined {
+		return cmd.CombinedOutput()
+	}
+	return cmd.Output()
+}
+
 // Used is `mem-guard used`: the percent of memory in use.
 func Used() (int, error) {
 	path, err := exec.LookPath("mem-guard")
 	if err != nil {
 		return 0, errors.New("mem-guard not found")
 	}
-	out, err := exec.Command(path, "used").Output()
+	out, err := run(path, false, "used")
 	if err != nil {
 		return 0, fmt.Errorf("mem-guard used: %v", err)
 	}
@@ -86,7 +104,7 @@ func Check() (found, blocked bool, msg string) {
 	if err != nil {
 		return false, false, ""
 	}
-	out, err := exec.Command(path, "check").CombinedOutput()
+	out, err := run(path, true, "check")
 	msg = strings.TrimSpace(string(out))
 	return true, err != nil || strings.Contains(msg, "BLOCKED"), msg
 }

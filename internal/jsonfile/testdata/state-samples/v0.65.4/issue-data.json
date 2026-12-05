@@ -1,0 +1,36 @@
+{
+  "next_id": 1,
+  "entries": [
+    {
+      "id": 2,
+      "description": "s3",
+      "status": "s4",
+      "tier": "s5",
+      "comment": "s6"
+    }
+  ],
+  "proofs": {
+    "*": [
+      {
+        "kind": "s7",
+        "ref": "s8",
+        "at": "2026-11-01T12:00:09Z",
+        "criterion": "s10"
+      }
+    ]
+  },
+  "lead_runs": [
+    {
+      "command": "s11",
+      "at": "2026-11-01T12:00:12Z",
+      "head": "s13",
+      "ok": true,
+      "exit": 14,
+      "by": "s15",
+      "tail": [
+        "s16"
+      ]
+    }
+  ],
+  "experiment": {}
+}

@@ -2,7 +2,7 @@ package testids
 
 func init() {
 	IDs = append(IDs,
-		// Timeline tab (/p/<project>/issue/<slug>?tab=timeline, templates/_timeline.html).
+		// Timeline tab (/p/<project>/issue/<slug>?tab=timeline, templates/_workshop_station_tabs.html).
 		"timeline.tab",
 		"timeline.missing",
 		"timeline.total",

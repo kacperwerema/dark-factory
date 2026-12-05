@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func getStatsPage(t *testing.T) string {
 	// The CLI usage report is read in the background; the page says so
 	// until it lands, like a reload a moment later would.
 	for deadline := time.Now().Add(15 * time.Second); ; {
-		resp, err := http.Get(ts.URL + "/p/test-project/stats?classic=1")
+		resp, err := http.Get(ts.URL + "/p/test-project/stats")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,7 +99,7 @@ func TestStatsPageCLIUsageNotices(t *testing.T) {
 		}, "CLI usage telemetry is disabled for this project (telemetry: false is set)."},
 		{"empty", func(*tracker.Project) ([]byte, error) {
 			return []byte(`{"v":1,"enabled":true,"summary":{"events":0}}`), nil
-		}, "No CLI calls recorded in the last 30 days."},
+		}, "No issue-cli call recorded in the last 30 days."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -126,7 +127,7 @@ func TestStatsPageTimeSection(t *testing.T) {
 	proj := fixItProject(t)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/p/test-project/stats?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/stats")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,12 +137,12 @@ func TestStatsPageTimeSection(t *testing.T) {
 	for _, s := range []string{
 		`data-testid="stats.time"`,
 		"1 issue done",
-		`<td>bugfix</td><td class="num">1</td><td class="num">1h 0m / 1h 0m</td>`,
+		`<td data-label="Type">bugfix</td><td class="wb-num" data-label="Issues">1</td><td class="wb-num" data-label="Cycle p50 / p90">1h 0m / 1h 0m</td>`,
 		// human-testing: 50m in it, 30m waiting on you (from the end of the
 		// refused call at 20m to the approval at 50m), the rest agent.
-		`<td>human-testing</td><td class="num">1</td><td class="num">50m / 50m</td><td class="num">20m 1s / 20m 1s</td><td class="num">30m / 30m</td><td class="num">0s / 0s</td>`,
-		`<td>human-testing→done</td><td class="num">1</td><td class="num">30m / 30m</td>`,
-		`<td>human-testing→done</td><td><code>approval_missing</code></td><td>transition</td><td class="num">1</td>`,
+		`<td data-label="Status">human-testing</td><td class="wb-num" data-label="Issues">1</td><td class="wb-num" data-label="In status">50m / 50m</td><td class="wb-num" data-label="Agent">20m 1s / 20m 1s</td><td class="wb-num" data-label="Waiting on you">30m / 30m</td><td class="wb-num" data-label="Idle">0s / 0s</td>`,
+		`<td data-label="Transition">human-testing→done</td><td class="wb-num" data-label="Approvals">1</td><td class="wb-num" data-label="Wait p50 / p90">30m / 30m</td>`,
+		`<td data-label="Transition">human-testing→done</td><td data-label="Error"><code>approval_missing</code></td><td data-label="Call">transition</td><td class="wb-num" data-label="Count">1</td>`,
 	} {
 		if !strings.Contains(body, s) {
 			t.Errorf("stats page missing %q", s)
@@ -150,6 +151,33 @@ func TestStatsPageTimeSection(t *testing.T) {
 	if t.Failed() {
 		i := strings.Index(body, `data-testid="stats.time"`)
 		t.Logf("section:\n%s", body[i:min(len(body), i+6000)])
+	}
+}
+
+// The stats page reads CLI usage on the server's background runner; that
+// work must end with the test, before withStubTelemetryReport puts the real
+// report back, or the restore races the read (the slow tier's make race).
+func TestStatsPageBackgroundUsageEndsWithTheTest(t *testing.T) {
+	var finished atomic.Bool
+	t.Run("page", func(t *testing.T) {
+		withStubTelemetryReport(t, func(*tracker.Project) ([]byte, error) {
+			// Still running when the subtest returns, unless its cleanup
+			// waits for the server's background work.
+			time.Sleep(300 * time.Millisecond)
+			finished.Store(true)
+			return nil, errors.New("off")
+		})
+		proj, _ := setupTestProject(t)
+		ts := newTestServer(t, []tracker.Project{proj})
+		defer ts.Close()
+		resp, err := http.Get(ts.URL + "/p/test-project/stats")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	})
+	if !finished.Load() {
+		t.Fatal("the stats page's background CLI usage read outlived the test that stubbed it")
 	}
 }
 

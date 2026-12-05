@@ -46,4 +46,4 @@ Issues are markdown files with YAML frontmatter in `./issues/` or `./issues/<Sys
 
 ## Adding New Statuses
 
-Status colors are defined in the `statusColor` template function in `template_funcs.go` `funcMap`. Board column order and descriptions come from `workflow.yaml` statuses.
+Status colors are defined in the `statusColor` template function in `template_funcs.go` `funcMap`. The order of the hall's stations and their descriptions come from `workflow.yaml` statuses.

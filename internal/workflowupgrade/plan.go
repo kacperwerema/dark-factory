@@ -184,34 +184,12 @@ const (
 // one, otherwise from the catalog's detection probes.
 func BuildPlan(path string, raw []byte, templateFlag string, all bool) (*Plan, error) {
 	plan := &Plan{WorkflowFile: path, All: all, Proposals: []Proposal{}, Present: []string{}, Declined: []string{}, Unrecorded: []string{}, Undecided: []string{}, Missing: []string{}, RecordOnly: []string{}, Steps: []string{}}
-	stamp := ReadStamp(raw)
-	templateFlag = strings.TrimSpace(templateFlag)
-
-	if stamp == CustomStamp {
-		plan.Status = StatusCustom
-		plan.Template = CustomStamp
-		plan.Message = "workflow.yaml is marked `template: custom`; there is nothing to upgrade. Remove the line or set `template: <name>@<version>` to get proposals."
-		return plan, nil
+	done, err := planTemplate(plan, ReadStamp(raw), strings.TrimSpace(templateFlag))
+	if err != nil {
+		return nil, err
 	}
-
-	if stamp == "" {
-		plan.Status = StatusUnstamped
-		plan.Template = templateFlag
-		if plan.Template == "" {
-			plan.Template = DefaultTemplate
-		}
-	} else {
-		name, version, ok := ParseStamp(stamp)
-		if !ok {
-			plan.Status = StatusUnknownTemplate
-			plan.Template = stamp
-			plan.Message = fmt.Sprintf("`template: %s` is not <name>@vX.Y.Z (e.g. %s@%s) or custom. Fix the stamp, or remove it and pass --template.", stamp, DefaultTemplate, "v0.36.0")
-			return plan, nil
-		}
-		if templateFlag != "" && templateFlag != name {
-			return nil, fmt.Errorf("workflow.yaml is stamped %s; --template only applies to an unstamped workflow.yaml", stamp)
-		}
-		plan.Template, plan.Current = name, version
+	if done {
+		return plan, nil
 	}
 
 	latest, err := BundledVersion(plan.Template)
@@ -232,97 +210,12 @@ func BuildPlan(path string, raw []byte, templateFlag string, all bool) (*Plan, e
 		}
 	}
 
-	entries, err := Catalog()
+	scan, err := newEntryScan(plan, raw, all)
 	if err != nil {
 		return nil, err
 	}
-	inTemplate, err := templateFeatures(plan.Template)
-	if err != nil {
-		return nil, err
-	}
-	rec, hasRecord := ReadRecord(raw)
-	installed, declined := RecordIndex(rec)
-	plan.RecordSource = "detection"
-	if hasRecord {
-		plan.RecordSource = "record"
-		plan.Record = &RecordOut{Installed: append([]string{}, rec.Installed...), Declined: append([]string{}, rec.Declined...)}
-	}
-	doc := ParseDoc(raw)
-
-	idx := catalogIndex(entries)
-	has := func(id string) bool {
-		if _, ok := installed[id]; ok {
-			return true
-		}
-		return Detect(idx[id], doc).Matches > 0
-	}
-	for _, e := range entries {
-		// newer: the stamp predates the entry, so the project hasn't been
-		// offered this version yet. Only a file without a features: record
-		// is gated by it. With a record, the record decides: an entry that
-		// is neither installed nor declined is proposed whatever the stamp
-		// says, so bumping the stamp can't hide an undecided feature.
-		newer := hasRecord || plan.Current == "" || CompareVersions(e.Version, plan.Current) > 0
-		var needs []string
-		for _, id := range e.Requires {
-			if !has(id) {
-				needs = append(needs, id)
-			}
-		}
-		pending := newer && e.Propose && e.appliesTo(plan.Template) && len(needs) == 0
-		offer := all || pending
-		p := Proposal{
-			ID:         e.ID,
-			Kind:       ProposalNew,
-			Version:    e.Version,
-			Category:   e.Category,
-			InTemplate: inTemplate[e.ID],
-			Title:      e.Title,
-			What:       strings.TrimSpace(e.What),
-			Why:        strings.TrimSpace(e.Why),
-			Where:      e.Where,
-			Snippet:    strings.ReplaceAll(strings.TrimRight(e.Snippet, "\n"), "{{today}}", time.Now().Format("2006-01-02")),
-			Question:   e.Question,
-			Setup:      e.Setup,
-			Needs:      needs,
-			Experiment: e.Experiment,
-		}
-		if hasRecord {
-			if v, ok := installed[e.ID]; ok {
-				plan.Present = append(plan.Present, e.ID)
-				if (all || newer) && v != "" && CompareVersions(e.Version, v) > 0 {
-					p.Kind, p.Installed = ProposalUpdate, v
-					p.Present = Detect(e, doc).Matches > 0
-					plan.Proposals = append(plan.Proposals, p)
-					if newer {
-						plan.Undecided = append(plan.Undecided, e.ID)
-					}
-				}
-				continue
-			}
-			if declined[e.ID] {
-				plan.Declined = append(plan.Declined, e.ID)
-				if all {
-					p.Declined = true
-					plan.Proposals = append(plan.Proposals, p)
-				}
-				continue
-			}
-			if Detect(e, doc).Matches > 0 {
-				// In the file but not in the record: scan, don't propose.
-				plan.Unrecorded = append(plan.Unrecorded, e.ID)
-				continue
-			}
-		} else if Detect(e, doc).Matches > 0 {
-			plan.Present = append(plan.Present, e.ID)
-			continue
-		}
-		if offer {
-			plan.Proposals = append(plan.Proposals, p)
-		}
-		if pending {
-			plan.Undecided = append(plan.Undecided, e.ID)
-		}
+	for _, e := range scan.entries {
+		scan.propose(plan, e)
 	}
 	// The missing ones first, so the numbers run in order through the
 	// "missing" block and on into the "present, record only" one.
@@ -341,52 +234,218 @@ func BuildPlan(path string, raw []byte, templateFlag string, all bool) (*Plan, e
 	}
 
 	stampLine := fmt.Sprintf("template: %s@%s", plan.Template, latest)
-	scanStep := "Record the result: `issue-cli workflow scan --installed <picked ids> --declined <declined ids>` (comma-separated). It writes the features: record, and upgrade stops proposing declined items; the human can re-open one later with `issue-cli workflow scan --forget <id>`."
-	if len(plan.Proposals) == 0 {
-		switch {
-		case plan.Status == StatusStaleRecord:
-			plan.Message = fmt.Sprintf("workflow.yaml's stamp matches the bundled %s template (%s), but its %s.", plan.Template, latest, plan.StaleRecord())
-		case upToDate && hasRecord:
-			plan.Message = fmt.Sprintf("workflow.yaml is up to date with the bundled %s template (%s).", plan.Template, latest)
-		case upToDate:
-			plan.Message = fmt.Sprintf("workflow.yaml is up to date with the bundled %s template (%s). It has no features: record yet; `issue-cli workflow scan` writes one.", plan.Template, latest)
-			plan.Steps = append(plan.Steps, "Record the features the file has: `issue-cli workflow scan` (preview with --dry-run).")
-		default:
-			plan.Message = fmt.Sprintf("No features to propose: workflow.yaml already has everything the bundled %s template (%s) offers. Add `%s` at the top of workflow.yaml to record that.", plan.Template, latest, stampLine)
-			plan.Steps = append(plan.Steps, fmt.Sprintf("Set the stamp: add or update `%s` at the top of %s.", stampLine, path))
-			if !hasRecord {
-				plan.Steps = append(plan.Steps, "Record the features the file has: `issue-cli workflow scan` (preview with --dry-run).")
+	switch {
+	case len(plan.Proposals) == 0:
+		nothingToPropose(plan, path, stampLine, upToDate, scan.hasRecord)
+	case len(plan.Missing) == 0:
+		recordOnlySteps(plan, path, stampLine)
+	default:
+		adoptSteps(plan, path, stampLine)
+	}
+	return plan, nil
+}
+
+// planTemplate reads the stamp into the plan's template and current
+// version; done is true when the plan is complete (custom or unknown).
+func planTemplate(plan *Plan, stamp, templateFlag string) (done bool, err error) {
+	if stamp == CustomStamp {
+		plan.Status = StatusCustom
+		plan.Template = CustomStamp
+		plan.Message = "workflow.yaml is marked `template: custom`; there is nothing to upgrade. Remove the line or set `template: <name>@<version>` to get proposals."
+		return true, nil
+	}
+	if stamp == "" {
+		plan.Status = StatusUnstamped
+		plan.Template = templateFlag
+		if plan.Template == "" {
+			plan.Template = DefaultTemplate
+		}
+		return false, nil
+	}
+	name, version, ok := ParseStamp(stamp)
+	if !ok {
+		plan.Status = StatusUnknownTemplate
+		plan.Template = stamp
+		plan.Message = fmt.Sprintf("`template: %s` is not <name>@vX.Y.Z (e.g. %s@%s) or custom. Fix the stamp, or remove it and pass --template.", stamp, DefaultTemplate, "v0.36.0")
+		return true, nil
+	}
+	if templateFlag != "" && templateFlag != name {
+		return false, fmt.Errorf("workflow.yaml is stamped %s; --template only applies to an unstamped workflow.yaml", stamp)
+	}
+	plan.Template, plan.Current = name, version
+	return false, nil
+}
+
+// entryScan is what BuildPlan weighs each catalog entry against: the
+// file, its features: record and the template's own features.
+type entryScan struct {
+	all        bool
+	entries    []Entry
+	idx        map[string]Entry
+	inTemplate map[string]bool
+	hasRecord  bool
+	installed  map[string]string
+	declined   map[string]bool
+	doc        map[string]any
+}
+
+func newEntryScan(plan *Plan, raw []byte, all bool) (*entryScan, error) {
+	entries, err := Catalog()
+	if err != nil {
+		return nil, err
+	}
+	inTemplate, err := templateFeatures(plan.Template)
+	if err != nil {
+		return nil, err
+	}
+	rec, hasRecord := ReadRecord(raw)
+	installed, declined := RecordIndex(rec)
+	plan.RecordSource = "detection"
+	if hasRecord {
+		plan.RecordSource = "record"
+		plan.Record = &RecordOut{Installed: append([]string{}, rec.Installed...), Declined: append([]string{}, rec.Declined...)}
+	}
+	return &entryScan{all: all, entries: entries, idx: catalogIndex(entries), inTemplate: inTemplate,
+		hasRecord: hasRecord, installed: installed, declined: declined, doc: ParseDoc(raw)}, nil
+}
+
+// has reports whether the project has entry id: recorded or detected.
+func (s *entryScan) has(id string) bool {
+	if _, ok := s.installed[id]; ok {
+		return true
+	}
+	return Detect(s.idx[id], s.doc).Matches > 0
+}
+
+// propose sorts one catalog entry into the plan: proposed, present,
+// declined, unrecorded or left out.
+func (s *entryScan) propose(plan *Plan, e Entry) {
+	// newer: the stamp predates the entry, so the project hasn't been
+	// offered this version yet. Only a file without a features: record
+	// is gated by it. With a record, the record decides: an entry that
+	// is neither installed nor declined is proposed whatever the stamp
+	// says, so bumping the stamp can't hide an undecided feature.
+	newer := s.hasRecord || plan.Current == "" || CompareVersions(e.Version, plan.Current) > 0
+	var needs []string
+	for _, id := range e.Requires {
+		if !s.has(id) {
+			needs = append(needs, id)
+		}
+	}
+	pending := newer && e.Propose && e.appliesTo(plan.Template) && len(needs) == 0
+	offer := s.all || pending
+	p := Proposal{
+		ID:         e.ID,
+		Kind:       ProposalNew,
+		Version:    e.Version,
+		Category:   e.Category,
+		InTemplate: s.inTemplate[e.ID],
+		Title:      e.Title,
+		What:       strings.TrimSpace(e.What),
+		Why:        strings.TrimSpace(e.Why),
+		Where:      e.Where,
+		Snippet:    strings.ReplaceAll(strings.TrimRight(e.Snippet, "\n"), "{{today}}", time.Now().Format("2006-01-02")),
+		Question:   e.Question,
+		Setup:      e.Setup,
+		Needs:      needs,
+		Experiment: e.Experiment,
+	}
+	if s.hasRecord {
+		if s.recorded(plan, e, p, newer) {
+			return
+		}
+	} else if Detect(e, s.doc).Matches > 0 {
+		plan.Present = append(plan.Present, e.ID)
+		return
+	}
+	if offer {
+		plan.Proposals = append(plan.Proposals, p)
+	}
+	if pending {
+		plan.Undecided = append(plan.Undecided, e.ID)
+	}
+}
+
+// recorded handles an entry the features: record installs or declines, or
+// the file has unrecorded; it reports whether it did.
+func (s *entryScan) recorded(plan *Plan, e Entry, p Proposal, newer bool) bool {
+	if v, ok := s.installed[e.ID]; ok {
+		plan.Present = append(plan.Present, e.ID)
+		if (s.all || newer) && v != "" && CompareVersions(e.Version, v) > 0 {
+			p.Kind, p.Installed = ProposalUpdate, v
+			p.Present = Detect(e, s.doc).Matches > 0
+			plan.Proposals = append(plan.Proposals, p)
+			if newer {
+				plan.Undecided = append(plan.Undecided, e.ID)
 			}
 		}
-		if len(plan.Unrecorded) > 0 {
-			plan.Steps = append(plan.Steps, "Some features are in the file but not in its features: record; run `issue-cli workflow scan` to record them.")
-		}
-		return plan, nil
+		return true
 	}
-
-	if len(plan.Missing) == 0 {
-		// Every proposal is a feature the file already has at an older
-		// record version: nothing to adopt, only the record to bring up.
-		present := presentUpdates(plan.Proposals)
-		plan.Message = fmt.Sprintf("Nothing missing: workflow.yaml already has every feature the bundled %s template (%s) proposes; %d present, record only (%s), recorded at an older version.", plan.Template, latest, len(present), strings.Join(present, ", "))
-		plan.Steps = []string{
-			fmt.Sprintf("Record them at the catalog version: `issue-cli workflow scan --installed %s` (preview with --dry-run). Nothing else in the file changes.", strings.Join(present, ",")),
-			fmt.Sprintf("Set the stamp at the top of %s: `%s`.", path, stampLine),
-			"Validate: run `issue-cli process workflow` and fix anything under == Warnings (workflow.yaml) ==.",
+	if s.declined[e.ID] {
+		plan.Declined = append(plan.Declined, e.ID)
+		if s.all {
+			p.Declined = true
+			plan.Proposals = append(plan.Proposals, p)
 		}
-		if len(plan.Unrecorded) > 0 {
-			plan.Steps = append(plan.Steps, "Some features are in the file but not in its features: record; `issue-cli workflow scan` records them with the rest.")
-		}
-		return plan, nil
+		return true
 	}
+	if Detect(e, s.doc).Matches > 0 {
+		// In the file but not in the record: scan, don't propose.
+		plan.Unrecorded = append(plan.Unrecorded, e.ID)
+		return true
+	}
+	return false
+}
 
+// nothingToPropose writes the message and steps of a plan with no
+// proposals.
+func nothingToPropose(plan *Plan, path, stampLine string, upToDate, hasRecord bool) {
+	switch {
+	case plan.Status == StatusStaleRecord:
+		plan.Message = fmt.Sprintf("workflow.yaml's stamp matches the bundled %s template (%s), but its %s.", plan.Template, plan.Latest, plan.StaleRecord())
+	case upToDate && hasRecord:
+		plan.Message = fmt.Sprintf("workflow.yaml is up to date with the bundled %s template (%s).", plan.Template, plan.Latest)
+	case upToDate:
+		plan.Message = fmt.Sprintf("workflow.yaml is up to date with the bundled %s template (%s). It has no features: record yet; `issue-cli workflow scan` writes one.", plan.Template, plan.Latest)
+		plan.Steps = append(plan.Steps, "Record the features the file has: `issue-cli workflow scan` (preview with --dry-run).")
+	default:
+		plan.Message = fmt.Sprintf("No features to propose: workflow.yaml already has everything the bundled %s template (%s) offers. Add `%s` at the top of workflow.yaml to record that.", plan.Template, plan.Latest, stampLine)
+		plan.Steps = append(plan.Steps, fmt.Sprintf("Set the stamp: add or update `%s` at the top of %s.", stampLine, path))
+		if !hasRecord {
+			plan.Steps = append(plan.Steps, "Record the features the file has: `issue-cli workflow scan` (preview with --dry-run).")
+		}
+	}
+	if len(plan.Unrecorded) > 0 {
+		plan.Steps = append(plan.Steps, "Some features are in the file but not in its features: record; run `issue-cli workflow scan` to record them.")
+	}
+}
+
+// recordOnlySteps writes the message and steps of a plan whose every
+// proposal is a feature the file already has at an older record version:
+// nothing to adopt, only the record to bring up.
+func recordOnlySteps(plan *Plan, path, stampLine string) {
+	present := presentUpdates(plan.Proposals)
+	plan.Message = fmt.Sprintf("Nothing missing: workflow.yaml already has every feature the bundled %s template (%s) proposes; %d present, record only (%s), recorded at an older version.", plan.Template, plan.Latest, len(present), strings.Join(present, ", "))
+	plan.Steps = []string{
+		fmt.Sprintf("Record them at the catalog version: `issue-cli workflow scan --installed %s` (preview with --dry-run). Nothing else in the file changes.", strings.Join(present, ",")),
+		fmt.Sprintf("Set the stamp at the top of %s: `%s`.", path, stampLine),
+		"Validate: run `issue-cli process workflow` and fix anything under == Warnings (workflow.yaml) ==.",
+	}
+	if len(plan.Unrecorded) > 0 {
+		plan.Steps = append(plan.Steps, "Some features are in the file but not in its features: record; `issue-cli workflow scan` records them with the rest.")
+	}
+}
+
+// adoptSteps writes the message, backup path and steps of a plan with
+// missing features to adopt.
+func adoptSteps(plan *Plan, path, stampLine string) {
 	plan.BackupPath = NextBackupPath(path)
 	note := ""
 	switch plan.Status {
 	case StatusStaleRecord:
-		note = fmt.Sprintf("The stamp matches the bundled %s template (%s), but the %s. ", plan.Template, latest, plan.StaleRecord())
+		note = fmt.Sprintf("The stamp matches the bundled %s template (%s), but the %s. ", plan.Template, plan.Latest, plan.StaleRecord())
 	case StatusUndecided:
-		note = fmt.Sprintf("The stamp matches the bundled %s template (%s), but the features: record leaves %d undecided; `issue-cli workflow scan --installed/--declined` records each pick. ", plan.Template, latest, len(plan.Undecided))
+		note = fmt.Sprintf("The stamp matches the bundled %s template (%s), but the features: record leaves %d undecided; `issue-cli workflow scan --installed/--declined` records each pick. ", plan.Template, plan.Latest, len(plan.Undecided))
 	}
 	split := ""
 	if n := len(plan.RecordOnly); n > 0 {
@@ -399,11 +458,10 @@ func BuildPlan(path string, raw []byte, templateFlag string, all bool) (*Plan, e
 		fmt.Sprintf("Back up the current file: cp %s %s", path, plan.BackupPath),
 		fmt.Sprintf("Write the new %s: the old content plus each picked snippet, adapted to the project's own status names and sections. Keep every existing customisation; ask the human when a snippet conflicts with one.", filepath.Base(path)),
 		fmt.Sprintf("Only once every proposal is installed or declined, set the stamp at the top of the file: `%s`. While any is undecided, leave the stamp as it is.", stampLine),
-		scanStep,
+		"Record the result: `issue-cli workflow scan --installed <picked ids> --declined <declined ids>` (comma-separated). It writes the features: record, and upgrade stops proposing declined items; the human can re-open one later with `issue-cli workflow scan --forget <id>`.",
 		"Validate: run `issue-cli process workflow` and fix anything under == Warnings (workflow.yaml) ==.",
 		"Existing issues keep the checklist sections they already have; new sections appear as issues pass the changed transitions.",
 	}
-	return plan, nil
 }
 
 // splitProposals sorts the proposals into the missing ones (not in the

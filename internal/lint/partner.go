@@ -1,10 +1,12 @@
 package lint
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/gitdir"
 	"github.com/kacperwerema/dark-factory/internal/partner"
@@ -33,7 +35,7 @@ func partnerFindings(p *tracker.Project, d tracker.Department) []Finding {
 		return append(out, Finding{Message: fmt.Sprintf("partner %s: path %s is not a folder", cfg.Label(), dir), Fix: "install the partner there, or fix partner: path:"})
 	}
 	if pin := strings.TrimSpace(cfg.Commit); pin != "" {
-		head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+		head, err := boundedOutput("git", "-C", dir, "rev-parse", "HEAD")
 		switch h := strings.TrimSpace(string(head)); {
 		case err != nil:
 			out = append(out, Finding{Message: fmt.Sprintf("partner %s: commit: %s set but %s is not a git checkout", cfg.Label(), pin, dir)})
@@ -78,4 +80,15 @@ func partnerApprovalFindings(env *Env, d tracker.Department) []Finding {
 		}
 	}
 	return out
+}
+
+// partnerGitLimit bounds the partner check's git rev-parse: lint runs on
+// the viewer's lint page as well as in issue-cli lint.
+const partnerGitLimit = 10 * time.Second
+
+// boundedOutput is name args' stdout, killed after partnerGitLimit.
+func boundedOutput(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), partnerGitLimit)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
 }

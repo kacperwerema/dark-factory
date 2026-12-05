@@ -49,6 +49,8 @@ prove is the fallback, and the only way to record a measured value:
                                                         for one: "no acceptance criteria: nothing to prove"
   issue-cli prove <slug> --run [--json]                 run the tests the test links name and
                                                         post the tests: comment when all pass
+  issue-cli prove <slug> <AC-id> --test <TestName> --run
+                                                        link the test, then --run
 
 Checks:
   test    a test file on the branch has the name, and a tests: comment is
@@ -57,7 +59,11 @@ Checks:
           scripts/checks/, issues/, retros/ or sessions/ don't count)
   step    the step's latest playtest result passed
   commit  reachable from the work branch or its merge
-  value   none: shown as "reported"
+  value   none: shown as "reported". An after-install value ("after
+          install: <command>") passes the gate but leaves the box open
+          until the lead's comment "tests: after install of <version>:
+          <AC-id> pass" (a comment naming the id with no verdict marks T0,
+          the start of a measure-after window; "fail" fails the link)
   shot    the file exists
   lead    the lead's newest run of the command passed, after the branch's
           last code commit; until then "waits on the lead: <command>" on
@@ -79,7 +85,10 @@ refuses uncommitted code. With neither, run the tests and post the tests:
 comment yourself.
 
 A criterion is proven when one of its links passes. prove, prove --list and
-the transition that checks proof (criteria_proven) tick the proven boxes;
+the transition that checks proof (criteria_proven) tick the proven boxes,
+except a box held open: an after-install value the lead hasn't passed, or a
+playtest step that claims the criterion and hasn't passed (the hold shows
+under it on prove --list);
 issue-cli check refuses to tick a criterion by hand while the gate covers
 the issue.`,
 	Run: runProve,
@@ -122,11 +131,8 @@ func runProve(ctx *Context, args []string) error {
 	runFlag := fs.Bool("run", false, "run the tests the test links name and post the tests: comment when all pass")
 	leadRunFlag := fs.Bool("lead-run", false, "the lead: run the lead links' commands and record each run")
 	fs.Bool("list", false, "list every criterion with its links and checks (the default without a criterion)")
-	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
+	if err := parseFlagsArgs(ctx, fs, rest, maxArgs(1)); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 {
-		return unexpectedArgError(fs, fs.Arg(1))
 	}
 
 	issue, _, err := findIssueOrErr(ctx, slug)
@@ -154,11 +160,31 @@ func runProve(ctx *Context, args []string) error {
 	}
 
 	if *runFlag {
-		if fs.NArg() == 1 || *clearFlag || len(links) > 0 {
-			return fmt.Errorf("--run runs every test link of the issue: use it alone, issue-cli prove %s --run", issue.Slug)
+		// <AC-id> --test X --run links the test, then runs every test link.
+		tests := len(links) > 0
+		for _, l := range links {
+			tests = tests && l.Kind == tracker.ProofTest
+		}
+		if *clearFlag || len(links) > 0 && !tests || fs.NArg() == 1 && !tests {
+			return fmt.Errorf("--run runs every test link of the issue: use it alone, issue-cli prove %s --run, or with the test links it should add first, issue-cli prove %s <AC-id> --test <TestName> --run", issue.Slug, issue.Slug)
+		}
+		if tests {
+			if fs.NArg() == 0 {
+				return fmt.Errorf("name the criterion: issue-cli prove %s <AC-id> --test <TestName> --run (criteria: %s)", issue.Slug, criteriaIDs(criteria))
+			}
+			it, st := tracker.ResolveCheckboxRef(criteria, fs.Arg(0))
+			if st != tracker.RefFound {
+				return fmt.Errorf("%s is not an acceptance criterion of %s; criteria: %s", fs.Arg(0), issue.Slug, criteriaIDs(criteria))
+			}
+			if err := saveProofLinks(ctx, issue, it, links, false); err != nil {
+				return err
+			}
 		}
 		run, err := runProveTests(ctx, issue)
 		if err != nil {
+			if tests {
+				return fmt.Errorf("%w\n\nThe --test links on %s are saved: issue-cli prove %s --run runs them.", err, fs.Arg(0), issue.Slug)
+			}
 			return err
 		}
 		if err := printProof(ctx, issue, run); err != nil {
@@ -383,6 +409,9 @@ func writeProofReport(w io.Writer, out proveOutput) {
 		if c.Owner != "" && !c.Checked && !c.OwnerProven() {
 			fmt.Fprintf(w, "    owner check (%s): only the owner ticks it; no trailer, test or value does\n", c.Owner)
 		}
+		if c.Hold != "" && !c.Checked && c.Owner == "" {
+			fmt.Fprintf(w, "    box stays open: %s\n", c.Hold)
+		}
 		for _, l := range c.Links {
 			mark := "✗"
 			if l.Check.OK {
@@ -401,7 +430,7 @@ func writeProofReport(w io.Writer, out proveOutput) {
 		}
 	}
 	for _, o := range out.Overlaps {
-		fmt.Fprintf(w, "Warning: %s\n", o.Line())
+		fmt.Fprintf(w, "⚠ %s\n", o.Line())
 	}
 	for _, s := range out.Strays {
 		fmt.Fprintf(w, "Unknown criterion %s: %s — the issue has no such box; fix the trailer or proves: line\n", s.ID, proof.Describe(s.Link))

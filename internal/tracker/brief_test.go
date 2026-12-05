@@ -44,19 +44,3 @@ func TestBriefCutsLongText(t *testing.T) {
 		t.Errorf("want a word cut with an ellipsis within %d runes, got %d: %q", BriefMax, utf8.RuneCountInString(got), got)
 	}
 }
-
-func TestLead(t *testing.T) {
-	if got := Lead("- [ ] box\n\n### Sub\n\nFirst prose. Second sentence here.\n", 20); got != "First prose." {
-		t.Errorf("Lead() = %q", got)
-	}
-	if got := Lead("- [ ] only boxes\n", 80); got != "" {
-		t.Errorf("Lead() of structure = %q, want empty", got)
-	}
-}
-
-func TestLeadIsPlainText(t *testing.T) {
-	got := Lead("**In short:** the `tab` reads [the docs](docs/x.md) and **bold**.", 200)
-	if got != "The tab reads the docs and bold." {
-		t.Errorf("Lead() = %q", got)
-	}
-}

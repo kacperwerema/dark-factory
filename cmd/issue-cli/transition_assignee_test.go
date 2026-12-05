@@ -11,7 +11,7 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// After backlog clears the assignee, transition --to "in progress" must name
+// After backlog clears the assignee, a lead's transition --to "in progress" must name
 // the missing assignee and `start` when the approval is in place (stamped,
 // or passable under YOLO), and say "not human-approved" only when the
 // approval is really missing.
@@ -44,6 +44,7 @@ func wantAssigneeRefusal(t *testing.T, err error) {
 func TestTransitionUnassignedApprovedNamesAssignee(t *testing.T) {
 	proj := startYOLOProject(t)
 	writeReady(t, proj, "in progress")
+	asLead(t)
 	_, _, err := runYOLOTransition(t, proj, time.Now(), "ready", "--to", "in progress")
 	wantAssigneeRefusal(t, err)
 }
@@ -52,11 +53,27 @@ func TestTransitionUnassignedUnderYOLONamesAssignee(t *testing.T) {
 	proj := startYOLOProject(t)
 	now := time.Now()
 	yoloOn(t, proj, now, time.Hour)
+	asLead(t)
 	_, _, err := runYOLOTransition(t, proj, now, "ready", "--to", "in progress")
 	wantAssigneeRefusal(t, err)
 	// The refusal leaves no stray YOLO approval behind.
 	if issue := loadLeadIssue(t, proj, "ready"); issue.Status != "backlog" || issue.HumanApproval != "" {
 		t.Fatalf("refused transition changed the issue: status %q, approval %q", issue.Status, issue.HumanApproval)
+	}
+}
+
+// The issue's own worker claims it by that move, YOLO's approval included.
+func TestOwnWorkerUnassignedUnderYOLOMoves(t *testing.T) {
+	proj := startYOLOProject(t)
+	now := time.Now()
+	yoloOn(t, proj, now, time.Hour)
+	asWorkerOn(t, "ready")
+	out, _, err := runYOLOTransition(t, proj, now, "ready", "--to", "in progress")
+	if err != nil {
+		t.Fatalf("own worker: %v\n%s", err, out)
+	}
+	if issue := loadLeadIssue(t, proj, "ready"); issue.Status != "in progress" || issue.Assignee != agentNameForSlug("ready") {
+		t.Fatalf("status %q, assignee %q", issue.Status, issue.Assignee)
 	}
 }
 

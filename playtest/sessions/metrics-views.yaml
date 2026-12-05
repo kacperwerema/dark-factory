@@ -1,5 +1,6 @@
 session: metrics-views
-issue: ui/workbench-read-only-metric-tuning-and-dependency-views
+issue: ui/remove-the-classic-issue-page-classic1
+issue_was: ui/workbench-read-only-metric-tuning-and-dependency-views
 title: Metrics view - guard metrics, knobs, branch overlap and dependency fields
 scenario: metrics
 
@@ -16,7 +17,7 @@ steps:
   - id: TP4
     title: The Metrics entry shows the off count; Guard metrics lists every metric with band, master value and verdict, and the filters narrow it
     setup:
-      - open: /p/{project}/?classic=1
+      - open: /p/{project}/graph
     act:
       - check: { text_contains: { target: nav.tab.metrics, text: 4 off } }
       - click: nav.tab.metrics
@@ -95,16 +96,16 @@ steps:
       - text_contains: { target: branches.hot.sim/tuning_cs, text: "+1" }
 
   - id: TP8
-    title: The detail page shows depends on, depended on by, decided by and shared files; show prints the same links
+    title: The station shows depends on, depended on by, decided by and shared files; show prints the same links
     setup:
-      - open: /p/{project}/issue/sim/keep-redesign?classic=1
+      - open: /p/{project}/issue/sim/keep-redesign
     act:
-      - check: { text_contains: { target: detail.field.depends_on, text: economy/shop-prices } }
-      - check: { text_contains: { target: detail.field.decided_by, text: replaced by D-2 } }
-      - check: { text_contains: { target: detail.field.shared_files, text: "2 hot files with 2 other branches" } }
-      - open: /p/{project}/issue/economy/shop-prices?classic=1
+      - check: { text_contains: { target: station.relations.depends_on, text: economy/shop-prices } }
+      - check: { text_contains: { target: station.relations.decided_by, text: replaced by D-2 } }
+      - check: { text_contains: { target: station.fields, text: "2 hot files with 2 other branches" } }
+      - open: /p/{project}/issue/economy/shop-prices
     checks:
-      - text_contains: { target: detail.field.depended_on_by, text: sim/keep-redesign }
+      - text_contains: { target: station.relations.depended_on_by, text: sim/keep-redesign }
       - cli: { args: [show, sim/keep-redesign], contains: "Depends on: economy/shop-prices (in progress)" }
       - cli: { args: [show, sim/keep-redesign], contains: "Decided by: economy/shop-prices#D-1 (replaced by D-2)" }
       - cli: { args: [show, sim/keep-redesign], contains: "Guard metrics for Sim: 2 off (stuck, spawn-kills), 1 near" }
@@ -113,12 +114,12 @@ steps:
   - id: TP9
     title: depends_on is set with set-meta, unknown slugs are refused, and the new link shows on both pages
     setup:
-      - open: /p/{project}/issue/economy/bank-gold?classic=1
+      - open: /p/{project}/issue/economy/bank-gold
     act:
       - cli: [set-meta, economy/bank-gold, --key, depends_on, --value, "economy/shop-prices"]
       - reload: {}
     checks:
-      - text_contains: { target: detail.field.depends_on, text: economy/shop-prices }
+      - text_contains: { target: station.relations.depends_on, text: economy/shop-prices }
       - cli: { args: [set-meta, economy/bank-gold, --key, depends_on, --value, economy/shop], exit: 1, contains: "Did you mean" }
       - issue: { slug: economy/bank-gold, field: depends_on, equals: economy/shop-prices }
 

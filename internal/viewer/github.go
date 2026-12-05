@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,13 +27,23 @@ type GitHubLabel struct {
 	Name string `json:"name"`
 }
 
+// ghListLimit bounds the gh issue list a GitHub import page runs on a
+// request: a network call, so a hung gh or a stalled API ends the request.
+const ghListLimit = 30 * time.Second
+
+// fetchGitHubIssues is what the fetch and import handlers call; tests swap
+// it so no test reaches the network.
+var fetchGitHubIssues = FetchGitHubIssues
+
 // FetchGitHubIssues shells out to `gh issue list` and returns open issues for the repo.
 // Auth is inherited from the machine's `gh` CLI — no token override (option A).
 func FetchGitHubIssues(repo string) ([]GitHubIssue, error) {
 	if repo == "" {
 		return nil, fmt.Errorf("repo is empty")
 	}
-	cmd := exec.Command("gh", "issue", "list",
+	ctx, cancel := context.WithTimeout(context.Background(), ghListLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "issue", "list",
 		"--repo", repo,
 		"--state", "open",
 		"--limit", "100",

@@ -1,0 +1,22 @@
+{
+  "command": "page-check --delay 0s <site>/sitemap.xml",
+  "keys": {
+    ".": "object",
+    "failed": "number",
+    "results": "array",
+    "results[]": "object",
+    "results[].charset": "string",
+    "results[].content_type": "string",
+    "results[].notes": "array",
+    "results[].notes[]": "string",
+    "results[].problems": "array",
+    "results[].problems[]": "object",
+    "results[].problems[].fix": "string",
+    "results[].problems[].rule": "string",
+    "results[].problems[].text": "string",
+    "results[].status": "number",
+    "results[].title": "string",
+    "results[].title_length": "number",
+    "results[].url": "string"
+  }
+}

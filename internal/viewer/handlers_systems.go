@@ -8,9 +8,8 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// handleSystems serves /systems (the Workshop Board page, systems_wb.go; the
-// classic index at ?classic=1) and /systems/<System>[/<Family>] (the Workshop
-// page, system_wb.go; the classic system page at ?classic=1).
+// handleSystems serves /systems (systems_wb.go) and
+// /systems/<System>[/<Family>] (system_wb.go).
 // rest is the route after the project prefix.
 func (s *Server) handleSystems(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix, rest string) {
 	issues, err := proj.LoadIssues()
@@ -19,14 +18,8 @@ func (s *Server) handleSystems(w http.ResponseWriter, r *http.Request, proj *tra
 		return
 	}
 	segs := splitSystemPath(strings.TrimPrefix(strings.TrimPrefix(rest, "systems"), "/"))
-	if len(segs) == 0 && r.URL.Query().Get("classic") == "" {
-		s.handleSystemsWb(w, proj, prefix, issues)
-		return
-	}
 	if len(segs) == 0 {
-		data := buildSystemsIndex(proj, issues, prefix)
-		data.Hash = s.systemsHash(proj, issues)
-		s.renderSystems(w, http.StatusOK, &data)
+		s.handleSystemsWb(w, proj, prefix, issues)
 		return
 	}
 
@@ -41,37 +34,10 @@ func (s *Server) handleSystems(w http.ResponseWriter, r *http.Request, proj *tra
 		}
 	}
 	if g == nil || len(segs) > 2 || (len(segs) == 2 && fam == nil) {
-		if r.URL.Query().Get("classic") == "" {
-			s.handleSystemsWbNotFound(w, proj, prefix, issues, strings.Join(segs, " / "))
-			return
-		}
-		data := buildSystemsIndex(proj, issues, prefix)
-		data.Hash = s.systemsHash(proj, issues)
-		data.NotFound = strings.Join(segs, " / ")
-		s.renderSystems(w, http.StatusNotFound, &data)
+		s.handleSystemsWbNotFound(w, proj, prefix, issues, strings.Join(segs, " / "))
 		return
 	}
-	if r.URL.Query().Get("classic") == "" {
-		s.handleSystemWb(w, proj, prefix, issues, g, famKey, fam)
-		return
-	}
-	data := s.buildSystemPage(proj, issues, prefix, g, famKey, fam)
-	if err := s.tmpl.ExecuteTemplate(w, "system.html", &data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
-func (s *Server) systemsHash(proj *tracker.Project, issues []*tracker.Issue) string {
-	sessionMap, activeBots := sessionsByIssueSlug(proj, issues)
-	return issuesHash(issues, sessionMap, activeBots)
-}
-
-func (s *Server) renderSystems(w http.ResponseWriter, status int, data *SystemsIndexData) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	if err := s.tmpl.ExecuteTemplate(w, "systems.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	s.handleSystemWb(w, proj, prefix, issues, g, famKey, fam)
 }
 
 // splitSystemPath splits "AI/Play%20calls" into its unescaped segments.

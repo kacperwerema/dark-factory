@@ -221,3 +221,50 @@ func TestVideoWorkflowOwnerOnlyGates(t *testing.T) {
 		t.Errorf("no %s → %s transition", from, to)
 	}
 }
+
+// TestDepartmentUpdateAddsVideosNewStarter: a Video installed before the
+// template had social.env.example gets it from department update, named in
+// the output and the commit line; one that is there is kept as it is.
+func TestDepartmentUpdateAddsVideosNewStarter(t *testing.T) {
+	asLead(t)
+	proj, cfg := deptTemplateProject(t)
+	studio := filepath.Join(t.TempDir(), "studio")
+	ctx, _ := goalsCtx(t, proj, false)
+	if err := runDepartment(ctx, []string{"add", "video", "--partner-path", studio}); err != nil {
+		t.Fatal(err)
+	}
+	env := filepath.Join(proj.Root(), "departments", "video", "social.env.example")
+	if err := os.Remove(env); err != nil {
+		t.Fatal(err)
+	}
+	legal := filepath.Join(proj.Root(), "departments", "video", "reel-legal.yaml")
+	mustWrite(t, legal, "# our rules\n")
+
+	ctx, out := goalsCtx(t, reloadDeptProject(t, cfg), false)
+	if err := runDepartment(ctx, []string{"update", "video", "--dry-run"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(), "departments/video/social.env.example: would add: a new starter from the template")
+	if _, err := os.Stat(env); !os.IsNotExist(err) {
+		t.Fatalf("dry run wrote the starter: %v", err)
+	}
+
+	ctx, out = goalsCtx(t, reloadDeptProject(t, cfg), false)
+	if err := runDepartment(ctx, []string{"update", "video"}); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	assertContains(t, s, "departments/video/social.env.example: added: a new starter from the template")
+	assertContains(t, s, "Commit the new text:")
+	assertContains(t, s, "departments/video/social.env.example")
+	if strings.Contains(s, "reel-legal.yaml") {
+		t.Fatalf("an existing starter is named:\n%s", s)
+	}
+	tm, _ := depttemplate.Load("video")
+	if b, _ := os.ReadFile(env); string(b) != string(tm.FileTexts["social.env.example"]) {
+		t.Fatalf("social.env.example = %q", b)
+	}
+	if b, _ := os.ReadFile(legal); string(b) != "# our rules\n" {
+		t.Fatalf("reel-legal.yaml overwritten: %q", b)
+	}
+}

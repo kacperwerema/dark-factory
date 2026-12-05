@@ -17,7 +17,7 @@ features:
     - page-rules@v0.65.0
     - report-type@v0.66.0
     - seo-baseline@v0.61.0
-    - social-channel@v0.61.0
+    - social-channel@v0.66.0
     - status-prompts@v0.36.0
     - types-of-work@v0.36.0
     - workflow-evals@v0.61.0
@@ -685,7 +685,7 @@ types:
             hint: "put the report on the shelf: issue-cli output add --issue {{slug}} --kind report --title \"<title>\" --file <report.md>"
           - type: "validate"
             rule: "has_comment_prefix: report:"
-            hint: "issue-cli comment {{slug}} --text \"report: <the findings in a paragraph>; follow-ups: <issues filed, or none>\""
+            hint: "issue-cli comment {{slug}} --text \"report: <the findings in a paragraph>; follow-ups: <each one, for the lead to file, or none>\""
           - type: "append_section"
             title: "Owner Review"
             body: |
@@ -919,14 +919,14 @@ types:
           Write one variant per network, each within that network's rules from the brief. Make no connector call while drafting: nothing is scheduled or uploaded before the owner's yes.
           Images or video come from the shelf (the department's own, or the Video department's outputs); name each by its output id.
           Reddit: each post names its subreddit, title, type (self, link or media), flair and body, and an optional first comment under our own post. Replies in other people's threads go under `### Replies (posted by the owner)`, each with the thread's permalink and the reply's text: the owner posts them by hand after approving, no connector call sends one.
-          Put the whole set on the shelf as one output: a markdown file with a section per network, its date and time, its text and its media (`issue-cli output add --issue <slug> --kind post --title "<topic>: social posts" --file <posts.md>`). Copy it under ## Draft, then move to owner review.
+          Put the whole set on the shelf as one output: a markdown file with a section per network, its date and time, its text and its media; head each post `## <n>. <Network>, <YYYY-MM-DD HH:MM>: <topic>` with `- **Images:**`, an `- **Alt (slide <n>):**` for each image and the text in a ``` block (docs/social-posts.md), so a direct route publishes it as it is (`issue-cli output add --issue <slug> --kind post --title "<topic>: social posts" --file <posts.md>`). Copy it under ## Draft, then move to owner review.
       - name: "owner review"
         prompt: |
           Nothing is scheduled yet. Say in chat what the owner reviews: the posts (## Draft) and the research report they rest on, both on the shelf, and where and when the posts go. Publishing waits for both outputs' approval on the shelf and the `publish` approval in the issue viewer. Then end your turn. Don't wait or poll: the lead (or the owner) resumes you once it is approved.
           If the owner asks for changes, they leave a `revise:` comment: go back to draft.
       - name: "publish"
         prompt: |
-          Only what the owner approved, unchanged. Through the `social` connector, upload the approved media and schedule each post at the date and time the approved output names. Never post now, unless the owner's approval says now.
+          Only what the owner approved, unchanged. Each network goes the way `issue-cli reel routes <slug>` says. A direct route publishes each approved post with `issue-cli connector exec <department>/<name> -- publish --item <posts.md>#<n>`: dry run first, then `--send` at the post's time (Facebook: `--schedule` ahead of it). Otherwise, through the `social` connector, upload the approved media and schedule each post at the date and time the approved output names. Never post now, unless the owner's approval says now.
           Reddit: schedule each approved post in its subreddit with its title, type and flair, and its first comment, through the `social` connector; send nothing from `### Replies (posted by the owner)`: the owner posts those.
           List each post under ## Published: network, date and time, the post's id and its link. Mark the output published with the first post's link (`issue-cli output publish <id> --url <link>`; `issue-cli outputs --issue <slug>` lists the ids), then move to measure.
       - name: "measure"

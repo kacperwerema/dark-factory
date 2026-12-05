@@ -16,6 +16,7 @@ package privacy
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -184,7 +185,9 @@ func grepLines(dir, rev string, patArgs []string, pathspecs ...string) ([]grepLi
 	}
 	args = append(args, "--")
 	args = append(args, pathspecs...)
-	cmd := exec.Command("git", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

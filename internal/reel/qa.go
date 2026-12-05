@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,13 +18,18 @@ const (
 	CheckAspect   = "aspect"
 	CheckLoudness = "loudness"
 	CheckBlack    = "black-frames"
+	CheckFrozen   = "frozen-frames"
 	CheckSafeZone = "safe-zone"
 	CheckSync     = "caption-sync"
 	CheckInScene  = "caption-scene"
+	CheckPace     = "voice-pace"
+	CheckRepeat   = "repeated-shot"
+	CheckEnding   = "ending"
+	CheckAILabel  = "ai-label"
 )
 
 // CheckNames are the checks in order.
-var CheckNames = []string{CheckDuration, CheckAspect, CheckLoudness, CheckBlack, CheckSafeZone, CheckSync, CheckInScene}
+var CheckNames = []string{CheckDuration, CheckAspect, CheckLoudness, CheckBlack, CheckFrozen, CheckSafeZone, CheckSync, CheckInScene, CheckPace, CheckRepeat, CheckEnding, CheckAILabel}
 
 // Check is one QA check's verdict.
 type Check struct {
@@ -32,6 +38,8 @@ type Check struct {
 	Measured string   `json:"measured"`
 	Bound    string   `json:"bound"`
 	Details  []string `json:"details,omitempty"`
+	// Warnings are worth a look but don't fail the check.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Report is a reel's QA.
@@ -41,8 +49,10 @@ type Report struct {
 	Plan       string    `json:"plan"`
 	Date       time.Time `json:"date"`
 	Pass       bool      `json:"pass"`
-	Checks     []Check   `json:"checks"`
-	Bounds     Bounds    `json:"bounds"`
+	// Sampling says how much of the reel each check looked at.
+	Sampling string  `json:"sampling"`
+	Checks   []Check `json:"checks"`
+	Bounds   Bounds  `json:"bounds"`
 }
 
 // Failed is the checks that failed.
@@ -64,6 +74,9 @@ func (r *Report) Summary() string {
 	} else {
 		fmt.Fprintf(&b, "QA: FAIL (%d of %d checks)\n", len(r.Failed()), len(r.Checks))
 	}
+	if r.Sampling != "" {
+		fmt.Fprintf(&b, "Sampling: %s\n", r.Sampling)
+	}
 	for _, c := range r.Checks {
 		mark := "✓"
 		if !c.OK {
@@ -74,6 +87,9 @@ func (r *Report) Summary() string {
 			for _, d := range c.Details {
 				fmt.Fprintf(&b, "    %s\n", d)
 			}
+		}
+		for _, w := range c.Warnings {
+			fmt.Fprintf(&b, "    ⚠ %s\n", w)
 		}
 	}
 	return b.String()
@@ -88,6 +104,9 @@ func (r *Report) Markdown() string {
 	}
 	fmt.Fprintf(&b, "## Reel QA: %s\n\n", verdict)
 	fmt.Fprintf(&b, "%s, %s\n\n", filepathBase(r.File), r.Date.Local().Format("2006-01-02 15:04"))
+	if r.Sampling != "" {
+		fmt.Fprintf(&b, "Sampling: %s\n\n", r.Sampling)
+	}
 	b.WriteString("| Check | Result | Measured | Bound |\n|---|---|---|---|\n")
 	for _, c := range r.Checks {
 		res := "pass"
@@ -97,12 +116,15 @@ func (r *Report) Markdown() string {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", c.Name, res, c.Measured, c.Bound)
 	}
 	for _, c := range r.Checks {
-		if len(c.Details) == 0 {
+		if len(c.Details) == 0 && len(c.Warnings) == 0 {
 			continue
 		}
 		fmt.Fprintf(&b, "\n**%s**\n\n", c.Name)
 		for _, d := range c.Details {
 			fmt.Fprintf(&b, "- %s\n", d)
+		}
+		for _, w := range c.Warnings {
+			fmt.Fprintf(&b, "- ⚠ %s\n", w)
 		}
 	}
 	b.WriteString("\nBounds not from the kit's defaults:")
@@ -169,22 +191,24 @@ func RunQA(ctx context.Context, t Tools, in QAInput, now time.Time) (*Report, er
 	}
 	var loud float64
 	var loudErr error
+	var momentary []Loud
 	if probe.HasAudio {
-		out, err := t.ffmpeg(ctx, "-i", in.File, "-vn", "-af", "ebur128=framelog=quiet", "-f", "null", "-")
+		out, err := t.ffmpeg(ctx, "-i", in.File, "-vn", "-af", "ebur128=framelog=info", "-f", "null", "-")
 		if err != nil {
 			return nil, err
 		}
 		loud, loudErr = ParseLoudness(out)
+		momentary = ParseMomentary(out)
 	} else {
 		loudErr = errors.New("the reel has no audio stream")
 	}
-	var black []Span
+	var black, frozen []Span
 	if probe.HasVideo {
-		out, err := t.ffmpeg(ctx, "-i", in.File, "-an", "-vf", fmt.Sprintf("blackdetect=d=%g:pix_th=0.10", in.Bounds.BlackSeconds), "-f", "null", "-")
+		out, err := t.ffmpeg(ctx, "-i", in.File, "-an", "-vf", pictureFilter(in.Drawn, in.Bounds), "-f", "null", "-")
 		if err != nil {
 			return nil, err
 		}
-		black = ParseBlack(out)
+		black, frozen = ParseBlack(out), ParseFrozen(out, probe.Duration)
 	}
 	src := in.Narration
 	if src == "" {
@@ -200,8 +224,10 @@ func RunQA(ctx context.Context, t Tools, in QAInput, now time.Time) (*Report, er
 			speech = ParseSpeech(out, probe.Duration)
 		}
 	}
-	m := Measured{Probe: probe, Loudness: loud, LoudnessErr: loudErr, Black: black, Speech: speech, SpeechErr: speechErr}
+	m := Measured{Probe: probe, Loudness: loud, LoudnessErr: loudErr, Momentary: momentary, Black: black, Frozen: frozen, Speech: speech, SpeechErr: speechErr}
+	m.Shots, m.ClipSizes = measureClips(ctx, t, in.Fresh, in.Bounds)
 	r := &Report{File: in.File, Storyboard: in.Storyboard, Plan: in.PlanFile, Date: now, Bounds: in.Bounds}
+	r.Sampling = sampling(m, in.Fresh)
 	r.Checks = Judge(m, in.Drawn, in.Fresh, in.Bounds)
 	r.Pass = len(r.Failed()) == 0
 	return r, nil
@@ -213,8 +239,15 @@ type Measured struct {
 	Loudness    float64
 	LoudnessErr error
 	Black       []Span
+	Frozen      []Span
 	Speech      []Span
 	SpeechErr   error
+	// Momentary is ebur128's momentary loudness every 0.1 s.
+	Momentary []Loud
+	// Shots is one sampled frame per clip; ClipSizes each AI clip's size
+	// (width, height) by its file, or the error reading it.
+	Shots     []Shot
+	ClipSizes map[string]ClipSize
 }
 
 // Judge holds the measurements to the bounds: drawn is the plan the
@@ -225,9 +258,14 @@ func Judge(m Measured, drawn, fresh *Plan, b Bounds) []Check {
 		judgeAspect(m, fresh.Frame()),
 		judgeLoudness(m, b),
 		judgeBlack(m, b),
+		judgeFrozen(m, fresh, b),
 		judgeSafeZone(drawn, b),
 		judgeSync(m, drawn, fresh, b),
 		judgeInScene(drawn),
+		judgePace(fresh, b),
+		judgeRepeated(m, fresh, b),
+		judgeEnding(m, drawn, fresh, b),
+		judgeAILabel(m, drawn, fresh, b),
 	}
 }
 
@@ -302,6 +340,145 @@ func judgeBlack(m Measured, b Bounds) Check {
 		for _, s := range long {
 			c.Details = append(c.Details, fmt.Sprintf("black %.2f-%.2f s (%.2f s): a clip missing, shorter than its scene, or a fade too long", s.Start, s.End, s.End-s.Start))
 		}
+	}
+	return c
+}
+
+// freezeNoise is the default still_noise: how much two frames may differ
+// (mean over the picture, 0 to 1) and still count as the same; ffmpeg's
+// own default, -60 dB.
+const freezeNoise = 0.001
+
+// pictureFilter is the one pass over the picture: blackdetect on the frames
+// as they are, then freezedetect with the captions masked. A caption that
+// changes over a still shot is motion to freezedetect and hides the still.
+func pictureFilter(drawn *Plan, b Bounds) string {
+	return fmt.Sprintf("blackdetect=d=%g:pix_th=0.10,%sfreezedetect=n=%g:d=%g", b.BlackSeconds, captionMask(drawn), b.StillNoise, b.StillSeconds)
+}
+
+// captionMask is a drawbox over the plan's caption boxes, as fractions of
+// the frame, with a trailing comma. It is empty without captions, and when
+// they take over half the frame: masked, every picture would look still.
+func captionMask(p *Plan) string {
+	if len(p.Cues) == 0 {
+		return ""
+	}
+	f := p.Frame()
+	w, h := float64(f.Width), float64(f.Height)
+	x0, y0, x1, y1 := w, h, 0.0, 0.0
+	for _, q := range p.Cues {
+		x0, y0 = math.Min(x0, q.Box.X), math.Min(y0, q.Box.Y)
+		x1, y1 = math.Max(x1, q.Box.X+q.Box.W), math.Max(y1, q.Box.Y+q.Box.H)
+	}
+	x0, y0, x1, y1 = math.Max(0, x0), math.Max(0, y0), math.Min(w, x1), math.Min(h, y1)
+	if x1 <= x0 || y1 <= y0 || (x1-x0)*(y1-y0) > w*h/2 {
+		return ""
+	}
+	return fmt.Sprintf("drawbox=x=iw*%.4f:y=ih*%.4f:w=iw*%.4f:h=ih*%.4f:color=black:t=fill,", x0/w, y0/h, (x1-x0)/w, (y1-y0)/h)
+}
+
+// imageClip is what the template draws as a still (its Media.tsx isImage).
+var imageClip = regexp.MustCompile(`(?i)\.(png|jpe?g|webp|gif|svg)$`)
+
+// askedStills are the stretches the storyboard asks to stand still: the cta
+// scene (the end card, whatever its clips), a scene with no clips (a title
+// card on the brand background) and an image clip's share of its scene.
+// With still_end off nothing in the last scene is asked: it must move to
+// the end.
+func askedStills(p *Plan, b Bounds) []Span {
+	var out []Span
+	for i, s := range p.Scenes {
+		if !b.StillEnd && i == len(p.Scenes)-1 {
+			continue
+		}
+		if s.Role == "cta" || len(s.Clips) == 0 {
+			out = append(out, Span{s.Start, round3(s.Start + s.Duration)})
+			continue
+		}
+		for _, c := range s.Clips {
+			if imageClip.MatchString(c.File) {
+				out = append(out, clipSpan(p, s, c))
+			}
+		}
+	}
+	return out
+}
+
+// clipSpan is a clip's share of its scene on the reel's clock.
+func clipSpan(p *Plan, s PlanScene, c PlanClip) Span {
+	fps := float64(p.FPS)
+	if fps <= 0 {
+		fps = defaultFPS
+	}
+	start := s.Start + float64(c.From)/fps
+	return Span{round3(start), round3(start + float64(c.Frames)/fps)}
+}
+
+// cutOut is what is left of s without the spans in without, which are in order.
+func cutOut(s Span, without []Span) []Span {
+	var out []Span
+	at := s.Start
+	for _, w := range without {
+		if w.End <= at || w.Start >= s.End {
+			continue
+		}
+		if w.Start > at {
+			out = append(out, Span{at, w.Start})
+		}
+		at = w.End
+	}
+	if at < s.End {
+		out = append(out, Span{at, s.End})
+	}
+	return out
+}
+
+// shownAt says what the plan shows at t: the scene and its clip.
+func shownAt(p *Plan, t float64) string {
+	for _, s := range p.Scenes {
+		if t < s.Start || t >= s.Start+s.Duration {
+			continue
+		}
+		for _, c := range s.Clips {
+			if sp := clipSpan(p, s, c); t >= sp.Start && t < sp.End {
+				return fmt.Sprintf(" in scene %s (%s)", s.ID, filepathBase(c.File))
+			}
+		}
+		return " in scene " + s.ID
+	}
+	return ""
+}
+
+func judgeFrozen(m Measured, p *Plan, b Bounds) Check {
+	c := Check{Name: CheckFrozen, Bound: fmt.Sprintf("no still stretch of %g s or more (noise %g) the storyboard doesn't ask for", b.StillSeconds, b.StillNoise)}
+	if !m.Probe.HasVideo {
+		c.Measured = "no video stream"
+		return c
+	}
+	asked := askedStills(p, b)
+	n, left := 0, 0
+	for _, s := range m.Frozen {
+		found := false
+		for _, r := range cutOut(s, asked) {
+			if r.End-r.Start < b.StillSeconds-0.001 {
+				continue
+			}
+			found = true
+			n++
+			c.Details = append(c.Details, fmt.Sprintf("frozen %.2f-%.2f s (%.2f s)%s: the clip is shorter than its share and holds its last frame, or nothing in it moves: a longer or livelier clip, or a shorter scene; a still on purpose is an image clip (or raise qa: still_seconds)", r.Start, r.End, r.End-r.Start, shownAt(p, (r.Start+r.End)/2)))
+		}
+		if !found {
+			left++
+		}
+	}
+	c.OK = n == 0
+	switch {
+	case n > 0:
+		c.Measured = fmt.Sprintf("%d still stretch(es)", n)
+	case left > 0:
+		c.Measured = fmt.Sprintf("none (%d the storyboard asks for)", left)
+	default:
+		c.Measured = "none"
 	}
 	return c
 }

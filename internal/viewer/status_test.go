@@ -312,6 +312,9 @@ func slugsOf(issues []*tracker.Issue) []string {
 	return out
 }
 
+// The Report of the fixture: the CEO's plan with its slugs linked, what
+// waits on the owner and the newest releases only. The count follows the
+// project onto the classic pages' sidebar.
 func TestStatusPageRenders(t *testing.T) {
 	proj := setupStatusProject(t, time.Now())
 	withMockTmuxSessions(t, nil)
@@ -319,38 +322,29 @@ func TestStatusPageRenders(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, body := getResp(t, ts.URL+"/p/status/status?classic=1")
+	resp, body := getResp(t, ts.URL+"/p/status/status")
 	if resp.StatusCode != 200 {
 		t.Fatalf("status %d:\n%s", resp.StatusCode, body)
 	}
 	for _, want := range []string{
-		`data-testid="nav.tab.status" aria-current="page"`,
-		`data-testid="nav.tab.status.count">3</a>`,
-		`data-testid="status.no_versions"`,
-		`data-testid="status.epic.ui/epic"`,
-		`data-testid="status.working.row.ui/tested"`,
+		`data-testid="report.epic.ui/epic"`,
+		`data-testid="report.active.row.ui/tested"`,
 		`>3d</span>`,
-		`From <span class="mono">sessions/2026-10-21-lead-status.md</span>`,
 		`<li>Approve <a href="/p/status/issue/ui/ready"><code>ui/ready</code></a>.</li>`,
-		`data-testid="status.waiting.gate.ui/ready"`,
-		`data-testid="status.waiting.playtest.ui/tested"`,
-		`data-testid="status.waiting.question.ui/asker"`,
 		`1 more issue is at a gate`,
-		`data-testid="status.release.v0_4_0"`,
-		`Blocked on the sidebar.`,
+		`data-testid="report.released.row.v0_4_0"`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("status page missing %q", want)
+			t.Errorf("Report missing %q", want)
 		}
 	}
-	if strings.Contains(body, "status.release.v0_1_0") {
+	if strings.Contains(body, "report.released.row.v0_1_0") {
 		t.Error("only the newest 3 releases should show")
 	}
 
-	// The count follows the page onto every other view.
-	_, list := getResp(t, ts.URL+"/p/status/?classic=1")
-	if !strings.Contains(list, `data-testid="nav.tab.status.count">3</a>`) {
-		t.Error("list page sidebar is missing the Status count")
+	_, graph := getResp(t, ts.URL+"/p/status/graph")
+	if !strings.Contains(graph, `data-testid="nav.tab.status.count">3</a>`) {
+		t.Error("the sidebar is missing the Status count")
 	}
 }
 
@@ -375,12 +369,11 @@ func TestStatusUnsentBugReports(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	_, body := getResp(t, ts.URL+"/p/status/status?classic=1")
+	_, body := getResp(t, ts.URL+"/p/status/status")
 	for _, want := range []string{
-		`data-testid="status.waiting.cli_bugs"`,
-		`2 issue-cli bug reports not sent`,
+		`<b>2</b> <span>issue-cli bug reports not sent</span>`,
 		`issue-cli report-bug --send`,
-		`data-testid="nav.tab.status.count">4</a>`,
+		`>4<span class="wb-you-words"> waiting on you</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("status page missing %q", want)
@@ -397,7 +390,7 @@ func TestStatusUnsentBugReports(t *testing.T) {
 func TestStatusChangelogHintRespectsDecline(t *testing.T) {
 	withMockTmuxSessions(t, nil)
 	stubAgentsGit(t)
-	const hint = "point <code>workbench.changelog</code>"
+	const hint = "point <code class=\"wb-code\">workbench.changelog</code>"
 	for _, c := range []struct {
 		name, record string
 		want         bool
@@ -415,7 +408,7 @@ func TestStatusChangelogHintRespectsDecline(t *testing.T) {
 			}
 			ts := newTestServer(t, []tracker.Project{proj})
 			defer ts.Close()
-			_, body := getResp(t, ts.URL+"/p/status/status?classic=1")
+			_, body := getResp(t, ts.URL+"/p/status/status")
 			if got := strings.Contains(body, hint); got != c.want {
 				t.Errorf("hint shown = %v, want %v", got, c.want)
 			}

@@ -10,12 +10,16 @@ import (
 // starts and how long it runs, every narrated word on the reel's clock,
 // the caption cues and their boxes. Render writes it as the template's
 // props (<reel>.plan.json); QA reads it back, so the captions it checks are
-// the ones the template drew.
+// the ones the template drew. The template's src/types.ts declares the same
+// fields (TestPlanFieldsMatchTemplateTypes).
 type Plan struct {
 	Version     int    `json:"version"`
 	Shape       string `json:"shape"`
 	Composition string `json:"composition,omitempty"`
 	Title       string `json:"title"`
+	// Language is the voice's (the storyboard's language); on-screen text
+	// follows Captions.Language.
+	Language string `json:"language,omitempty"`
 	// Format is the storyboard's format; Width and Height its frame.
 	Format   string  `json:"format,omitempty"`
 	Width    int     `json:"width"`
@@ -142,7 +146,7 @@ type AudioSeconds func(path string) (float64, error)
 func BuildPlan(s *Storyboard, audio AudioSeconds) (*Plan, error) {
 	f := s.Frame()
 	p := &Plan{
-		Version: Version, Shape: s.Shape, Title: s.Title,
+		Version: Version, Shape: s.Shape, Title: s.Title, Language: s.Language,
 		Format: f.Name, Width: f.Width, Height: f.Height, FPS: defaultFPS,
 		Brand: s.Brand, CTA: s.CTA, Layout: layoutFor(f, s.zone()),
 		Captions: PlanCaptions{Style: s.Captions.Style, Position: s.Captions.Position, FontSize: s.Captions.FontSize, Language: s.Captions.Language},

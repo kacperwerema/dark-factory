@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -250,5 +251,36 @@ func TestLeadHistoryFindsDigestLines(t *testing.T) {
 	}
 	if none, _ := leadCmd(t, proj, stateNow, "history", "nothing-like-it"); !strings.HasPrefix(none, "Nothing in lead-proj's history matches") {
 		t.Fatalf("no hit: %q", none)
+	}
+}
+
+// lead state names the lead CLI's last exit from its trail (the wrapper's
+// <lead>.exit) and the viewer's respawns.
+func TestLeadStateNamesTheLastExit(t *testing.T) {
+	proj := makeAutostartProject(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	agentrun.ListSessions = func() []agentrun.Session { return nil }
+	lead := tracker.LeadSessionName(proj)
+	at := time.Date(2026, 11, 29, 23, 56, 1, 0, time.Local)
+	if err := os.MkdirAll(leadstate.Dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	trail := "0 " + strconv.FormatInt(at.Add(-time.Hour).Unix(), 10) + "\n143 " + strconv.FormatInt(at.Unix(), 10) + "\n"
+	if err := os.WriteFile(leadstate.ExitPath(lead), []byte(trail), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := leadstate.Store{}
+	st.Respawned(leadstate.Respawn{At: at.Add(2 * time.Minute), Exit: &leadstate.Exit{Status: 143, At: at}, Status: "dispatched"})
+	if err := st.Save(lead); err != nil {
+		t.Fatal(err)
+	}
+	out, err := leadCmd(t, proj, stateNow, "state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## Lead exits", "last exit: 2026-11-29 23:56:01, status 143: killed by SIGTERM", "respawned by the viewer 2026-11-29 23:58: dispatched (after the exit at 23:56:01, status 143)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("state misses %q:\n%s", want, out)
+		}
 	}
 }

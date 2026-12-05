@@ -71,8 +71,9 @@ type CheckEntry struct {
 	// changed, so the change looks like one projects adopt (a bump) rather
 	// than a refactor (an n/a).
 	Feature bool `json:"feature,omitempty"`
-	// State is "bumped" (version newer than the last release), "n/a" (a
-	// Catalog: n/a trailer names it) or "stale".
+	// State is "bumped" (the branch sets a version newer than the last
+	// release), "ahead" (an earlier change bumped it: the base has that
+	// version already), "n/a" (a Catalog: n/a trailer names it) or "stale".
 	State string `json:"state"`
 	Why   string `json:"why,omitempty"`
 }
@@ -104,8 +105,8 @@ type CheckReport struct {
 	Problems []string `json:"problems"`
 }
 
-// OK reports whether every touched entry and template is bumped or marked
-// n/a, and every Catalog: line is one catalog-check reads.
+// OK reports whether every touched entry and template is past the last
+// release (bumped here or before) or marked n/a, and every Catalog: line is one catalog-check reads.
 func (r *CheckReport) OK() bool {
 	if len(r.BadTrailers) > 0 || len(r.Problems) > 0 {
 		return false
@@ -181,6 +182,8 @@ func CheckBranch(b Branch, lastRelease string) (*CheckReport, error) {
 		}
 		ce := CheckEntry{ID: e.ID, Version: e.Version, Files: files, Matches: matches, Feature: feature, State: "stale"}
 		switch why, marked := na[e.ID]; {
+		case newer(e.Version) && baseVersion(b, e.ID) == e.Version:
+			ce.State = "ahead"
 		case newer(e.Version):
 			ce.State = "bumped"
 		case marked:
@@ -237,6 +240,20 @@ func CheckBranch(b Branch, lastRelease string) (*CheckReport, error) {
 		}
 	}
 	return rep, nil
+}
+
+// baseVersion is the version: entry id has on the branch's base, "" when
+// the base has no such entry.
+func baseVersion(b Branch, id string) string {
+	data, ok := b.Base(CatalogPath + "/" + id + ".yaml")
+	if !ok {
+		return ""
+	}
+	var e Entry
+	if decodeYAML(data, &e, false) != nil {
+		return ""
+	}
+	return e.Version
 }
 
 // withoutRecord is a workflow file with its features: record emptied, to

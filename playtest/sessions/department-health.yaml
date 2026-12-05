@@ -38,12 +38,12 @@ steps:
       - cli: [--project, "{project}", goal, set, marketing/pages, "30"]
       - cli: [--project, "{project}", goal, set, marketing/posts, "5"]
       - cli: [--project, "{project}", health, snapshot]
-      - open: /p/{project}/company?classic=1
+      - open: /p/{project}/company#room-marketing
     checks:
-      - text_contains: { target: company.room.dept, text: "♥ 75% on track" }
+      - text_contains: { target: floor.inspector.marketing, text: "♥ 75% on track" }
       - http: { path: "/p/{project}/status", contains: 'data-testid="report.health.departments"' }
       - http: { path: "/p/{project}/status.md", contains: "Departments: 75% on track" }
-      - http: { path: "/p/{project}/stats?range=all&classic=1", contains: "Departments on track" }
+      - http: { path: "/p/{project}/stats?range=all", contains: "Departments on track" }
 
   - id: TP6
     title: The Departments table and the room's chip read at a glance

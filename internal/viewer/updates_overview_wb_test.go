@@ -12,7 +12,7 @@ import (
 // TestUpdatesOverviewWorkshopBoard: /updates is the Workshop Board page, one
 // wb/upd-project card per project with its template, state, to-decide count,
 // record and a link to its Updates, a built-in project with the note and no
-// link, the tally, the Map crumb and the link to the classic table.
+// link, the tally, and the Map crumb.
 func TestUpdatesOverviewWorkshopBoard(t *testing.T) {
 	t.Chdir(t.TempDir())
 	a := updatesProject(t)
@@ -26,7 +26,6 @@ func TestUpdatesOverviewWorkshopBoard(t *testing.T) {
 		`data-testid="updates_overview.page"`,
 		`<a class="wb-crumb wb-crumb--link" href="/?map=1">Map</a>`,
 		`>Workflow updates</`,
-		`href="/updates?classic=1" data-testid="updates_overview.classic">Classic view</a>`,
 		`data-testid="updates_overview.tally.projects"><b>2</b><span>projects</span>`,
 		`data-testid="updates_overview.card.test-project.template">development@v0.36.0<`,
 		`class="wb-chip wb-chip--you" data-testid="updates_overview.card.test-project.state">behind<`,
@@ -44,9 +43,6 @@ func TestUpdatesOverviewWorkshopBoard(t *testing.T) {
 	}
 	if strings.Index(body, "updates_overview.card.test-project") > strings.Index(body, "updates_overview.card.plain") {
 		t.Error("a behind project should sort before a built-in one")
-	}
-	if strings.Contains(body, `data-testid="updates.overview"`) {
-		t.Error("the classic table belongs to ?classic=1")
 	}
 }
 

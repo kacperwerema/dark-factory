@@ -2,7 +2,9 @@ package tracker
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,7 +214,7 @@ func ValidateNewDecision(d NewDecision) error {
 			return fmt.Errorf("--ref %q must be one non-empty word or id without parentheses or commas, e.g. N-26", r)
 		}
 	}
-	return nil
+	return readsBackProblem(d)
 }
 
 // RenderDecisionLine formats a new decision as its `## Decisions` line.
@@ -530,4 +532,56 @@ func trimAll(in []string) []string {
 		out[i] = strings.TrimSpace(s)
 	}
 	return out
+}
+
+// readsBackProblem renders d's line and parses it back: when a part does not
+// read as written (a text ending in what looks like one of the line's own
+// trailing parts, a how starting with the deferred marker) it names that
+// part and how to say it instead.
+func readsBackProblem(d NewDecision) error {
+	const slug = "x/y"
+	day := time.Date(2026, 1, 2, 0, 0, 0, 0, time.Local)
+	got, ok := parseDecisionLine(slug, RenderDecisionLine("D-1", d, day))
+	ctl := d
+	ctl.Text, ctl.How = "x", "x"
+	want, _ := parseDecisionLine(slug, RenderDecisionLine("D-1", ctl, day))
+	if !ok {
+		return fmt.Errorf("the decision line would not parse; reword --text")
+	}
+	text := oneLine(d.Text)
+	how := oneLine(d.How)
+	if how == "" {
+		how = defaultDecisionHow
+	}
+	if oneLine(d.Quote) != "" {
+		text = strings.TrimSpace(strings.TrimRight(text, "."))
+		if text == "" {
+			return fmt.Errorf("--text is only dots, which the writer drops before the quote: say the decision in words")
+		}
+	}
+	if got.Deferred != d.Deferred {
+		return fmt.Errorf("--how %q would read as the deferred marker (%q); reword it, or pass --deferred if the decision is deferred", d.How, deferredMarker+" · ")
+	}
+	if got.How != how {
+		return fmt.Errorf("--how %q would read back as %q; reword it", d.How, got.How)
+	}
+	if !reflect.DeepEqual(got.DecisionAttrs, want.DecisionAttrs) {
+		return fmt.Errorf("--text ends in what reads as the line's attribute group {…} (it would set %s): reword the end, e.g. use (…) or drop the braces; scope and hard have their own flags", RenderAttrs(got.DecisionAttrs))
+	}
+	if len(got.Replaces) != len(want.Replaces) {
+		return fmt.Errorf("--text ends in (replaces …), which would read as replacing %s: use --replaces, or reword the end", strings.Join(got.Replaces, ", "))
+	}
+	if !slices.Equal(got.Refs, want.Refs) {
+		return fmt.Errorf("--text ends in (ref …), which would read as a ref and be cut from the text: use --ref, or reword the end")
+	}
+	if got.AlsoConsidered != "" {
+		return fmt.Errorf("--text ends in (also considered: …), which would be cut from the text and read as the options not taken: reword the end, e.g. \"; also considered …\"")
+	}
+	if got.Quote != oneLine(d.Quote) {
+		return fmt.Errorf("--text ends in , \"…\", which would read as the owner's quote and be cut from the text: use --quote, or reword the end")
+	}
+	if got.Text != text {
+		return fmt.Errorf("--text %q would read back as %q; reword it", text, got.Text)
+	}
+	return nil
 }

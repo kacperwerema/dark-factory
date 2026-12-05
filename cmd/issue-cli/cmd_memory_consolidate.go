@@ -225,11 +225,8 @@ func printCandidates(w io.Writer, issue *tracker.Issue, cands []candidate, hidde
 func runMemoryConsolidate(ctx *Context, args []string) error {
 	fs := newFlagSet("memory consolidate", ctx)
 	scope := fs.String("scope", "", "only this scope: project, department:<key>, agent:<name> or machine")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(0, &usageError{msg: "usage: issue-cli memory consolidate [--scope S] [--json]"})); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return &usageError{msg: "usage: issue-cli memory consolidate [--scope S] [--json]"}
 	}
 	issues, _ := tracker.LoadIssues(ctx.Project.IssueDir)
 	who := memoryCaller(ctx.Project, issues)

@@ -1,0 +1,23 @@
+{
+  "command": "clean --dry-run --json",
+  "keys": {
+    ".": "object",
+    "after": "object",
+    "after.free_gb": "number",
+    "after.ok": "bool",
+    "after.used_pct": "number",
+    "areas": "array",
+    "areas[]": "object",
+    "areas[].files": "number",
+    "areas[].freed_bytes": "number",
+    "areas[].name": "string",
+    "areas[].note": "string",
+    "at": "string",
+    "before": "object",
+    "before.free_gb": "number",
+    "before.ok": "bool",
+    "before.used_pct": "number",
+    "done": "string",
+    "why": "string"
+  }
+}

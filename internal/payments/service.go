@@ -44,8 +44,12 @@ type Service struct {
 	Log *log.Logger
 	// Consent is the consent flow (payments.yaml consent:); nil = off.
 	Consent *ConsentFlow
+	// Renewals charges each subscription's next period; nil when the
+	// provider does.
+	Renewals *Renewals
 
-	locks sync.Map // event key → *sync.Mutex
+	locks    sync.Map // event key → *sync.Mutex
+	signedAt sync.Map // event key → unix second its last failed attempt was signed at
 }
 
 // Open builds the Service a config describes: it reads the secrets, builds
@@ -92,6 +96,10 @@ func Open(c Config) (*Service, error) {
 		Provider: p, Invoicer: inv, Store: store, EventsURL: c.EventsURL,
 		APIToken: []byte(tok), ReadToken: readTok, EventsSecret: []byte(evs),
 	}
+	svc.Renewals, err = NewRenewals(p, c.Renewals, c.StatePath())
+	if err != nil {
+		return nil, err
+	}
 	if c.Consent != nil {
 		// The link key is derived from events_secret, so no new secret.
 		svc.Consent, err = NewConsentFlow(*c.Consent, c.Dir, c.StatePath(), c.PublicURL, linkKey([]byte(evs)))
@@ -128,6 +136,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/checkouts", s.auth(s.createCheckout))
 	mux.HandleFunc("GET /v1/payments/{id}", s.authRead(s.getPayment))
 	mux.HandleFunc("POST /v1/payments/{id}/refunds", s.auth(s.refund))
+	mux.HandleFunc("GET /v1/subscriptions/{id}", s.authRead(s.getSubscription))
 	mux.HandleFunc("POST /v1/subscriptions/{id}/cancel", s.auth(s.cancelSubscription))
 	mux.HandleFunc("GET /v1/provider", s.authRead(s.provider))
 	mux.HandleFunc("POST /v1/webhooks/{provider}", s.webhook)
@@ -210,7 +219,9 @@ func (s *Service) createCheckout(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	consentID := ""
 	if s.Consent != nil && req.Consent != nil {
+		consentID = co.ID
 		if _, err := s.Consent.record(req, co, s.now()); err != nil {
 			writeErr(w, http.StatusInternalServerError, "consent record: "+err.Error())
 			return
@@ -220,7 +231,38 @@ func (s *Service) createCheckout(w http.ResponseWriter, r *http.Request) {
 			co.CancelSubscriptionURL = s.Consent.CancelURL(co.SubscriptionID)
 		}
 	}
+	if s.Renewals != nil && co.SubscriptionID != "" {
+		if err := s.Renewals.open(req, co, consentID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "subscription record: "+err.Error())
+			return
+		}
+	}
 	writeJSON(w, http.StatusCreated, co)
+}
+
+func (s *Service) getSubscription(w http.ResponseWriter, r *http.Request) {
+	if s.Renewals == nil {
+		writeErr(w, http.StatusNotFound, "the provider runs renewals here and holds the subscription; the kit keeps its state only with renewals: app")
+		return
+	}
+	sub, err := s.Renewals.Subscription(r.PathValue("id"))
+	switch {
+	case errors.Is(err, ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, sub)
+	}
+}
+
+// cancelSub stops a subscription: the kit's own schedule first when it runs
+// one, else at the provider.
+func (s *Service) cancelSub(ctx context.Context, id string) (Subscription, error) {
+	if s.Renewals != nil {
+		return s.cancelRenewals(ctx, id)
+	}
+	return s.Provider.CancelSubscription(ctx, id)
 }
 
 func (s *Service) getPayment(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +300,7 @@ func (s *Service) refund(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) cancelSubscription(w http.ResponseWriter, r *http.Request) {
-	sub, err := s.Provider.CancelSubscription(r.Context(), r.PathValue("id"))
+	sub, err := s.cancelSub(r.Context(), r.PathValue("id"))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
@@ -301,6 +343,7 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadGateway, fmt.Sprintf("event %s: %v", ev.ID, err))
 			return
 		}
+		s.delivered(ev.ID)
 		if ok {
 			handled++
 		} else {
@@ -308,6 +351,36 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"handled": handled, "duplicates": dup})
+}
+
+// delivered tells an adapter that keeps events that the app has this one; a
+// failure costs a repeat that the Store drops.
+func (s *Service) delivered(id string) {
+	if pe, ok := s.Provider.(PendingEvents); ok {
+		if err := pe.Delivered(id); err != nil {
+			s.logf("event %s delivered, not taken off: %v", id, err)
+		}
+	}
+}
+
+// drain hands the app the events the adapter holds; one that fails stays for
+// the next tick.
+func (s *Service) drain(ctx context.Context) {
+	pe, ok := s.Provider.(PendingEvents)
+	if !ok {
+		return
+	}
+	events, err := pe.Pending(ctx)
+	if err != nil {
+		s.logf("pending events: %v", err)
+	}
+	for _, ev := range events {
+		if _, err := s.handle(ctx, ev); err != nil {
+			s.logf("pending event %s not handled: %v", ev.ID, err)
+			continue
+		}
+		s.delivered(ev.ID)
+	}
 }
 
 func (s *Service) lock(key string) func() {
@@ -322,6 +395,24 @@ func (s *Service) handle(ctx context.Context, ev Event) (bool, error) {
 	if ev.ID == "" {
 		return false, fmt.Errorf("event without an id")
 	}
+	ev.Provider = s.Provider.Name()
+	if s.Renewals != nil && !s.Store.Handled(ev.Provider+"/"+ev.ID) {
+		id, absorbed, err := s.Renewals.observe(&ev)
+		if err != nil {
+			return false, fmt.Errorf("renewals: %w", err)
+		}
+		if absorbed {
+			// The outcome is on disk and the kit's own event is in the
+			// outbox: an app that is down gets it on a later tick.
+			s.flush(ctx, id)
+			return true, s.Store.MarkHandled(ev.Provider + "/" + ev.ID)
+		}
+	}
+	return s.send(ctx, ev)
+}
+
+// send hands ev to the app once: false when the app already took it.
+func (s *Service) send(ctx context.Context, ev Event) (bool, error) {
 	ev.Provider = s.Provider.Name()
 	key := ev.Provider + "/" + ev.ID
 	defer s.lock(key)()
@@ -357,8 +448,9 @@ func (s *Service) deliver(ctx context.Context, ev Event) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(SignatureHeader, Sign(s.EventsSecret, s.now(), body))
-	req.Header.Set(EventIDHeader, ev.Provider+"/"+ev.ID)
+	key := ev.Provider + "/" + ev.ID
+	req.Header.Set(SignatureHeader, Sign(s.EventsSecret, s.signTime(key), body))
+	req.Header.Set(EventIDHeader, key)
 	resp, err := s.client().Do(req)
 	if err != nil {
 		return fmt.Errorf("app at events_url: %w", err)
@@ -368,7 +460,21 @@ func (s *Service) deliver(ctx context.Context, ev Event) error {
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("app at events_url answered %d", resp.StatusCode)
 	}
+	s.signedAt.Delete(key)
 	return nil
+}
+
+// signTime is when to sign this attempt at key: now, or a second past the
+// event's last attempt when that was signed in this second, so an app's
+// Verifier, which refuses one event signed at one t twice, takes a retry.
+// Called under the event's lock.
+func (s *Service) signTime(key string) time.Time {
+	t := s.now().Unix()
+	if last, ok := s.signedAt.Load(key); ok && t <= last.(int64) {
+		t = last.(int64) + 1
+	}
+	s.signedAt.Store(key, t)
+	return time.Unix(t, 0)
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {

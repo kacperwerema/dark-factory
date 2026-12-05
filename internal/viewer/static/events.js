@@ -77,13 +77,6 @@
     if (el.nextElementSibling) el.nextElementSibling.classList.toggle('open');
   };
 
-  // dataCall is for HTML a script builds as a string: the attribute that
-  // calls call (["fnName", arg, …]) on type, HTML-escaped.
-  window.dataCall = function (type, call) {
-    return 'data-' + type + '="' + JSON.stringify(call).replace(/&/g, '&amp;')
-      .replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"';
-  };
-
   scan(document.documentElement);
   new MutationObserver(function (records) {
     records.forEach(function (r) {

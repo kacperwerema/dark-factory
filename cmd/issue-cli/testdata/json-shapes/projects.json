@@ -1,0 +1,12 @@
+{
+  "command": "projects",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].default": "bool",
+    "[].issue_dir": "string",
+    "[].name": "string",
+    "[].slug": "string",
+    "[].viewer_url": "string"
+  }
+}

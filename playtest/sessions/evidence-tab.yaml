@@ -1,5 +1,6 @@
 session: evidence-tab
-issue: ui/evidence-tab-proof-shots-and-criteria
+issue: ui/station-timeline-and-evidence-tabs-gaps-g77-g78
+issue_was: ui/evidence-tab-proof-shots-and-criteria
 title: The Evidence tab says whether an issue is proven, with the shots next to the criteria
 scenario: evidence-tab
 
@@ -11,15 +12,14 @@ session_checks:
 steps:
   - id: TP4
     title: A done issue reads proven, with its shots, links, verdict, change and playtest
-    proves: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC9]
     setup:
-      - open: /p/{project}/issue/ui/evidence-demo?classic=1
+      - open: /p/{project}/issue/ui/evidence-demo
       - check: { text_contains: { target: evidence.label, text: "4 / 4 proven" } }
-      - click: detail.pagetab.evidence
+      - click: station.tab.evidence
       - wait_for: evidence.tab
     checks:
       - url: { contains: "tab=evidence" }
-      - selected: detail.pagetab.evidence
+      - selected: station.tab.evidence
       - visible: [evidence.shots, evidence.shot.ev1, evidence.shot.ev2, evidence.criteria, evidence.verdict, evidence.change, evidence.playtest, evidence.key, evidence.watch, evidence.stale]
       - text_contains: { target: evidence.shot.ev1, text: "proves AC1" }
       - text_contains: { target: evidence.shot.ev2, text: "proves AC2" }
@@ -43,7 +43,6 @@ steps:
 
   - id: TP5
     title: An issue short of proof shows amber rows, the failed screen and the stray trailer
-    proves: [AC1, AC2, AC3, AC4]
     setup:
       - open: /p/{project}/issue/ui/evidence-short?tab=evidence
     checks:
@@ -63,7 +62,6 @@ steps:
 
   - id: TP6
     title: An issue from before the gate reads ticked, unlinked, and lists its stale questions
-    proves: [AC1, AC8]
     setup:
       - open: /p/{project}/issue/ui/evidence-legacy?tab=evidence
     checks:
@@ -78,7 +76,6 @@ steps:
 
   - id: TP9
     title: The Stats page shows how much disk the project takes
-    proves: [AC14]
     setup:
       - cli: [health, snapshot]
       - open: /p/{project}/stats

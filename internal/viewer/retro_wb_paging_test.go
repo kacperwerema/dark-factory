@@ -84,7 +84,7 @@ const retroVsBoard = 3
 // selected retro.
 func TestRetrosPageFastWithManyRetros(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds a 500-retro project")
+		t.Skip("-short: builds a 500-retro project")
 	}
 	withMockTmuxSessions(t, nil)
 	proj := manyRetrosProject(t, 500)
@@ -105,6 +105,7 @@ func TestRetrosPageFastWithManyRetros(t *testing.T) {
 	for _, q := range []string{"retros", "retros?all=1", "retros?retro=" + "x", "retros?all=1&to_sort_page=3"} {
 		r := check.Run(func() time.Duration { return get(q) }, func() time.Duration { return get("board") })
 		best = min(best, r.Best)
+		r.SkipSaturated(t)
 		if r.Slow {
 			t.Errorf("/%s warm: %s (baseline: /board)", q, r)
 		}
@@ -131,7 +132,7 @@ func retroListTitles(t *testing.T, html, key string) []string {
 }
 
 // AC2: the show-all view lists the newest retros first and pages the rest,
-// retroPageSize at a time, each list on its own; the classic page pages too.
+// retroPageSize at a time, each list on its own.
 func TestRetrosPagePages(t *testing.T) {
 	withMockTmuxSessions(t, nil)
 	proj := manyRetrosProject(t, 100) // 67 to sort, 33 processed
@@ -191,16 +192,5 @@ func TestRetrosPagePages(t *testing.T) {
 	}
 	if html = retroGet(t, u+"?all=1&to_sort_page=x"); !strings.Contains(html, ">1–30 of 67<") {
 		t.Fatal("to_sort_page=x: want page 1")
-	}
-
-	// The classic page (open retros by default) shows 50 with their bodies
-	// per page.
-	html = retroGet(t, u+"?classic=1")
-	if n := strings.Count(html, `class="retro-card"`); n != classicRetroPage || !strings.Contains(html, "1–50 of 67") {
-		t.Fatalf("classic page 1: %d cards", n)
-	}
-	html = retroGet(t, u+"?classic=1&page=2")
-	if n := strings.Count(html, `class="retro-card"`); n != 17 || !strings.Contains(html, "51–67 of 67") || !strings.Contains(html, "← Newer") || strings.Contains(html, "Older →") {
-		t.Fatalf("classic page 2: %d cards", n)
 	}
 }

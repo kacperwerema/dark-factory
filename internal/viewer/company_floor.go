@@ -2,8 +2,10 @@ package viewer
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 // The company floor (L1, factory/company-floor-v2-…): the whole company on
 // one screen, a fixed plan of rooms that always fits the view (scaled as a
 // CSS transform by static/company-floor.js) and an inspector rail holding
-// what does not fit a tile. Today's page stays at ?classic=1 (#D-1).
+// what does not fit a tile.
 // Components in templates/_workshop_floor.html, styles in static/workshop-floor.css
 // ("L1: the company floor").
 
@@ -50,8 +52,8 @@ const (
 	floorWaitRows = 3
 )
 
-// FloorData is the company floor: the classic page's model plus the plan
-// and the rail.
+// FloorData is the company floor: the company's model plus the plan and
+// the rail.
 type FloorData struct {
 	CompanyData
 	Plan FloorPlan
@@ -177,6 +179,8 @@ type FloorRoad struct {
 	LabelX      int
 	LabelY      int
 	ShowCounter bool
+	// Parcels are the open traffic moving on it (floorParcels).
+	Parcels []FloorParcel
 }
 
 // FloorInspector is one room in the rail.
@@ -206,10 +210,6 @@ type FloorInspector struct {
 
 func (s *Server) handleCompanyFloor(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
 	q := r.URL.Query()
-	if q.Get("classic") == "1" {
-		s.handleCompany(w, r, proj, prefix)
-		return
-	}
 	c := s.buildCompany(proj, prefix, time.Now())
 	added := ""
 	if c.Added = addedFlash(q); c.Added != "" {
@@ -607,6 +607,7 @@ func floorRoads(c *CompanyData, tiles []FloorTile, prefix string) []FloorRoad {
 		rowBottom[t.Y] = max(rowBottom[t.Y], t.Y+t.H)
 	}
 	var out []FloorRoad
+	budget := floorMaxParcels
 	for n, road := range c.Connections.Roads {
 		ai, okA := owner[road.A]
 		bi, okB := owner[road.B]
@@ -614,7 +615,8 @@ func floorRoads(c *CompanyData, tiles []FloorTile, prefix string) []FloorRoad {
 			continue
 		}
 		a, b := tiles[ai], tiles[bi]
-		if b.Y < a.Y || (b.Y == a.Y && b.X < a.X) {
+		swapped := b.Y < a.Y || (b.Y == a.Y && b.X < a.X)
+		if swapped {
 			a, b = b, a
 		}
 		off := (n % 5) * 4
@@ -636,7 +638,51 @@ func floorRoads(c *CompanyData, tiles []FloorTile, prefix string) []FloorRoad {
 		// first room: never in the free column, where the roads bunch.
 		mid := [2]int{(pts[1][0] + pts[2][0]) / 2, pts[1][1]}
 		fr.LabelX, fr.LabelY, fr.ShowCounter = mid[0], mid[1], road.Open > 0
+		fr.Parcels = floorParcels(road, pts, swapped, c.Connections.Dense, &budget)
 		out = append(out, fr)
+	}
+	return out
+}
+
+// floorMaxParcels is how many parcels move on the whole floor at most.
+const floorMaxParcels = 60
+
+// FloorParcel is one piece of open traffic moving along a road (SVG
+// animateMotion in plan coordinates): Kind is the parcel's shape, Path the
+// way it travels, Dur and Begin seconds (Begin negative: the parcels of one
+// flow are spread along the road from the start).
+type FloorParcel struct{ Kind, Color, Path, Dur, Begin string }
+
+// floorParcels are the road's parcels: up to three per flow (one on a dense
+// floor), in the sender's colour, moving from its box to the other.
+func floorParcels(road WbRoad, pts [][2]int, swapped, dense bool, budget *int) []FloorParcel {
+	var length float64
+	for i := 1; i < len(pts); i++ {
+		length += math.Abs(float64(pts[i][0]-pts[i-1][0])) + math.Abs(float64(pts[i][1]-pts[i-1][1]))
+	}
+	dur := math.Max(5, length/40)
+	var out []FloorParcel
+	for _, f := range road.Traffic {
+		most := 3
+		if dense {
+			most = 1
+		}
+		n := min(f.N, most, *budget)
+		// pts run from A's box to B's unless the boxes were swapped to draw
+		// the road downwards.
+		path := pts
+		if (f.Dir == "ba") != swapped {
+			path = slices.Clone(pts)
+			slices.Reverse(path)
+		}
+		for j := range n {
+			*budget--
+			lead := float64(j)
+			if f.Dir == "ba" {
+				lead += 0.5
+			}
+			out = append(out, FloorParcel{Kind: f.Kind, Color: f.Color, Path: "M" + strings.ReplaceAll(polyline(path), " ", " L"), Dur: fmt.Sprintf("%.1fs", dur), Begin: fmt.Sprintf("%.2fs", -dur*lead/float64(n))})
+		}
 	}
 	return out
 }

@@ -37,11 +37,18 @@ func init() {
 		Secrets:  []string{"webhook_secret"},
 		Required: []string{"webhook_secret"},
 		Live:     false,
+		RenewedBy: func(s map[string]string) payments.RenewalsBy {
+			if s["renewals"] == string(payments.RenewalsApp) {
+				return payments.RenewalsApp
+			}
+			return payments.RenewalsProvider
+		},
 		New: func(s payments.Settings) (payments.Provider, error) {
 			if s.Mode == "live" {
 				return nil, fmt.Errorf("the stand-in has no live side")
 			}
 			p := New(s.Values["webhook_secret"], s.WebhookURL)
+			p.run = strconv.FormatInt(time.Now().UnixMilli(), 36) + "_"
 			if v := s.Values["decline_amount"]; v != "" {
 				n, err := strconv.ParseInt(v, 10, 64)
 				if err != nil || n <= 0 {
@@ -49,8 +56,14 @@ func init() {
 				}
 				p.DeclineAmount = n
 			}
-			p.PublicURL = s.PublicURL
-			return p, nil
+			switch v := payments.RenewalsBy(s.Values["renewals"]); v {
+			case "", payments.RenewalsProvider:
+			case payments.RenewalsApp:
+				return AppRenewed{p.withURL(s.PublicURL)}.init(), nil
+			default:
+				return nil, fmt.Errorf("renewals: wants provider or app, got %q", v)
+			}
+			return p.withURL(s.PublicURL), nil
 		},
 	})
 }
@@ -84,14 +97,23 @@ type Provider struct {
 
 	secret []byte
 
-	mu         sync.Mutex
-	n          int
+	mu sync.Mutex
+	n  int
+	// run is in every id, so a kit started again on a kept state_dir gets no
+	// id it has already seen.
+	run        string
 	checkouts  map[string]*checkout
 	byKey      map[string]string // idempotency key → checkout id
 	paymentsBy map[string]*payments.Payment
 	subs       map[string]*payments.Subscription
 	refundKeys map[string]payments.Refund
 	log        []*Delivery
+
+	// renewals.go: charges the kit starts.
+	appRenewals bool
+	charges     map[string]string // charge key → payment id
+	calls       []string          // each ChargeMandate call's key
+	next        []Outcome
 }
 
 // New makes a stand-in that signs with secret and sends to webhookURL.
@@ -104,7 +126,13 @@ func New(secret, webhookURL string) *Provider {
 		paymentsBy: map[string]*payments.Payment{},
 		subs:       map[string]*payments.Subscription{},
 		refundKeys: map[string]payments.Refund{},
+		charges:    map[string]string{},
 	}
+}
+
+func (p *Provider) withURL(u string) *Provider {
+	p.PublicURL = u
+	return p
 }
 
 func (p *Provider) Name() string { return Name }
@@ -127,7 +155,7 @@ func (p *Provider) now() time.Time {
 
 func (p *Provider) id(prefix string) string {
 	p.n++
-	return fmt.Sprintf("%s_%04d", prefix, p.n)
+	return fmt.Sprintf("%s_%s%04d", prefix, p.run, p.n)
 }
 
 func (p *Provider) base() string {
@@ -215,6 +243,9 @@ func (p *Provider) finish(id string, m payments.Method, decline bool) (string, e
 		ev.Type = payments.EventPaymentPaid
 		if sub := p.subs[c.co.SubscriptionID]; sub != nil {
 			sub.State = payments.SubscriptionActive
+			if p.appRenewals {
+				sub.Mandate = &payments.Mandate{ID: "mandate_" + sub.ID}
+			}
 			s := *sub
 			ev.Subscription = &s
 		}
@@ -235,6 +266,10 @@ func (p *Provider) Renew(subID string) (payments.Event, error) {
 	if !ok {
 		p.mu.Unlock()
 		return payments.Event{}, payments.ErrNotFound
+	}
+	if p.appRenewals {
+		p.mu.Unlock()
+		return payments.Event{}, fmt.Errorf("renewals: app: the kit charges %s on its due date, the stand-in doesn't renew it", subID)
 	}
 	if sub.State != payments.SubscriptionActive {
 		p.mu.Unlock()
@@ -488,6 +523,9 @@ func (p *Provider) Mount(mux *http.ServeMux) {
 		}
 		writeJSON(w, sub)
 	})
+	if p.appRenewals {
+		p.mountCharges(mux)
+	}
 	mux.HandleFunc("GET /standin/events", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, p.Deliveries()) })
 	mux.HandleFunc("POST /standin/events/{id}/redeliver", func(w http.ResponseWriter, r *http.Request) {
 		status, err := p.Redeliver(r.PathValue("id"))

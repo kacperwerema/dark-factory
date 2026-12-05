@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -363,6 +364,24 @@ func TestCommentAuthor(t *testing.T) {
 	} {
 		if got := CommentAuthor(tc.c); got != tc.want {
 			t.Errorf("CommentAuthor(%+v) = %q, want %q", tc.c, got, tc.want)
+		}
+	}
+}
+
+// An id with no comment is refused and the file is left byte for byte.
+func TestToggleAndDeleteComment_UnknownIDLeavesFile(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "test.md")
+	os.WriteFile(fp, []byte("---\ntitle: \"Test\"\n---\n\nBody."), 0644)
+	AddComment(fp, 0, "only", "cli")
+	before, _ := os.ReadFile(fp)
+
+	for name, op := range map[string]func(string, int) error{"toggle": ToggleComment, "delete": DeleteComment} {
+		if err := op(fp, 7); !errors.Is(err, ErrCommentNotFound) {
+			t.Errorf("%s unknown id: err = %v, want ErrCommentNotFound", name, err)
+		}
+		if after, _ := os.ReadFile(fp); string(after) != string(before) {
+			t.Errorf("%s unknown id changed the file:\n%s", name, after)
 		}
 	}
 }

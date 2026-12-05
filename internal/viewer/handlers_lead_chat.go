@@ -479,6 +479,7 @@ func (s *Server) handleLeadChatSend(w http.ResponseWriter, r *http.Request, proj
 	unlock := leadChatLock(target)
 	resp := leadChatPaste(proj, name, text, textFile)
 	unlock()
+	logLeadKey(LeadKeyEntry{Project: proj.Slug, Target: target, Key: "message", Bytes: len(text), Result: resp.Status, From: r.RemoteAddr})
 	if resp.Status == "sent" {
 		leadChatConfirm(&resp.Steps, target, text, "")
 	}
@@ -513,7 +514,14 @@ func (s *Server) handleLeadChatKey(w http.ResponseWriter, r *http.Request, proj 
 		return
 	}
 	target := agentrun.Target(proj, name)
+	// Every press is logged with how it went (lead_keylog.go), refused
+	// ones too.
+	result := "sent"
+	defer func() {
+		logLeadKey(LeadKeyEntry{Project: proj.Slug, Target: target, Key: body.Key, Result: result, From: r.RemoteAddr})
+	}()
 	if !agentrun.HasSession(target) {
+		result = "no-session"
 		leadChatError(w, http.StatusConflict, "no-session", agentDisplayName(proj, name)+" is not running")
 		return
 	}
@@ -522,6 +530,7 @@ func (s *Server) handleLeadChatKey(w http.ResponseWriter, r *http.Request, proj 
 	// starts the window.
 	defer leadChatLock(target)()
 	if body.Key == "CtrlC" && !leadChatCtrlCAllowed(target, time.Now()) {
+		result = "too-soon"
 		leadChatError(w, http.StatusTooManyRequests, "too-soon", "a second Ctrl+C within a few seconds would close the CEO; wait and try again")
 		return
 	}
@@ -530,6 +539,7 @@ func (s *Server) handleLeadChatKey(w http.ResponseWriter, r *http.Request, proj 
 			time.Sleep(leadChatChordGap)
 		}
 		if err := agentrun.SendKey(target, key); err != nil {
+			result = "error: " + err.Error()
 			leadChatError(w, http.StatusBadGateway, "error", err.Error())
 			return
 		}

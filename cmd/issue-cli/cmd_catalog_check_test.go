@@ -91,6 +91,41 @@ func TestCatalogCheckOnABranch(t *testing.T) {
 	}
 }
 
+// An entry main bumped past the last release already isn't called bumped on
+// a branch that leaves its version alone; one the branch bumps is.
+func TestCatalogCheckSaysWhetherTheBranchBumped(t *testing.T) {
+	dir := catalogRepo(t)
+	chdir(t, dir)
+	entry := filepath.Join(dir, filepath.FromSlash(workflowupgrade.CatalogPath), "health-tuning.yaml")
+	setVersion := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(entry, []byte("id: health-tuning\nversion: "+v+"\ncategory: workbench\nsources: [\"internal/health/**\"]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() string {
+		t.Helper()
+		ctx, stdout, _ := newTestContext(&tracker.Project{Name: "t", IssueDir: dir}, false)
+		if err := runCatalogCheck(ctx, nil); err != nil {
+			t.Fatalf("%v\n%s", err, stdout.String())
+		}
+		return stdout.String()
+	}
+	setVersion("v0.54.0")
+	catalogRepoGit(t, dir, "commit", "-q", "-am", "bump on main")
+	catalogRepoGit(t, dir, "checkout", "-q", "-b", "work/x")
+	if err := os.WriteFile(filepath.Join(dir, "internal/health/score.go"), []byte("package health\n\nconst x = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := check()
+	assertContains(t, out, "✓ catalog health-tuning: already at the next release (v0.54.0, newer than v0.53.0; this branch doesn't bump it)")
+	if strings.Contains(out, "bumped to") {
+		t.Errorf("an entry the branch didn't bump is called bumped:\n%s", out)
+	}
+	setVersion("v0.55.0")
+	assertContains(t, check(), "✓ catalog health-tuning: bumped to v0.55.0 (newer than v0.53.0)")
+}
+
 func TestCatalogCheckOutsideTheRepo(t *testing.T) {
 	dir := t.TempDir()
 	catalogRepoGit(t, dir, "init", "-q")

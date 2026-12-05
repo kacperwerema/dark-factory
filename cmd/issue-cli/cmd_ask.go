@@ -1,11 +1,16 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/kacperwerema/dark-factory/internal/telemetry/share"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
@@ -192,8 +197,12 @@ const siblingAsksShown = 5
 // an issue (ctx.issue), it prints the issue's open asks (to answer) and the
 // answers not yet delivered.
 // When the caller is that issue's own worker the printed answers count as
-// delivered. Nothing prints for commands that wrote the channel themselves,
-// JSON output or an issue without any.
+// delivered, and each open ask prints in full once (askShown): start, a new
+// session's first call, prints them all again, and transition and ship,
+// where an open ask needs its answer before the issue moves on, print one
+// reminder line while any is open. The lead and the owner see every open
+// ask on every call. Nothing prints for commands that wrote the channel
+// themselves, JSON output or an issue without any.
 func printSiblingAsks(ctx *Context, command string) {
 	if ctx == nil || ctx.Project == nil || ctx.JSONOutput || ctx.issue == nil || command == "ask" || command == "answer" {
 		return
@@ -203,20 +212,42 @@ func printSiblingAsks(ctx *Context, command string) {
 	if err != nil {
 		return
 	}
-	asks := tracker.OpenAsksOn(issue.Slug, comments)
+	open := tracker.OpenAsksOn(issue.Slug, comments)
 	var answers []tracker.SiblingAnswer
 	for _, a := range tracker.AnswersOn(comments) {
 		if !a.Delivered {
 			answers = append(answers, a)
 		}
 	}
-	if len(asks) == 0 && len(answers) == 0 {
-		return
+	self := strings.TrimSpace(os.Getenv("ISSUE_VIEWER_ISSUE_SLUG"))
+	own := self != "" && strings.EqualFold(self, issue.Slug)
+	asks, seen := open, []tracker.SiblingAsk(nil)
+	var shown *askShown
+	if own {
+		shown = loadAskShown(issue.FilePath)
+		if command == "start" {
+			shown.ids = map[int]bool{}
+		}
+		asks, seen = shown.split(open)
 	}
 	w := ctx.Stdout
+	if len(asks) == 0 && len(answers) == 0 {
+		if len(seen) > 0 && (command == "transition" || command == "ship") {
+			fmt.Fprintln(w)
+			fmt.Fprintf(w, "Sibling asks: %d still open on %s (%s); answer before it moves on: %s\n",
+				len(seen), issue.Slug, askRefs(seen), tracker.InjectProject(ctx.Project, fmt.Sprintf("issue-cli answer %s \"...\"", seen[0].From)))
+		}
+		if shown != nil {
+			shown.save(open)
+		}
+		return
+	}
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "== Sibling asks (%s) ==\n", issue.Slug)
 	writeAsks(w, ctx.Project, asks)
+	if len(seen) > 0 {
+		fmt.Fprintf(w, "  and %d shown before, still open (%s): issue-cli show %s\n", len(seen), askRefs(seen), issue.Slug)
+	}
 	var delivered []int
 	for i, a := range answers {
 		if i == siblingAsksShown {
@@ -227,9 +258,88 @@ func printSiblingAsks(ctx *Context, command string) {
 		delivered = append(delivered, a.ID)
 	}
 	fmt.Fprintln(w, tracker.NotAnApproval)
-	if self := strings.TrimSpace(os.Getenv("ISSUE_VIEWER_ISSUE_SLUG")); self != "" && strings.EqualFold(self, issue.Slug) {
+	if own {
 		_ = tracker.MarkCommentsDone(issue.FilePath, delivered)
+		shown.save(open)
 	}
+}
+
+// askRefs is "#3 from cli/a, #5 from cli/b".
+func askRefs(asks []tracker.SiblingAsk) string {
+	refs := make([]string, len(asks))
+	for i, a := range asks {
+		refs[i] = fmt.Sprintf("#%d from %s", a.ID, a.From)
+	}
+	return strings.Join(refs, ", ")
+}
+
+// askShown is the open asks an issue's own worker was already shown in full,
+// by comment id: one small file per issue in issue-cli's state folder
+// (sibling-asks/<hash of the issue's path>.json), so two workers never
+// write the same file. No state folder: every ask is new on every call.
+type askShown struct {
+	path string
+	ids  map[int]bool
+}
+
+func loadAskShown(issuePath string) *askShown {
+	s := &askShown{ids: map[int]bool{}}
+	base := share.StateDir()
+	if base == "" {
+		return s
+	}
+	sum := sha256.Sum256([]byte(issuePath))
+	s.path = filepath.Join(base, "sibling-asks", hex.EncodeToString(sum[:8])+".json")
+	if raw, err := os.ReadFile(s.path); err == nil {
+		var ids []int
+		if json.Unmarshal(raw, &ids) == nil {
+			for _, id := range ids {
+				s.ids[id] = true
+			}
+		}
+	}
+	return s
+}
+
+// split is open's asks not shown yet (the first siblingAsksShown of them
+// print in full) and the ones shown before.
+func (s *askShown) split(open []tracker.SiblingAsk) (fresh, seen []tracker.SiblingAsk) {
+	for _, a := range open {
+		if s.ids[a.ID] {
+			seen = append(seen, a)
+		} else {
+			fresh = append(fresh, a)
+		}
+	}
+	return fresh, seen
+}
+
+// save records open's asks as shown: the ones the block printed (writeAsks
+// prints at most siblingAsksShown) and the ones shown before. An answered
+// ask leaves the file; no open ask left removes it.
+func (s *askShown) save(open []tracker.SiblingAsk) {
+	if s.path == "" {
+		return
+	}
+	var ids []int
+	printed := 0
+	for _, a := range open {
+		if s.ids[a.ID] {
+			ids = append(ids, a.ID)
+		} else if printed < siblingAsksShown {
+			ids = append(ids, a.ID)
+			printed++
+		}
+	}
+	if len(ids) == 0 {
+		_ = os.Remove(s.path)
+		return
+	}
+	raw, _ := json.Marshal(ids)
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(s.path, raw, 0o644)
 }
 
 func writeAsks(w io.Writer, proj *tracker.Project, asks []tracker.SiblingAsk) {

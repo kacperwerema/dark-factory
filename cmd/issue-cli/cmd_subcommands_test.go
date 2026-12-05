@@ -204,7 +204,7 @@ func TestRunUpdateRenameFollowsTitle(t *testing.T) {
 func TestRunUpdateRequiresAtLeastOneFlag(t *testing.T) {
 	proj, slug, _ := makeSimpleProject(t, "in progress")
 	ctx, _, _ := newTestContext(proj, false)
-	if err := runUpdate(ctx, []string{slug}); err == nil || !strings.Contains(err.Error(), "requires --title, --body, --body-file or --parent") {
+	if err := runUpdate(ctx, []string{slug}); err == nil || !strings.Contains(err.Error(), "requires --title, --body, --body-file, --parent or --label") {
 		t.Fatalf("expected title-or-body error, got %v", err)
 	}
 }

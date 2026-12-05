@@ -70,6 +70,47 @@ func TestCheckoutRequestValidate(t *testing.T) {
 	}
 }
 
+// TestCheckoutTotalOverflow: a total that doesn't fit, or is over MaxTotal,
+// is refused whatever the product or the sum wraps round to.
+func TestCheckoutTotalOverflow(t *testing.T) {
+	item := func(q int, amount int64) Item {
+		return Item{Name: "Plan", Quantity: q, UnitPrice: Money{Amount: amount, Currency: "PLN"}}
+	}
+	for name, items := range map[string][]Item{
+		"product wraps to zero":             {item(4, 1<<62)},
+		"product wraps to a small positive": {item(3, 6148914691236517206)}, // 3 x it = 2^64 + 2
+		"product wraps to a negative":       {item(2, 1<<62)},
+		"sum wraps to a negative":           {item(1, 1<<62), item(1, 1<<62)},
+		"sum wraps to zero":                 {item(1, 1<<62), item(1, 1<<62), item(1, 1<<62), item(1, 1<<62)},
+		"sum wraps to a small positive":     {item(1, 1<<62), item(1, 1<<62), item(1, 1<<62), item(1, 1<<62), item(1, 100)},
+	} {
+		r := okRequest()
+		r.Items = items
+		if err := r.Validate(allCaps); err == nil || !strings.Contains(err.Error(), "total") {
+			t.Errorf("%s: Total %v, Validate says %v, want an error naming the total", name, r.Total(), err)
+		}
+		if got := r.Total().Amount; got != 0 {
+			t.Errorf("%s: Total = %d, want 0, never a wrapped amount", name, got)
+		}
+	}
+	for _, c := range []struct {
+		items []Item
+		ok    bool
+	}{
+		{[]Item{item(1, MaxTotal)}, true},
+		{[]Item{item(1, MaxTotal+1)}, false},
+		{[]Item{item(4, MaxTotal/4)}, true},
+		{[]Item{item(1, MaxTotal-1), item(1, 1)}, true},
+		{[]Item{item(1, MaxTotal), item(1, 1)}, false},
+	} {
+		r := okRequest()
+		r.Items = c.items
+		if err := r.Validate(allCaps); (err == nil) != c.ok {
+			t.Errorf("%v: Validate says %v, want accepted %v", c.items, err, c.ok)
+		}
+	}
+}
+
 // TestNoCardFields: hosted checkout only. No type the app or a provider
 // hands the kit has a field that could hold card data, and the API refuses
 // unknown fields (readJSON), so none can be smuggled in either.

@@ -1,0 +1,9 @@
+⏺ Human Testing passed; the guided checks are green. The docs pages are next,
+  then shipping.
+
+✻ Cooked for 1m 3s · done 4:02 PM
+
+───────────────────────────── agent-cli-timing-checks-under-load-read-timing ─
+❯ continue to shipping
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)  new task? /clear to save 121.4k tokens

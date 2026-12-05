@@ -36,16 +36,20 @@ Subcommands:
       .worktrees/release-vX.Y, and tags the next <version>-rc.N on it (never
       pushed). With code: snapshots the branch goes to origin. Main moves on.
       A patch (v0.N.1) tags v0.N.1-rc.K on the existing release/v0.N, with no
-      milestone check, once go build and go vet pass in its worktree.
+      milestone check, once go build and go vet pass in its worktree. It
+      refuses while the branch's changelog has no ## v0.N.1 heading and nothing
+      under ## Unreleased (publish would refuse that candidate).
   pick [--release <version>] <slug|sha>...
       Cherry-picks (with -x) an issue's commits or a commit onto the release
       branch, in its worktree. An issue's commits are the non-merge commits on
       main with a Refs: <slug> line (any paragraph), or before it lands those
       of main..work/<slug>; guided check scripts (only scripts/checks/) and
-      their drop are skipped. It prints each slug's list first and refuses,
+      their drop are skipped, and a picked commit's scripts/checks/ files that
+      main's tip lacks are removed in that commit (a line names them). It prints each slug's list first and refuses,
       naming them, when it holds a commit that is not the issue's. A conflict names the commit and files and leaves the
       branch as it was; the branch's ## Unreleased gets only the picked lines.
-      Then go build and go vet run there. Fixes land on main first; nothing is
+      Then go build and go vet run there. A warning line says when no picked
+      commit adds a changelog line and ## Unreleased stays empty. Fixes land on main first; nothing is
       fixed on the branch itself. A pick after the newest candidate needs the
       next one.
   check <version>
@@ -54,7 +58,9 @@ Subcommands:
       committed tree, and records the commit that passed. The card's
       "validated" check reads that record (the candidate tag's commit or the
       branch tip); a failure clears it. Refused while mem-guard check is
-      blocked. Run it after each cut.
+      blocked. Runs under nice (workers: nice:, else 10) and holds local
+      CI's lock: it waits for a CI run on main, and CI waits for it. Run it
+      after each cut.
   publish <version> [--first] [--dry-run]
       Only on the owner's ok on a soaked candidate, from the release worktree.
       Names the changelog heading on the branch, pushes the branch tip's tree as
@@ -177,7 +183,10 @@ type releaseCard struct {
 	// NoRefs are main's commits the branch lacks that carry no Refs: line:
 	// release pick <slug> never finds them.
 	NoRefs []privacy.NoRefsCommit `json:"no_refs"`
-	Checks []struct {
+	// StrayChecks are guided check scripts on the branch that main's tip
+	// lacks.
+	StrayChecks []string `json:"stray_checks"`
+	Checks      []struct {
 		Key    string `json:"key"`
 		Text   string `json:"text"`
 		Detail string `json:"detail"`
@@ -221,6 +230,15 @@ func fetchReleaseRows(ctx *Context) (*releaseCard, *releaseCard, error) {
 	return doc.Milestone, doc.Patch, nil
 }
 
+// strayChecks is the card's guided check scripts on the branch that main
+// lacks; nil for no card.
+func (c *releaseCard) strayChecks() []string {
+	if c == nil {
+		return nil
+	}
+	return c.StrayChecks
+}
+
 // unmet lists the card's failing checks, one per line.
 func (c *releaseCard) unmet() string {
 	var b strings.Builder
@@ -242,11 +260,8 @@ func (c *releaseCard) unmet() string {
 
 func runReleaseCut(ctx *Context, args []string) error {
 	fs := newFlagSet("release cut", ctx)
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "release cut takes the version: issue-cli release cut v0.54.0"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "release cut takes the version: issue-cli release cut v0.54.0"}
 	}
 	cut, err := privacy.ParseVersion(fs.Arg(0))
 	if err != nil {
@@ -306,6 +321,9 @@ func runReleaseCutPatch(ctx *Context, cut string) error {
 	wf := ctx.Project.LoadWorkflow()
 	root := privacy.MainCheckout(ctx.Project.TelemetryRoot())
 	branch := milestone.ReleaseBranch(cut)
+	if why := privacy.PatchChangelogMissing(root, branch, wf.Workbench.Changelog, cut); why != "" {
+		return fmt.Errorf("not cutting %s: %s", cut, why)
+	}
 	if _, err := os.Stat(filepath.Join(root, ".worktrees", milestone.ReleaseWorktreeName(cut))); err == nil {
 		if ran, failed := privacy.CheckBuild(root, cut); ran && failed != "" {
 			return fmt.Errorf("not cutting %s: %s does not build: %s\nPick the missing commit from main (issue-cli release pick <sha>), then cut again", cut, branch, failed)
@@ -353,11 +371,8 @@ func releaseWorktrees(root string) []string {
 func runReleasePick(ctx *Context, args []string) error {
 	fs := newFlagSet("release pick", ctx)
 	rel := fs.String("release", "", "the release to pick onto (v0.54.0); needed only with more than one release worktree")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, minArgs(1, &usageError{msg: "release pick takes issue slugs or commits: issue-cli release pick <slug|sha>..."})); err != nil {
 		return err
-	}
-	if fs.NArg() == 0 {
-		return &usageError{msg: "release pick takes issue slugs or commits: issue-cli release pick <slug|sha>..."}
 	}
 	root := privacy.MainCheckout(ctx.Project.TelemetryRoot())
 	cut := ""
@@ -397,12 +412,21 @@ func runReleasePick(ctx *Context, args []string) error {
 		fmt.Fprintf(ctx.Stdout, "✓ Skipped publish's changelog move on main (%s): %s already has that version heading\n", strings.Join(res.Skipped, " "), branch)
 	}
 	if len(res.Picked) == 0 {
+		if len(res.CheckScripts) > 0 {
+			fmt.Fprintf(ctx.Stdout, "✓ Left out guided check scripts main no longer has: %s\n", strings.Join(res.CheckScripts, " "))
+		}
 		fmt.Fprintln(ctx.Stdout, "Nothing to pick.")
 		return nil
 	}
 	fmt.Fprintf(ctx.Stdout, "✓ Picked %d %s onto %s: %s\n", len(res.Picked), pluralWord(len(res.Picked), "commit", "commits"), branch, strings.Join(res.Picked, " "))
+	if len(res.CheckScripts) > 0 {
+		fmt.Fprintf(ctx.Stdout, "✓ Left out guided check scripts main no longer has (named in the pick's commit): %s\n", strings.Join(res.CheckScripts, " "))
+	}
 	if res.Changelog {
 		fmt.Fprintf(ctx.Stdout, "✓ The changelog's ## Unreleased on %s kept its own lines plus the picked ones (main's other entries left out)\n", branch)
+	}
+	if res.NoChangelog {
+		fmt.Fprintf(ctx.Stdout, "warning: none of the picked commits adds a changelog line and %s has nothing under ## Unreleased: release cut refuses a patch without one; pick a commit with its changelog line, or add the line on main and pick that commit\n", branch)
 	}
 	if res.BuildFailed != "" {
 		return fmt.Errorf("the commits are picked, but %s does not build: %s\nHint: %s; cut no candidate until it builds", branch, res.BuildFailed, res.BuildHint())
@@ -418,11 +442,8 @@ func runReleasePublish(ctx *Context, args []string) error {
 	fs := newFlagSet("release publish", ctx)
 	first := fs.Bool("first", false, "the public tip is the old history (cleaned once), not a snapshot: put the first snapshot on it")
 	dryRun := fs.Bool("dry-run", false, "run every check and show the public commit (parent, message, what it changes); commit, tag and push nothing")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "release publish takes the version: issue-cli release publish v0.54.0 [--dry-run]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "release publish takes the version: issue-cli release publish v0.54.0 [--dry-run]"}
 	}
 	cut, err := privacy.ParseVersion(fs.Arg(0))
 	if err != nil {
@@ -550,6 +571,18 @@ func printPublishDryRun(ctx *Context, cut string, cfg *tracker.PrivacyConfig, re
 		fmt.Fprintf(out, "\nOn main, not on %s, with no Refs: line (release pick <slug> never finds them; pick one by sha if the release needs it):\n", rb)
 		for _, c := range card.NoRefs {
 			fmt.Fprintf(out, "  %s %s\n    %s\n", c.Short(), c.Subject, c.PickCommand())
+		}
+	}
+	stray := card.strayChecks()
+	if mainBranch, err := tracker.MainBranch(privacy.MainCheckout(ctx.Project.TelemetryRoot())); err == nil && mainBranch != "" {
+		if files, err := privacy.StrayChecks(privacy.MainCheckout(ctx.Project.TelemetryRoot()), rb, mainBranch); err == nil {
+			stray = files
+		}
+	}
+	if len(stray) > 0 {
+		fmt.Fprintf(out, "\nGuided check scripts on %s that main no longer has (they would ship, and the candidate's checks fail on them; git rm them on %s and cut the next candidate):\n", rb, rb)
+		for _, f := range stray {
+			fmt.Fprintf(out, "  %s\n", f)
 		}
 	}
 	fmt.Fprintf(out, "\nA real publish would:\n")

@@ -1,0 +1,485 @@
+{{/*
+Workshop Board components of the station's tabs (/issue/<slug>?tab=timeline and
+?tab=evidence; the strip is on the Station too). View models in station_tabs.go,
+timeline.go and evidence.go, styles in static/workshop-station-tabs.css.
+templates/station.html and station_tab.html compose them.
+
+  wb/station-tabs     Station | Timeline | Evidence          data: []WbStationTab
+  wb/station-timeline the whole timeline                     data: StationTabData
+  wb/station-evidence is it proven?                          data: StationTabData
+*/}}
+
+{{define "wb/station-tabs"}}
+<nav class="wb-stt-tabs" aria-label="Issue tabs" data-testid="station.tabs">
+    <div class="wb-seg wb-seg--tall wb-seg--wrap">{{range .}}<a class="wb-seg-item{{if .On}} wb-seg-item--on{{end}}" href="{{.URL}}"{{if .On}} aria-current="page"{{end}} data-testid="station.tab.{{.Key}}">{{.Label}}{{if .Count}}<span class="wb-stt-count wb-stt-count--{{.Tone}}"{{if eq .Key "evidence"}} data-testid="evidence.label"{{end}}>{{.Count}}</span>{{end}}</a>{{end}}</div>
+</nav>
+{{end}}
+
+{{define "wb/station-timeline"}}
+{{with .Timeline}}
+<div class="wb-stt" data-testid="timeline.tab">
+    {{if .Missing}}
+    <div class="wb-stt-missing" role="status" data-testid="timeline.missing">
+        <strong>Could not read {{len .Missing}} of {{.SourceCount}} sources</strong>
+        {{range .Missing}}<div><span class="wb-stt-missing-name">{{.Name}}:</span> {{.Detail}}</div>{{end}}
+        {{if .Read}}<div class="wb-stt-muted">Read: {{.Read}}</div>{{end}}
+    </div>
+    {{end}}
+
+    {{if .Total}}
+    <section class="wb-panel" aria-labelledby="tl-time">
+        <div class="wb-panel-head">
+            <h2 class="wb-panel-h" id="tl-time">Where the time went · dispatch {{tlClock .Start}} → {{if .InFlight}}now {{tlClock .End}}{{else}}done {{tlClock .End}}{{end}}, {{tlDay .Start}}</h2>
+            <span class="wb-chip wb-stt-chip--green" data-testid="timeline.total">{{tlDur .Total}}{{if .InFlight}} so far{{end}}</span>
+        </div>
+        <div class="wb-panel-body">
+            <div class="wb-stt-stats">
+                {{if .Known}}
+                <div class="wb-stt-stat wb-stt-stat-agent" data-testid="timeline.working"><div class="wb-stt-big">{{tlDur .Working}}</div><div>agent working ({{tlShare .Working .Total}}){{if .Rework}}, {{tlDur .Rework}} of it rework{{end}}</div></div>
+                <div class="wb-stt-stat wb-stt-stat-waiting" data-testid="timeline.waiting"><div class="wb-stt-big">{{tlDur .Waiting}}</div><div>waiting on you ({{tlShare .Waiting .Total}}), {{.Waits}} {{if eq .Waits 1}}wait{{else}}waits{{end}}</div></div>
+                <div class="wb-stt-stat wb-stt-stat-idle" data-testid="timeline.idle"><div class="wb-stt-big">{{tlDur .Idle}}</div><div>idle ({{tlShare .Idle .Total}}), {{.IdleGaps}} {{if eq .IdleGaps 1}}gap{{else}}gaps{{end}} of 15 min or more</div></div>
+                {{else}}
+                <div class="wb-stt-stat" data-testid="timeline.working"><div class="wb-stt-big">{{tlDur .Total}}</div><div>in statuses, from the stats sidecar</div></div>
+                <div class="wb-stt-stat" data-testid="timeline.waiting"><div class="wb-stt-big wb-stt-gone">—</div><div>waiting on you: needs the CLI log</div></div>
+                <div class="wb-stt-stat" data-testid="timeline.idle"><div class="wb-stt-big wb-stt-gone">—</div><div>idle: needs the CLI log</div></div>
+                {{end}}
+                <div class="wb-stt-stat" data-testid="timeline.rework"><div class="wb-stt-big">{{len .Loops}}</div><div>{{if eq (len .Loops) 1}}rework loop{{else}}rework loops{{end}}{{range .Loops}}: {{.Label}}{{if $.Timeline.Known}}, {{tlDur .Agent}}{{end}}{{end}}</div></div>
+                <div class="wb-stt-stat" data-testid="timeline.commits">{{if or .Commits .Merges}}<div class="wb-stt-big">{{.Commits}}</div><div>commits{{if .Merges}}, {{.Merges}} {{if eq .Merges 1}}merge{{else}}merges{{end}} from main{{end}}{{with .CI}} · CI {{.State}} after merge{{end}}</div>{{else}}<div class="wb-stt-big wb-stt-gone">—</div><div>commits: none found</div>{{end}}</div>
+            </div>
+
+            <div class="wb-stt-bar-wrap" data-testid="timeline.bar">
+                <div class="wb-stt-bar" role="img" aria-label="Life bar from {{tlClock .Start}} to {{tlClock .End}}">
+                    {{if .Known}}
+                    {{range .Segments}}<div class="wb-stt-seg wb-stt-seg-{{.Kind}}" style="width: {{tlPct .Pct}}" title="{{.Kind}} {{tlClock .From}}–{{tlClock .To}}"></div>{{end}}
+                    {{else}}
+                    {{range .StatusMarks}}<div class="wb-stt-seg wb-stt-seg-status" style="width: {{tlPct .Width}}" title="{{.Label}}"></div>{{end}}
+                    {{end}}
+                </div>
+                <div class="wb-stt-marks">
+                    {{range .StatusMarks}}<div class="wb-stt-mark" style="left: {{tlPct .Pct}}; width: {{tlPct .Width}}">{{.Label}}</div>{{end}}
+                </div>
+                <div class="wb-stt-ticks">
+                    {{range .Ticks}}<span style="left: {{tlPct .Pct}}">{{.Label}}</span>{{end}}
+                </div>
+            </div>
+            <div class="wb-stt-legend">
+                <span><i class="wb-stt-sw wb-stt-seg-agent"></i>agent working</span>
+                <span><i class="wb-stt-sw wb-stt-seg-waiting"></i>waiting on you</span>
+                <span><i class="wb-stt-sw wb-stt-seg-rework"></i>rework (agent time inside a loop)</span>
+                <span><i class="wb-stt-sw wb-stt-seg-idle"></i>idle: 15 min or more with no CLI call or commit</span>
+            </div>
+        </div>
+    </section>
+    {{end}}
+
+    {{if .Stages}}
+    <section class="wb-panel" aria-labelledby="tl-stages" data-testid="timeline.stages">
+        <div class="wb-panel-head">
+            <h2 class="wb-panel-h" id="tl-stages">By stage · one row per status visit</h2>
+            <span class="wb-stt-mono wb-stt-muted">{{.TraceFile}}</span>
+        </div>
+        <div class="wb-panel-body wb-stt-stages-wrap">
+            <table class="wb-stt-stages">
+                <thead><tr><th>Status</th><th>Agent</th><th>Briefing</th><th>Tokens in / out / cached</th><th>Wall</th><th>CLI calls</th><th>Gate</th><th>Back</th></tr></thead>
+                <tbody>
+                {{range .Stages}}
+                <tr data-testid="timeline.stage" data-status="{{.Status}}">
+                    <td><span class="wb-chip wb-stt-chip--gray">{{.Status}}</span>{{if .Open}} <span class="wb-stt-muted">now</span>{{end}}</td>
+                    <td>{{.Agent}}</td>
+                    <td class="wb-stt-mono">{{.Briefing}}</td>
+                    <td class="wb-stt-mono">{{.Tokens}}</td>
+                    <td class="wb-stt-mono">{{.Wall}}</td>
+                    <td class="wb-stt-mono">{{.Calls}}</td>
+                    <td>{{if .Tone}}<span class="wb-chip wb-stt-chip--{{.Tone}}">{{.Gate}}</span>{{else}}{{.Gate}}{{end}}</td>
+                    <td>{{if .Back}}<span class="wb-stt-purple">{{.Back}}</span>{{end}}</td>
+                </tr>
+                {{end}}
+                </tbody>
+            </table>
+            {{if .StagesNote}}<p class="wb-stt-muted wb-stt-note" data-testid="timeline.stages.note">{{.StagesNote}} A value nothing recorded shows as —.</p>{{end}}
+        </div>
+    </section>
+    {{end}}
+
+    <div class="wb-stt-cols">
+        <section class="wb-panel wb-stt-stream" aria-labelledby="tl-life">
+            <div class="wb-panel-head">
+                <h2 class="wb-panel-h" id="tl-life">Life by status{{if eq .Show "cli"}} · CLI calls{{end}}</h2>
+                <nav class="wb-filters" aria-label="Show event kinds">
+                    {{range $.TimelineFilters}}<a class="wb-filter{{if .On}} wb-filter--on{{end}}" href="{{.URL}}" data-testid="timeline.filter.{{.Key}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}{{if .Count}} <span class="wb-stt-muted">{{.Count}}</span>{{end}}</a>{{end}}
+                </nav>
+            </div>
+            {{range .Bands}}
+            <div class="wb-stt-band" data-testid="timeline.band" data-status="{{.Status}}">
+                <div class="wb-stt-band-head">
+                    <span class="wb-chip wb-stt-chip--gray">{{.Status}}</span>
+                    {{if not .Start.IsZero}}<span class="wb-stt-mono wb-stt-muted">{{tlClock .Start}}{{if not .End.IsZero}} → {{if .Open}}now{{else}}{{tlClock .End}}{{end}}{{end}}</span>
+                    {{if not .End.IsZero}}<strong>{{tlSpan (tlSub .End .Start)}}</strong>{{end}}{{end}}
+                    {{if .Working}}<span class="wb-stt-blue" data-testid="timeline.band.working">{{tlDur .Working}} agent</span>{{end}}
+                    {{if .Waiting}}<span class="wb-stt-amber">{{tlDur .Waiting}} waiting on you</span>{{end}}
+                    {{if .Idle}}<span class="wb-stt-muted">{{tlDur .Idle}} idle</span>{{end}}
+                    {{if .Rework}}<span class="wb-stt-purple">{{tlDur .Rework}} rework</span>{{end}}
+                </div>
+                {{if .Events}}
+                <div class="wb-stt-events">
+                    {{range .Events}}
+                    {{if eq .Row "wait"}}
+                    <div class="wb-stt-wait" data-testid="timeline.wait">{{.Text}}{{if .Note}} · {{.Note}}{{end}}</div>
+                    {{else if eq .Row "idle"}}
+                    <div class="wb-stt-idle" data-testid="timeline.idlegap">{{.Text}}{{if .Note}} · {{.Note}}{{end}}</div>
+                    {{else if eq .Row "loop"}}
+                    <div class="wb-stt-loop" data-testid="timeline.reworkloop"><span class="wb-chip wb-stt-chip--purple">rework loop</span> {{.Text}} · {{.Note}}</div>
+                    {{else}}
+                    <div class="wb-stt-ev{{if .InLoop}} wb-stt-ev-loop{{end}}"{{if eq $.Timeline.Show "cli"}} data-testid="timeline.cli.call"{{end}}>
+                        <span class="wb-stt-time">{{if and (eq $.Timeline.Show "cli") .Mono}}{{.Mono}}{{else}}{{tlClock .At}}{{end}}</span>
+                        <span class="wb-stt-kind"><span class="wb-chip wb-stt-chip--{{.Tone}}">{{.Chip}}</span></span>
+                        <span class="wb-stt-text{{if .Muted}} wb-stt-muted{{end}}">
+                            {{if .Folded}}
+                            <details data-testid="timeline.folded"><summary>{{.Text}}</summary><pre class="wb-stt-pre">{{range .Folded}}{{.}}
+{{end}}</pre></details>
+                            {{else if or .Detail .Actions}}
+                            <details{{if .Actions}} data-testid="timeline.cli.actions"{{end}}><summary>{{if and .Mono (ne $.Timeline.Show "cli")}}<span class="wb-stt-mono">{{.Mono}}</span> {{end}}{{.Text}}{{if .Note}} <span class="wb-stt-muted">· {{.Note}}</span>{{end}}</summary>
+                                {{if .Actions}}
+                                <div class="wb-stt-actions">
+                                    <div class="wb-stt-muted">Workflow actions the bot saw:</div>
+                                    <ol>
+                                        {{range .Actions}}
+                                        <li><span class="wb-stt-mono wb-stt-muted">{{.Type}}</span> {{if .Body}}<details><summary>{{.Label}}</summary><pre class="wb-stt-pre">{{.Body}}</pre></details>{{else}}{{.Label}}{{end}}</li>
+                                        {{end}}
+                                    </ol>
+                                </div>
+                                {{end}}
+                                {{if .Detail}}<pre class="wb-stt-pre">{{.Detail}}</pre>{{end}}
+                            </details>
+                            {{else}}
+                            {{if and .Mono (ne $.Timeline.Show "cli")}}<span class="wb-stt-mono">{{.Mono}}</span> {{end}}{{.Text}}{{if .Note}} <span class="wb-stt-muted">· {{.Note}}</span>{{end}}
+                            {{if .Quote}}<div class="wb-stt-quote wb-stt-event-quote" data-testid="timeline.approval.words">“{{.Quote}}”</div>{{end}}
+                            {{end}}
+                        </span>
+                    </div>
+                    {{end}}
+                    {{end}}
+                </div>
+                {{end}}
+            </div>
+            {{else}}
+            <p class="wb-stt-band wb-stt-muted">Nothing recorded for this issue yet.</p>
+            {{end}}
+        </section>
+
+        <aside class="wb-stt-side">
+            {{if .Part}}
+            <section class="wb-panel" aria-labelledby="tl-part" data-testid="timeline.side.part">
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="tl-part">Your part</h2><span class="wb-chip wb-chip--you">{{tlDur .Waiting}}</span></div>
+                <div class="wb-panel-body wb-stt-part">
+                    {{range .Part}}
+                    <div><div class="wb-stt-part-row"><span>{{.Label}}</span><span class="wb-stt-mono">{{tlDur .Dur}}</span></div><div class="wb-stt-meter"><div style="width: {{tlPct .Pct}}"></div></div></div>
+                    {{end}}
+                    <p class="wb-stt-muted wb-stt-note">A wait is a gap between agent calls that ends with your approval, or a gap of 15 min or more in a status only you can move on.</p>
+                </div>
+            </section>
+            {{end}}
+            {{if .Words}}
+            <section class="wb-panel" aria-labelledby="tl-words" data-testid="timeline.side.words">
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="tl-words">Your words</h2><span class="wb-chip wb-stt-chip--gray">{{.WordCount}} quoted · {{.ApprovalCount}} {{if eq .ApprovalCount 1}}approval{{else}}approvals{{end}}</span></div>
+                <div class="wb-panel-body wb-stt-words">
+                    {{range .Words}}
+                    <div{{if .Muted}} class="wb-stt-muted"{{end}}><span class="wb-stt-mono">{{.Ref}}</span> <span class="wb-stt-muted">{{.How}}</span>{{if .Muted}}: {{.Quote}}{{else}}<div class="wb-stt-quote">{{.Quote}}</div>{{end}}</div>
+                    {{end}}
+                </div>
+            </section>
+            {{end}}
+            {{if .Open}}
+            <section class="wb-panel" aria-labelledby="tl-open" data-testid="timeline.side.open">
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="tl-open">Left open at done</h2><span class="wb-chip wb-stt-chip--amber">{{.OpenCount}} {{if eq .OpenCount 1}}box{{else}}boxes{{end}}</span></div>
+                <div class="wb-panel-body wb-stt-open">
+                    {{range .Open}}<div>{{.Text}} <span class="wb-chip wb-stt-chip--{{.Tone}}">{{.Chip}}</span></div>{{end}}
+                </div>
+            </section>
+            {{end}}
+            {{with .CI}}
+            <section class="wb-panel" aria-labelledby="tl-ci" data-testid="timeline.side.ci">
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="tl-ci">CI after merge</h2><span class="wb-chip {{if eq .State "green"}}wb-stt-chip--green{{else}}wb-stt-chip--red{{end}}">{{.State}}</span></div>
+                <div class="wb-panel-body">
+                    <div><span class="wb-stt-mono">{{.SHA}}</span> · {{.Command}} · {{tlDur .Duration}} · {{tlClock .At}}</div>
+                    <div class="wb-stt-muted wb-stt-note">The first run on main that contains this issue. {{.Since}} {{if eq .Since 1}}run{{else}}runs{{end}} since{{if .SinceRed}}, {{.SinceRed}} not green{{else if .Since}}, all green{{end}}.</div>
+                </div>
+            </section>
+            {{end}}
+        </aside>
+    </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "wb/station-evidence"}}
+{{with .Evidence}}
+<div class="wb-stt wb-ste" data-testid="evidence.tab">
+    {{if .Missing}}
+    <div class="wb-stt-missing" role="status" data-testid="evidence.missing">
+        <strong>Couldn't read {{len .Missing}} {{if eq (len .Missing) 1}}source{{else}}sources{{end}}</strong>
+        {{range .Missing}}<div>{{.}}</div>{{end}}
+    </div>
+    {{end}}
+
+    {{if .NotStarted}}
+    <section class="wb-panel" data-testid="evidence.empty">
+        <div class="wb-panel-body">
+            <strong>Nothing to prove yet</strong>
+            <p class="wb-stt-note wb-stt-muted">The criteria are written in design and proven in testing.{{if .Total}} {{.Total}} written so far.{{end}}</p>
+        </div>
+    </section>
+    {{end}}
+
+    <div class="wb-stt-cols">
+        <div class="wb-ste-main">
+            <section class="wb-panel" aria-labelledby="ev-shots-h" data-testid="evidence.shots">
+                <div class="wb-panel-head">
+                    <h2 class="wb-panel-h" id="ev-shots-h">Shots{{if .Shots}} · {{len .Shots}} {{if eq (len .Shots) 1}}step{{else}}steps{{end}}{{end}}</h2>
+                    {{if .ShotsRun}}<span class="wb-stt-muted wb-ste-small">{{.ShotsRun}}{{if .ShotsBy}} · {{.ShotsBy}}{{end}}</span>{{end}}
+                </div>
+                <div class="wb-panel-body">
+                    {{if .ShotsEmpty}}<p class="wb-stt-note wb-stt-muted" data-testid="evidence.shots.empty">{{.ShotsEmpty}}</p>{{end}}
+                    {{if .Shots}}
+                    <div class="wb-ste-shots">
+                        {{range .Shots}}
+                        <figure class="wb-ste-shot{{if .Large}} is-large{{end}}{{if .NoRun}} is-norun{{end}}" data-testid="evidence.shot.{{tid .Step}}">
+                            {{if .NoRun}}
+                            <div class="wb-ste-shot-none">{{.Step}} has no run yet</div>
+                            {{else if .Src}}
+                            <a href="{{.Src}}" target="_blank" rel="noopener" class="wb-ste-shot-link" aria-label="Open the full {{.Step}} shot"><img class="wb-ste-shot-img{{if eq .StateClass "red"}} is-failed{{end}}{{if .Narrow}} is-narrow{{end}}" src="{{.Src}}" alt="Step {{.Step}}: {{.Title}}" loading="lazy"></a>
+                            {{else}}
+                            <div class="wb-ste-shot-none">No shot file for {{.Step}}{{if .Reduced}} (reduced){{end}}</div>
+                            {{end}}
+                            <div class="wb-ste-tags">
+                                <span class="wb-chip wb-stt-chip--gray wb-ste-mono">{{.Step}}</span>
+                                {{if .Proves}}<span class="wb-chip {{if eq .StateClass "green" "blue"}}wb-stt-chip--green{{else}}wb-stt-chip--amber{{end}}">proves {{.ProvesText}}</span>{{end}}
+                                <span class="wb-chip wb-stt-chip--{{.StateClass}}">{{.State}}</span>
+                                {{if .Reduced}}<span class="wb-chip wb-stt-chip--gray" title="Shrunk 30 days after done: smaller JPEG, top of the page">reduced</span>{{end}}
+                                {{if gt (len .Views) 1}}
+                                <span class="wb-ste-views" role="group" aria-label="Screen size">
+                                    {{range .Views}}<button type="button" class="wb-ste-vp{{if .On}} is-on{{end}}{{if .Failed}} is-failed{{end}}" data-src="{{.Src}}" data-vp="{{.Name}}" data-narrow="{{if .Narrow}}1{{end}}" aria-pressed="{{if .On}}true{{else}}false{{end}}" data-testid="evidence.shot.vp.{{tid .Name}}" data-click="{{onCall "evPickView" "$this"}}">{{.Label}}{{if .Failed}} ✕{{end}}</button>{{end}}
+                                </span>
+                                {{end}}
+                            </div>
+                            {{if .Title}}<figcaption>{{.Title}}</figcaption>{{end}}
+                            {{if .FailLine}}<div class="wb-ste-fail wb-ste-mono">{{.FailLine}}</div>{{end}}
+                        </figure>
+                        {{end}}
+                    </div>
+                    {{end}}
+                    {{if .Other}}
+                    <details class="wb-ste-other" data-testid="evidence.shots.other">
+                        <summary class="wb-stt-muted">{{range $i, $o := .Other}}{{if $i}}; {{end}}{{len $o.Steps}} other {{if eq (len $o.Steps) 1}}step{{else}}steps{{end}} in {{$o.Session}}{{end}} prove no criterion</summary>
+                        {{range .Other}}<p class="wb-stt-note">{{.Session}}: {{.StepsText}}</p>{{end}}
+                        <p class="wb-stt-note wb-stt-muted">Add <code>proves: [AC…]</code> to a step to tag its shot.</p>
+                    </details>
+                    {{end}}
+                    {{if .Shots}}<p class="wb-stt-note wb-stt-muted">Shown in place from the run folders; nothing is copied into the issue. Click a shot for the full page. Mockups stay on the Station tab.</p>{{end}}
+                </div>
+            </section>
+
+            {{if .Stills}}
+            <section class="wb-panel" aria-labelledby="ev-stills-h" data-testid="evidence.stills">
+                <div class="wb-panel-head">
+                    <h2 class="wb-panel-h" id="ev-stills-h">Stills · {{len .Stills}}</h2>
+                    <span class="wb-stt-muted wb-ste-small wb-ste-mono">{{.StillsDir}}</span>
+                </div>
+                <div class="wb-panel-body">
+                    <div class="wb-ste-shots">
+                        {{range $i, $s := .Stills}}
+                        <figure class="wb-ste-shot" data-testid="evidence.still.{{$i}}">
+                            {{if .Src}}<a href="{{.Src}}" target="_blank" rel="noopener" class="wb-ste-shot-link" aria-label="Open the full still {{.Name}}"><img class="wb-ste-shot-img" src="{{.Src}}" alt="Still {{.Name}}" loading="lazy"></a>{{else}}<div class="wb-ste-shot-none">{{.Name}} is outside the project folder</div>{{end}}
+                            <div class="wb-ste-tags">{{if .Step}}<span class="wb-chip wb-stt-chip--gray wb-ste-mono">{{.Step}}</span>{{end}}</div>
+                            <figcaption class="wb-ste-mono">{{.Name}}</figcaption>
+                        </figure>
+                        {{end}}
+                    </div>
+                    <p class="wb-stt-note wb-stt-muted">Saved by <code>issue-cli evidence add</code>; a click opens the full still.</p>
+                </div>
+            </section>
+            {{end}}
+
+            {{if .Files}}
+            <section class="wb-panel" aria-labelledby="ev-files-h" data-testid="evidence.files">
+                <div class="wb-panel-head">
+                    <h2 class="wb-panel-h" id="ev-files-h">Files · {{len .Files}}</h2>
+                    <span class="wb-stt-muted wb-ste-small wb-ste-mono">{{.StillsDir}}</span>
+                </div>
+                <div class="wb-ste-table-wrap">
+                    <table class="wb-ste-table">
+                        <thead><tr><th scope="col">File</th><th scope="col">Size</th><th scope="col">Link</th></tr></thead>
+                        <tbody>
+                            {{range $i, $f := .Files}}
+                            <tr data-testid="evidence.file.{{$i}}">
+                                <td>{{if .Step}}<span class="wb-chip wb-stt-chip--gray wb-ste-mono">{{.Step}}</span> {{end}}<span class="wb-ste-mono">{{.Name}}</span></td>
+                                <td class="wb-ste-mono wb-stt-muted">{{.Size}}</td>
+                                <td>{{if .Src}}<a href="{{.Src}}" target="_blank" rel="noopener" aria-label="Open {{.Name}}">Open</a>{{else}}<span class="wb-stt-muted">outside the project folder</span>{{end}}</td>
+                            </tr>
+                            {{end}}
+                        </tbody>
+                    </table>
+                </div>
+                <p class="wb-stt-note wb-stt-muted wb-ste-pad">Saved by <code>issue-cli evidence add</code>; a text file opens as text, anything else downloads.</p>
+            </section>
+            {{end}}
+
+            <section class="wb-panel" aria-labelledby="ev-crit-h" data-testid="evidence.criteria">
+                <div class="wb-panel-head">
+                    <h2 class="wb-panel-h" id="ev-crit-h">{{if .Unlinked}}Criteria{{else}}Criteria → proof{{end}}</h2>
+                    {{if $.EvidenceLabel.Text}}<span class="wb-chip wb-stt-chip--{{$.EvidenceLabel.Class}}">{{$.EvidenceLabel.Text}}</span>{{end}}
+                </div>
+                {{if not .Criteria}}
+                <div class="wb-panel-body"><p class="wb-stt-note wb-stt-muted">This issue has no Acceptance Criteria checkboxes.</p></div>
+                {{else}}
+                {{if .Unlinked}}<p class="wb-stt-note wb-stt-muted wb-ste-pad">The proof gate doesn't cover this issue, so nothing asked for links. Each box shows only whether it was ticked; no link is guessed.</p>{{end}}
+                <div class="wb-ste-table-wrap">
+                    <table class="wb-ste-table">
+                        <thead><tr><th scope="col">Criterion</th><th scope="col">{{if .Unlinked}}Proof{{else}}Links, where they came from, and the engine's check{{end}}</th><th scope="col">State</th></tr></thead>
+                        <tbody>
+                            {{range .Criteria}}
+                            <tr class="{{if and (not .Proven) (not $.Evidence.Unlinked)}}is-short{{end}}" data-testid="evidence.criterion.{{tid .ID}}">
+                                <td><span class="wb-ste-mono wb-stt-muted">{{.ID}}</span> {{if .Visual}}<span class="wb-chip wb-stt-chip--gray wb-ste-xs">visual</span> {{end}}{{.Text}}</td>
+                                <td class="wb-ste-links">
+                                    {{range .Links}}<span class="wb-ste-link" data-testid="evidence.link"><span class="wb-ste-kind">{{.Kind}}</span>{{.Ref}} <span class="wb-ste-src">{{.Source}}</span> <span class="wb-ste-state wb-ste-{{.Class}}">{{.State}}</span></span>{{if .Changed}}<span class="wb-chip wb-stt-chip--gray wb-ste-xs">criterion text changed since linked</span>{{end}}{{end}}
+                                    {{if not .Links}}<span class="wb-stt-muted wb-ste-small">no link</span>{{end}}
+                                    {{range .Fixes}}<div class="wb-ste-fix wb-ste-mono">→ {{.}}</div>{{end}}
+                                </td>
+                                <td>{{if .Proven}}<span class="wb-chip wb-stt-chip--green">proven</span>{{else if $.Evidence.Unlinked}}<span class="wb-chip wb-stt-chip--gray">{{if .Checked}}ticked{{else}}open{{end}} · no link</span>{{else}}<span class="wb-chip wb-stt-chip--amber">unproven</span>{{end}}</td>
+                            </tr>
+                            {{end}}
+                        </tbody>
+                    </table>
+                </div>
+                {{end}}
+                {{if or .Strays .Ways}}
+                <div class="wb-panel-body wb-ste-foot">
+                    {{range .Strays}}<div data-testid="evidence.strays"><span class="wb-chip wb-stt-chip--red">Unknown criterion {{.ID}}</span> <span class="wb-stt-muted">{{.Link}}</span></div>{{end}}
+                    {{if .Ways}}<details><summary class="wb-stt-muted">Ways to prove an unproven criterion (shown for {{.WaysFor}})</summary><ul class="wb-ste-ways">{{range .Ways}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
+                </div>
+                {{end}}
+            </section>
+
+            <section class="wb-panel" aria-labelledby="ev-chg-h" data-testid="evidence.change">
+                {{with .Change}}
+                <div class="wb-panel-head">
+                    <h2 class="wb-panel-h" id="ev-chg-h">Change{{if .Commits}} · {{len .Commits}} {{if eq (len .Commits) 1}}commit{{else}}commits{{end}}, {{.Files}} files, <span class="wb-ste-add">+{{.Add}}</span> <span class="wb-ste-del">−{{.Del}}</span>{{end}}</h2>
+                    {{if .Range}}<span class="wb-stt-muted wb-ste-small">first-parent on <span class="wb-ste-mono">{{.Range}}</span>{{if .Merges}} · {{.Merges}} {{if eq .Merges 1}}merge{{else}}merges{{end}} from main not counted{{end}}</span>{{end}}
+                </div>
+                <div class="wb-panel-body">
+                    {{if .Unreadable}}<p class="wb-stt-note wb-stt-muted">{{.Unreadable}}</p>{{end}}
+                    {{if .Commits}}
+                    <div class="wb-ste-commits">
+                        {{range .Commits}}<div><span class="wb-ste-mono wb-ste-sha">{{.SHA}}</span> <span class="wb-stt-muted wb-ste-mono">{{.When}}</span> {{.Subject}} <span class="wb-stt-muted">· {{.Files}} {{if eq .Files 1}}file{{else}}files{{end}}</span></div>{{end}}
+                    </div>
+                    <div class="wb-ste-areas" role="table" aria-label="Files by area">
+                        <div role="row" class="wb-ste-area wb-ste-area-head"><span role="columnheader">Area</span><span role="columnheader">Files</span><span role="columnheader">Lines</span><span role="columnheader" aria-label="Share of added lines"></span></div>
+                        {{range .Areas}}<div role="row" class="wb-ste-area" data-testid="evidence.change.area"><span role="cell" class="wb-ste-mono">{{.Name}}</span><span role="cell">{{.Files}}</span><span role="cell" class="wb-ste-mono"><span class="wb-ste-add">+{{.Add}}</span> <span class="wb-ste-del">−{{.Del}}</span></span><span role="cell"><span class="wb-ste-bar" style="width: {{.Pct}}%"></span></span></div>{{end}}
+                    </div>
+                    {{if .TestAdd}}<p class="wb-stt-note wb-stt-muted">Of the added lines, {{.TestAdd}} are in test files.</p>{{end}}
+                    {{end}}
+                </div>
+                {{end}}
+            </section>
+        </div>
+
+        <aside class="wb-stt-side wb-ste-side" aria-label="Verdict and checks">
+            <section class="wb-panel" aria-labelledby="ev-ver-h" data-testid="evidence.verdict">
+                {{with .Verdict}}
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="ev-ver-h">Verdict</h2><span class="wb-chip wb-stt-chip--gray" >{{.Status}}</span></div>
+                <div class="wb-panel-body wb-ste-verdict">
+                    {{if $.EvidenceLabel.Text}}
+                    <div><span class="wb-ste-big wb-ste-{{$.EvidenceLabel.Class}}">{{if $.Evidence.Unlinked}}{{$.Evidence.Ticked}}{{else}}{{$.Evidence.Proven}} / {{$.Evidence.Total}}{{end}}</span> {{if $.Evidence.Unlinked}}ticked, 0 linked{{else}}criteria proven{{end}}</div>
+                    {{end}}
+                    {{if $.Evidence.Unlinked}}<div class="wb-stt-muted">Not covered by the proof gate: links are shown, not required.</div>{{end}}
+                    {{if .Short}}<div class="wb-ste-amber">Short: {{.Short}}.{{if $.Evidence.Required}} testing → human-testing is refused until each has a passing link.{{end}}</div>{{end}}
+                    {{if .Merge}}<div>Merged <span class="wb-ste-mono">{{.Merge}}</span>, {{.MergeAt}}{{if .CI}} · <span class="wb-ste-{{.CIClass}}">{{.CI}}</span>{{end}}</div>
+                    {{else if .Head}}<div>Not merged · branch head <span class="wb-ste-mono">{{.Head}}</span></div>{{end}}
+                    {{if .HasTests}}
+                    <div><span class="wb-chip wb-stt-chip--gray">tests:</span> {{.TestsAt}}{{if .Tests}}: {{.Tests}}{{end}}
+                        {{if .TestsAfter}}<span class="wb-stt-muted">After the last code commit{{if .LastChangeSHA}} (<span class="wb-ste-mono">{{.LastChangeSHA}}</span>, {{.LastChangeAt}}){{end}}.</span>
+                        {{else}}<span class="wb-ste-amber">Before the last code commit (<span class="wb-ste-mono">{{.LastChangeSHA}}</span>, {{.LastChangeAt}}).</span>{{end}}
+                    </div>
+                    {{else if not $.Evidence.NotStarted}}<div><span class="wb-chip wb-stt-chip--gray">tests:</span> <span class="wb-ste-amber">none yet</span></div>{{end}}
+                    {{if .FromDispatch}}<div>{{.FromDispatch}}{{if .Waiting}} · {{.Waiting}} waiting on you{{end}} · <a href="{{$.Prefix}}/issue/{{$.Slug}}?tab=timeline">Timeline</a></div>{{end}}
+                </div>
+                {{end}}
+            </section>
+
+            <section class="wb-panel" aria-labelledby="ev-pt-h" data-testid="evidence.playtest">
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="ev-pt-h">Playtest, per step</h2>{{if .Judged}}<span class="wb-chip wb-stt-chip--blue">{{.Judged}}</span>{{end}}</div>
+                <div class="wb-panel-body">
+                    {{with .RunPlaytest}}<div class="wb-ste-run" data-playtest>
+                        <p class="wb-stt-note">Your playtest is due: <code>{{$.Evidence.PlaytestCommand}}</code></p>
+                        <button type="button" class="wb-btn wb-btn--youshadow" data-run-playtest="{{.}}" data-testid="evidence.playtest.run">▶ Run playtest</button>
+                        <div class="wb-stt-note wb-site-msg playtest-result" role="status" aria-live="polite" data-playtest-result data-testid="evidence.playtest.result" hidden></div>
+                        <button type="button" class="wb-btn wb-btn--youshadow" data-playtest-tick data-testid="evidence.playtest.tick" hidden>Tick passed boxes</button>
+                        <p class="wb-stt-note wb-site-msg playtest-note" data-playtest-note hidden></p>
+                    </div>{{end}}
+                    {{if .Steps}}
+                    <div class="wb-ste-steps" role="table" aria-label="Playtest per step">
+                        <div role="row" class="wb-ste-steps-row wb-ste-steps-head"><span role="columnheader">Step</span><span role="columnheader">Machine</span><span role="columnheader">You</span></div>
+                        {{range .Steps}}<div role="row" class="wb-ste-steps-row" data-testid="evidence.playtest.step.{{tid .ID}}" title="{{.Session}}: {{.Title}}"><span role="cell" class="wb-ste-mono">{{.ID}}</span><span role="cell">{{if eq .MachineCls "muted" "amber"}}<span class="{{if eq .MachineCls "amber"}}wb-ste-amber{{else}}wb-stt-muted{{end}}">{{.Machine}}</span>{{else}}<span class="wb-chip wb-stt-chip--{{.MachineCls}}">{{.Machine}}</span>{{end}}{{if .Screens}}<span class="wb-ste-screens wb-stt-muted">{{.Screens}}</span>{{end}}</span><span role="cell" class="wb-ste-{{.YouCls}} wb-ste-small">{{.You}}</span></div>{{end}}
+                    </div>
+                    {{range .Words}}<p class="wb-stt-note">{{.Step}}, {{.At}}: <q>{{.Text}}</q> <span class="wb-stt-muted">({{.Source}})</span></p>{{end}}
+                    <p class="wb-stt-note wb-stt-muted">Machine: the latest auto run of each session, and the screens it ran at. You: the latest judge run, else an <code>approval:</code> or <code>playtest:</code> comment naming the step.</p>
+                    {{else}}<p class="wb-stt-note wb-stt-muted">No playtest session ran for this issue.</p>{{end}}
+                </div>
+            </section>
+
+            <section class="wb-panel" aria-labelledby="ev-key-h" data-testid="evidence.key">
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="ev-key-h">How links are checked</h2></div>
+                <div class="wb-panel-body wb-ste-small">
+                    <div><b>test</b> <span class="wb-stt-muted">is in a test file on the branch, and a tests: comment came after the last code commit (docs-only commits don't count); else</span> <span class="wb-ste-st">stale</span></div>
+                    <div><b>step</b> <span class="wb-stt-muted">passed in the latest run; else</span> <span class="wb-ste-st">not run</span> <span class="wb-stt-muted">or</span> <span class="wb-ste-bad">failed</span></div>
+                    <div><b>commit</b> <span class="wb-stt-muted">is on the branch or its merge</span></div>
+                    <div><b>value</b> <span class="wb-stt-muted">shown as written, marked reported</span></div>
+                </div>
+            </section>
+
+            <section class="wb-panel" aria-labelledby="ev-watch-h" data-testid="evidence.watch">
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="ev-watch-h">Watch</h2><span class="wb-chip wb-stt-chip--gray">{{len .Watch}} risk: {{if eq (len .Watch) 1}}comment{{else}}comments{{end}}</span></div>
+                <div class="wb-panel-body wb-ste-small">
+                    {{range .Watch}}<div>{{if .None}}<span class="wb-stt-muted">None, posted {{.At}}.</span>{{else}}{{.Text}} <span class="wb-stt-muted">· {{.At}}</span>{{end}}</div>{{end}}
+                    {{if not .Watch}}<p class="wb-stt-note wb-stt-muted">No <code>risk:</code> comment. Shipping asks for one on issues the proof gate covers.</p>{{end}}
+                </div>
+            </section>
+
+            <section class="wb-panel" aria-labelledby="ev-stale-h" data-testid="evidence.stale">
+                <div class="wb-panel-head"><h2 class="wb-panel-h" id="ev-stale-h">Stale text in the body</h2><span class="wb-chip {{if .Stale}}wb-stt-chip--amber{{else}}wb-stt-chip--gray{{end}}">{{len .Stale}}</span></div>
+                <div class="wb-panel-body wb-ste-small">
+                    {{range .Stale}}
+                    <div class="wb-ste-stale" data-testid="evidence.stale.line">
+                        <span class="wb-stt-muted wb-ste-xs-text">{{.Section}}</span>
+                        <span><q>{{.Text}}</q></span>
+                        {{if .Answer}}<span>Likely answered by <a href="{{$.Prefix}}/issue/{{$.Slug}}#{{if eq .Anchor "decisions"}}decisions{{else}}body-{{.Anchor}}{{end}}">{{.Answer}}</a>{{if .Quote}}: <q>{{.Quote}}</q>{{end}}</span>{{else}}<span class="wb-stt-muted">No decision matches</span>{{end}}
+                    </div>
+                    {{end}}
+                    {{if not .Stale}}<p class="wb-stt-note wb-stt-muted">{{if .StaleRun}}No Open, pending or TBD lines left.{{else}}Checked once the issue is past design.{{end}}</p>{{end}}
+                    {{if .Stale}}<p class="wb-stt-note wb-stt-muted">Lines under an Open questions heading, or saying Open question, pending or TBD, past design. The match is the decision or clarification sharing the most words.</p>{{end}}
+                </div>
+            </section>
+        </aside>
+    </div>
+</div>
+<script nonce="{{cspNonce}}">
+function evPickView(btn) {
+    var fig = btn.closest('.wb-ste-shot');
+    fig.querySelectorAll('.wb-ste-vp').forEach(function(b) { b.classList.remove('is-on'); b.setAttribute('aria-pressed', 'false'); });
+    btn.classList.add('is-on');
+    btn.setAttribute('aria-pressed', 'true');
+    var img = fig.querySelector('.wb-ste-shot-img'), link = fig.querySelector('.wb-ste-shot-link');
+    if (img && btn.dataset.src) { img.src = btn.dataset.src; link.href = btn.dataset.src; }
+    if (img) img.classList.toggle('is-narrow', btn.dataset.narrow === '1');
+}
+(function() {
+    // On a phone the large shot opens at the narrowest screen.
+    if (window.innerWidth >= 720) return;
+    var fig = document.querySelector('.wb-ste-shot.is-large');
+    if (!fig) return;
+    var btns = fig.querySelectorAll('.wb-ste-vp');
+    if (btns.length > 1) evPickView(btns[btns.length - 1]);
+})();
+</script>
+{{end}}
+{{end}}

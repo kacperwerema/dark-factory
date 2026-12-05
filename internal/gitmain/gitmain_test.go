@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -85,5 +86,50 @@ func TestHasRemote(t *testing.T) {
 	git(t, dir, "remote", "add", "origin", "https://example.invalid/x.git")
 	if has, err := HasRemote(dir); err != nil || !has {
 		t.Errorf("repo with origin: HasRemote = %v, %v; want true, nil", has, err)
+	}
+}
+
+// TestContainsAllAgreesWithContains: the set read in one call answers as
+// git does per commit, short SHAs and unknown ones included, and Heads
+// names each branch under the prefix with its head.
+func TestContainsAllAgreesWithContains(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	repo := t.TempDir()
+	commit := func(msg string) string {
+		git(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg)
+		sha, err := Git(repo, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	first := commit("first")
+	second := commit("second")
+	git(t, repo, "checkout", "-q", "-b", "work/cli/a")
+	ahead := commit("ahead")
+	git(t, repo, "branch", "work/b", first)
+	git(t, repo, "branch", "other", first)
+
+	one, all := Contains(repo, "main"), ContainsAll(repo, "main")
+	for _, sha := range []string{first, second, ahead, strings.ToUpper(first), first[:8], ahead[:8], strings.Repeat("0", 40), "", "no-such"} {
+		if got, want := all(sha), one(sha); got != want {
+			t.Errorf("ContainsAll(%q) = %v, Contains says %v", sha, got, want)
+		}
+	}
+	if !all(first) || all(ahead) {
+		t.Errorf("main holds first=%v ahead=%v, want true and false", all(first), all(ahead))
+	}
+	if ContainsAll(repo, "no-branch")(first) {
+		t.Error("a branch that doesn't exist holds nothing")
+	}
+	heads := Heads(repo, "work/")
+	if len(heads) != 2 || heads["cli/a"] != ahead || heads["b"] != first {
+		t.Errorf("Heads = %v, want cli/a at %s and b at %s", heads, ahead, first)
+	}
+	if got := Heads(t.TempDir(), "work/"); len(got) != 0 {
+		t.Errorf("no repository: %v", got)
 	}
 }

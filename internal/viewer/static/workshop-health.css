@@ -174,7 +174,7 @@
   .wb-look-grid { grid-template-columns: 1fr; }
   .wb-refactor { margin-left: 0; align-items: flex-start; }
 }
-/* Moved from the classic Health page: decided recommendations, the rest of lint. */
+/* Decided recommendations, the rest of lint. */
 .wb-hdecided > summary, .wb-setup-rest > summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--muted); }
 .wb-hdecided-list { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .wb-hdecided-list .wb-chip { font-size: 12px; font-weight: 700; }

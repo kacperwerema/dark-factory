@@ -1,5 +1,6 @@
 session: clilog-timeline
-issue: cli/clilog-and-stats-record-what-the-timeline-needs
+issue: ui/station-timeline-and-evidence-tabs-gaps-g77-g78
+issue_was: cli/clilog-and-stats-record-what-the-timeline-needs
 title: The clilog records each call's result without free text; the Timeline tab still reads well
 scenario: basic
 

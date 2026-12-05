@@ -95,6 +95,9 @@ func (r Route) Says() string {
 	case r.Problem != "":
 		return fmt.Sprintf("%s: no route: %s", r.Channel, r.Problem)
 	case r.Kind == RouteDirect:
+		if n := Network(r.Platform); n == Facebook || n == Instagram || n == Pinterest {
+			return fmt.Sprintf("%s: direct (%s, %s): issue-cli connector exec %s -- publish --file <mp4> --caption-file <txt> [--send] for a reel, publish --item <posts.md>#<n> [--send] for a post or carousel", r.Channel, r.Platform, r.Address, r.Address)
+		}
 		return fmt.Sprintf("%s: direct (%s, %s): issue-cli connector exec %s -- publish --file <mp4> --caption-file <txt> [--send]", r.Channel, r.Platform, r.Address, r.Address)
 	}
 	return fmt.Sprintf("%s: %s (%s): %s's agents post it through that connector (issue-cli connector exec %s)", r.Channel, r.Tool, r.Address, r.Department, r.Address)

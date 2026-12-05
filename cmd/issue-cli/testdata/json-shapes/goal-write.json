@@ -1,0 +1,22 @@
+{
+  "command": "goal write sales/weekly-funnel visits=412 signups=31 bounce=0.4",
+  "keys": {
+    ".": "object",
+    "date": "string",
+    "job": "string",
+    "merged": "bool",
+    "metrics": "array",
+    "metrics[]": "object",
+    "metrics[].date": "string",
+    "metrics[].id": "string",
+    "metrics[].value": "number",
+    "path": "string",
+    "readers": "object",
+    "readers.*": "array",
+    "readers.*[]": "string",
+    "source": "string",
+    "unread": "array",
+    "unread[]": "string",
+    "written": "string"
+  }
+}

@@ -21,7 +21,11 @@ instead of a 100-200 KB page:
   issue-cli ref                       the pages workers read most, then the rest
   issue-cli ref <page>                the outline: each heading with its first
                                       sentence and its line
-  issue-cli ref <page> <heading words>  that one section in full
+  issue-cli ref <page> <heading words>  that one section in full; when no
+                                      heading holds the words, the section
+                                      whose text holds them most often
+  issue-cli ref <page>#<anchor>       the section a docs link points at (also
+                                      <page> <anchor>, <page> '#<anchor>')
   issue-cli ref --measure [--days 7]  which pages this project's workers read
                                       (from their Claude Code transcripts on
                                       this machine) and their median first-hour
@@ -35,6 +39,7 @@ root's. Nothing is cached: the compact form is made from the page each time.
 Examples:
   issue-cli ref cli
   issue-cli ref cli transition
+  issue-cli ref docs/CLI/overview.md#checkbox-ids
   issue-cli ref docs/Workflow/proof.md "proof that waits"
   issue-cli ref --measure`,
 	Run: runRef,
@@ -78,17 +83,34 @@ func runRef(ctx *Context, args []string) error {
 		}
 		return nil
 	}
-	page, err := docref.Resolve(dir, fs.Arg(0))
+	// page#anchor, as a docs link is written, or page '#anchor'.
+	topic, anchor, _ := strings.Cut(fs.Arg(0), "#")
+	words := fs.Args()[1:]
+	if len(words) > 0 && strings.HasPrefix(words[0], "#") {
+		anchor, words = strings.TrimPrefix(words[0], "#"), words[1:]
+	}
+	if anchor != "" && len(words) > 0 {
+		return &usageError{msg: fmt.Sprintf("ref takes a #anchor or heading words, not both: issue-cli ref %s#%s", topic, anchor)}
+	}
+	page, err := docref.Resolve(dir, topic)
 	if err != nil {
 		return err
 	}
-	if fs.NArg() == 1 {
+	if anchor != "" {
+		out, err := page.Anchor(anchor)
+		if err != nil {
+			return refElsewhere(dir, page.Rel, strings.FieldsFunc(anchor, func(r rune) bool { return r == '-' }), err)
+		}
+		fmt.Fprint(w, out)
+		return nil
+	}
+	if len(words) == 0 {
 		fmt.Fprint(w, page.Outline(inject(fmt.Sprintf("issue-cli ref %s <heading words>", docref.Key(page.Rel)))))
 		return nil
 	}
-	out, err := page.Section(fs.Args()[1:])
+	out, err := page.Section(words)
 	if err != nil {
-		return refElsewhere(dir, page.Rel, fs.Args()[1:], err)
+		return refElsewhere(dir, page.Rel, words, err)
 	}
 	fmt.Fprint(w, out)
 	return nil
@@ -146,7 +168,8 @@ func refMeasure(ctx *Context, days int) error {
 	return nil
 }
 
-// refElsewhere adds to a missed section the other pages whose heading holds
+// refElsewhere adds to a missed section (no heading and no text on the page
+// holds the words) the other pages whose heading holds
 // the words ("ref testing catalog" names "ref cli catalog", the
 // workflow catalog-check section), up to three, so the guess lands on the
 // real page. err comes back unchanged when no other page has one.
@@ -160,7 +183,7 @@ func refElsewhere(dir, rel string, words []string, err error) error {
 		if lerr != nil {
 			continue
 		}
-		sec, serr := p.Section(words)
+		sec, serr := p.HeadingSection(words)
 		if serr != nil {
 			continue
 		}

@@ -367,7 +367,7 @@ func TestProveListFlagsJudgementOverTest(t *testing.T) {
 	if err := runProve(ctx, []string{"cli/sample", "--list"}); err != nil {
 		t.Fatalf("prove --list: %v", err)
 	}
-	want := "Warning: AC1 is the owner's only because judgement step TP4 (session looks) lists it, while test TestX"
+	want := "⚠ AC1 is the owner's only because judgement step TP4 (session looks) lists it, while test TestX"
 	assertContains(t, stdout.String(), want)
 	assertContains(t, stdout.String(), "drop AC1 from that step's proves:")
 
@@ -442,4 +442,50 @@ func TestProveStepFromAnotherIssuesSessionRefuses(t *testing.T) {
 			t.Errorf("prove --step %s: %v", step, err)
 		}
 	}
+}
+
+// TestProveAfterInstallValueLeavesTheBoxOpen: prove --value "after install:
+// …" passes the gate but leaves the box open, so an uncheck isn't undone;
+// the lead's "tests: after install of <version>: AC1 pass" comment ticks it.
+func TestProveAfterInstallValueLeavesTheBoxOpen(t *testing.T) {
+	proj, issuePath, _ := makeProofFixture(t, "2026-10-23")
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample", "AC1", "--value", "after install: issue-cli check-script cli/sample --yes"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample", "AC2", "--value", "glows at 2px"}); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout.String()
+	assertContains(t, out, "AC1 [ ] proven")
+	assertContains(t, out, `box stays open: after install: the box ticks on the lead's comment "tests: after install of <version>: AC1 pass"`)
+	assertContains(t, readFile(t, issuePath), "- [ ] The count shows on the card")
+	assertContains(t, readFile(t, issuePath), "- [x] The card glows (visual)")
+
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runTransition(ctx, []string{"cli/sample", "--to", "human-testing"}); err != nil {
+		t.Fatalf("the gate held on an after-install value: %v", err)
+	}
+	assertContains(t, readFile(t, issuePath), "- [ ] The count shows on the card")
+
+	if err := tracker.AddComment(issuePath, 0, "tests: after install of v0.66.0: AC1 window open", "cli"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, stdout.String(), "window open since")
+	assertContains(t, readFile(t, issuePath), "- [ ] The count shows on the card")
+
+	if err := tracker.AddComment(issuePath, 0, "tests: after install of v0.66.0: AC1 pass", "cli"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, stdout.String(), "✓ Ticked AC1 (proven)")
+	assertContains(t, readFile(t, issuePath), "- [x] The count shows on the card")
 }

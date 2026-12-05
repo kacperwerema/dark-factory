@@ -31,7 +31,8 @@ and only once it is committed: a line in a message you haven't committed
 yet reads as missing here. Before the commit, record it with
 issue-cli workflow catalog-na <id>[,<id>...] <why>: it counts while the
 change is uncommitted, and the commit-msg hook writes it into the commit.
-An entry the branch bumps needs no line; Catalog: <id> naming it is read
+An entry the branch bumps, or one already past the last release on the
+base (✓ already at the next release), needs no line; Catalog: <id> naming it is read
 too, and fails when the entry isn't bumped. One without an entry id, or naming an entry the catalog lacks, fails the
 check. Files the branch has only because it merged main aren't asked about.
 On a release/vX.Y branch only the commits after its newest vX.Y.Z or
@@ -267,6 +268,8 @@ func printCatalogCheck(w io.Writer, rep *workflowupgrade.CheckReport) {
 		switch e.State {
 		case "bumped":
 			fmt.Fprintf(w, "✓ catalog %s: bumped to %s (newer than %s)\n", e.ID, e.Version, rep.LastRelease)
+		case "ahead":
+			fmt.Fprintf(w, "✓ catalog %s: already at the next release (%s, newer than %s; this branch doesn't bump it)\n", e.ID, e.Version, rep.LastRelease)
 		case "n/a":
 			fmt.Fprintf(w, "✓ catalog %s: marked n/a: %s\n", e.ID, e.Why)
 		default:
@@ -295,7 +298,7 @@ func printCatalogCheck(w io.Writer, rep *workflowupgrade.CheckReport) {
 		}
 	}
 	if staleEntries+staleTemplates+len(rep.BadTrailers)+len(rep.Problems) == 0 {
-		fmt.Fprintf(w, "catalog-check ok: %d entries and %d templates touched, all bumped or marked n/a\n", len(rep.Entries), len(rep.Templates))
+		fmt.Fprintf(w, "catalog-check ok: %d entries and %d templates touched, all bumped, already at the next release or marked n/a\n", len(rep.Entries), len(rep.Templates))
 		return
 	}
 

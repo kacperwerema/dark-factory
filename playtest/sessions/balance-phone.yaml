@@ -1,5 +1,6 @@
 session: balance-phone
-issue: ui/workbench-balance-board-from-typed-balance-comments
+issue: ui/remove-the-classic-decisions-updates-health-stats-retros-docs-and-systems-pages-classic1
+issue_was: ui/workbench-balance-board-from-typed-balance-comments
 title: Balance board at phone width
 scenario: workbench
 

@@ -1,7 +1,6 @@
 package viewer
 
 import (
-	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -20,20 +19,10 @@ func TestProjectPagesRenderSidebar(t *testing.T) {
 	defer ts.Close()
 
 	pages := map[string]string{
-		"/?classic=1":                     "list",
-		"/board?classic=1":                "board",
-		"/workboard?classic=1":            "workboard",
-		"/graph":                          "graph",
-		"/canvas":                         "canvas",
-		"/agents?classic=1":               "agents",
-		"/docs?classic=1":                 "docs",
-		"/docs/getting-started?classic=1": "docs",
-		"/retros?classic=1":               "retros",
-		"/stats?classic=1":                "stats",
-		"/github":                         "github",
-		"/decisions?classic=1":            "decisions",
-		"/balance":                        "",
-		"/issue/bug-in-login?classic=1":   "",
+		"/graph":   "graph",
+		"/canvas":  "canvas",
+		"/github":  "github",
+		"/balance": "",
 	}
 	for path, active := range pages {
 		code, html := getBody(t, ts.URL+"/p/test-project"+path)
@@ -100,61 +89,15 @@ func TestSidebarNav(t *testing.T) {
 	if got := keys(nav.Main); got != "status,lead,systems,codemap,hall,list,decisions,updates,docs" {
 		t.Errorf("main = %s (Status first; Balance needs workbench.balance)", got)
 	}
-	if got := keys(nav.More); got != "board,workboard,graph,canvas,agents,retros,stats" {
+	if got := keys(nav.More); got != "graph,canvas,agents,retros,stats" {
 		t.Errorf("more = %s (GitHub needs supports_github)", got)
 	}
 	if !nav.MoreActive {
 		t.Error("More should start open on a view inside it")
 	}
-	if nav.CreateInPage || nav.Systems != nil {
-		t.Error("graph has no create modal and no systems panel")
-	}
 	for _, it := range nav.More {
 		if it.Key == "agents" && (it.Note != "1 running" || !it.Live) {
 			t.Errorf("agents note = %q live=%v", it.Note, it.Live)
-		}
-	}
-
-	board := srv.sidebarNav("/p/test-project", "board")
-	if !board.MoreActive || !board.CreateInPage || board.Legend {
-		t.Error("classic board: under an open More, create modal in page, no legend")
-	}
-	var systems []string
-	for _, s := range board.Systems {
-		systems = append(systems, s.Name+"="+s.Href)
-	}
-	if got := strings.Join(systems, " "); got != "Auth=/p/test-project/board?classic=1&system=Auth UI=/p/test-project/board?classic=1&system=UI" {
-		t.Errorf("board systems = %s", got)
-	}
-
-	wb := srv.sidebarNav("/p/test-project", "workboard")
-	if !wb.MoreActive || wb.CreateInPage || !wb.Legend {
-		t.Error("workboard: under an open More, New issue links to the list, card legend shown")
-	}
-	if len(wb.Systems) == 0 || wb.Systems[0].Href != "/p/test-project/workboard?classic=1&system=Auth" {
-		t.Errorf("workboard systems link the workboard: %+v", wb.Systems)
-	}
-
-	sys := srv.sidebarNav("/p/test-project", "systems/UI")
-	var entry NavItem
-	for _, it := range sys.Main {
-		if it.Key == "systems" {
-			entry = it
-		}
-	}
-	if !entry.Active || entry.Note == "" {
-		t.Errorf("systems entry = %+v, want active with a system count", entry)
-	}
-	var rows []string
-	for _, s := range sys.Systems {
-		rows = append(rows, fmt.Sprintf("%s=%s:%v", s.Name, s.Href, s.Active))
-	}
-	// The test project shares the repo's workflow.yaml, whose workbench.systems
-	// adds configured systems and the UI › Workbench family.
-	got := strings.Join(rows, " ")
-	for _, want := range []string{"Auth=/p/test-project/systems/Auth:false UI=/p/test-project/systems/UI:true Workbench=/p/test-project/systems/UI/Workbench:false"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("systems panel = %s, want %s", got, want)
 		}
 	}
 

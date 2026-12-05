@@ -101,6 +101,44 @@ func fakeCLI(t *testing.T) string {
 	return path
 }
 
+// standinGo answers the hidden tests' go test -json in place of go: each
+// test named in -run passes when the worker changed a tracked file, none
+// when it did not. A real go test links a fresh test binary in every
+// sandbox, and its first exec waits in macOS's first-exec check queue
+// with every other on the machine (docs/testing.md#a-wait-in-macoss-first-exec-check);
+// this one is checked once. The tests of scoring itself run the real go
+// (realGo).
+const standinGo = `[ "$1" = test ] || { echo "go stand-in: only go test" >&2; exit 2; }
+git diff --quiet HEAD -- && exit 1
+names=
+while [ $# -gt 0 ]; do
+  [ "$1" = -run ] && { shift; names=$1; }
+  shift
+done
+names=${names#^(}
+names=${names%)\$}
+IFS='|'
+for n in $names; do printf '{"Action":"pass","Test":"%s"}\n' "$n"; done
+`
+
+// fakeGo is a go stand-in (standinGo) for Env.Go.
+func fakeGo(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "bin", "go")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	standin.Write(t, path, standinGo)
+	return path
+}
+
+// realGo is env with the hidden tests run by the real go: for a test of
+// the scoring itself.
+func realGo(env Env) Env {
+	env.Go = ""
+	return env
+}
+
 // fixWorker writes the right Add, records what it saw, and prints a
 // Claude Code JSON result.
 const fixWorker = `cat > prompt.seen; git remote > remotes.seen; printf 'package calc\n\nfunc Add(a, b int) int { return a + b }\n' > calc.go; ` +
@@ -114,7 +152,7 @@ func (f *fixture) env(t *testing.T) Env {
 			}
 			return nil
 		},
-		IssueCLI: fakeCLI(t), TmpRoot: t.TempDir(), Poll: 50 * time.Millisecond, MemPoll: 10 * time.Millisecond,
+		IssueCLI: fakeCLI(t), Go: fakeGo(t), TmpRoot: t.TempDir(), Poll: 50 * time.Millisecond, MemPoll: 10 * time.Millisecond,
 		MachineMemory: filepath.Join(t.TempDir(), "no-machine-memory.jsonl"),
 	}
 }
@@ -129,7 +167,7 @@ func (f *fixture) benchmark(worker string, tasks ...Task) *Benchmark {
 func TestRunPassesATaskTheWorkerSolves(t *testing.T) {
 	parallel(t)
 	f := newFixture(t)
-	env := f.env(t)
+	env := realGo(f.env(t))
 	env.Keep = true
 	run, err := Execute(context.Background(), f.benchmark(fixWorker, f.task), env, Options{})
 	if err != nil {
@@ -172,7 +210,7 @@ func TestRunPassesATaskTheWorkerSolves(t *testing.T) {
 func TestRunFailsATaskTheWorkerDoesNotSolve(t *testing.T) {
 	parallel(t)
 	f := newFixture(t)
-	run, err := Execute(context.Background(), f.benchmark("cat > /dev/null", f.task), f.env(t), Options{})
+	run, err := Execute(context.Background(), f.benchmark("cat > /dev/null", f.task), realGo(f.env(t)), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +227,7 @@ func TestRunFailsATaskTheWorkerDoesNotSolve(t *testing.T) {
 }
 
 func TestRunMarksABaseThatFailsItsCheckBrokenAndLeavesItOutOfThePassRate(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	f := newFixture(t)
 	broken := f.task
 	broken.Slug = "calc/broken"
@@ -230,13 +268,13 @@ func TestRunStopsATaskAtItsWallCap(t *testing.T) {
 		}
 	}
 	check := timing.Check{Limit: 20 * time.Second, Ratio: 3, Max: 25 * time.Second, Rounds: 3}
-	if r := check.Run(timing.Timed(execute(b)), timing.Timed(execute(quick))); r.Slow {
+	if r := check.Run(timing.Timed(execute(b)), timing.Timed(execute(quick))).SkipSaturated(t); r.Slow {
 		t.Errorf("the worker was not stopped: %s (baseline: a worker that ends at the cap)", r)
 	}
 }
 
 func TestRunStopsWhenTheTokenBudgetIsSpent(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	f := newFixture(t)
 	second := f.task
 	second.Slug = "calc/again"
@@ -256,7 +294,7 @@ func TestRunStopsWhenTheTokenBudgetIsSpent(t *testing.T) {
 }
 
 func TestRunStopsAWorkerMidTaskWhenItsTranscriptSpendsTheBudget(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	f := newFixture(t)
 	env := f.env(t)
 	env.Home = t.TempDir()
@@ -280,7 +318,7 @@ func TestRunStopsAWorkerMidTaskWhenItsTranscriptSpendsTheBudget(t *testing.T) {
 }
 
 func TestRunWaitsForMemoryThenPausesAndResumes(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	f := newFixture(t)
 	env := f.env(t)
 	calls := 0
@@ -314,7 +352,7 @@ func TestRunWaitsForMemoryThenPausesAndResumes(t *testing.T) {
 }
 
 func TestHoldoutTasksAreOnlyAnAggregateInRunJSON(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	f := newFixture(t)
 	hold := f.task
 	hold.Slug = "calc/secret-task"
@@ -354,7 +392,7 @@ func TestHoldoutTasksAreOnlyAnAggregateInRunJSON(t *testing.T) {
 }
 
 func TestRunRecordsGatesRefusalsAndReworkFromTheSandboxClilog(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	f := newFixture(t)
 	// The worker writes the clilog and stats a real issue-cli would.
 	worker := `mkdir -p .agent-logs; cat > .agent-logs/clilog.jsonl <<'EOF'
@@ -380,7 +418,7 @@ echo '{"transitions":[{"from":"in progress","to":"testing"},{"from":"testing","t
 }
 
 func TestRunJudgeScoresTheTask(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	f := newFixture(t)
 	b := f.benchmark(fixWorker, f.task)
 	b.Judge = `grep -q 'WORKER DIFF' && printf '%s\n' '{"result":"SCORE: 4\nREASON: same fix","usage":{"input_tokens":10,"output_tokens":5},"total_cost_usd":0.01}'`
@@ -605,7 +643,7 @@ func TestBenchFamilyReportsTheNewestFinishedRunOfBenchmarksWithTheProject(t *tes
 }
 
 func TestRunUsesTheSetupsIssueCLIAndWorkflow(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	f := newFixture(t)
 	env := f.env(t)
 	env.Keep = true

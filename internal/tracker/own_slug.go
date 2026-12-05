@@ -12,16 +12,19 @@ const OwnSlugEnv = "ISSUE_VIEWER_ISSUE_SLUG"
 // OwnSlugCommands are the issue-cli commands whose <slug> a dispatched
 // worker may leave out: issue-cli takes it from OwnSlugEnv, and the worker
 // briefing writes them without it (DropOwnSlug). The one list both read.
+// close and approve read the env too, but keep their slug in the briefing:
+// a briefing that names them names a lead's act, or another issue.
 var OwnSlugCommands = []string{
 	"show", "context", "checklist", "check", "uncheck", "check-add", "check-edit", "check-remove",
 	"transition", "append", "replace", "comment", "comments", "decide", "prove", "rounds",
-	"clarify", "retrospective", "start", "trace", "critique", "check-script", "update", "ship",
+	"clarify", "retrospective", "start", "trace", "critique", "check-script", "update", "ship", "set-type",
+	"set-meta", "claim", "unclaim", "done",
 }
 
 // OwnSlugPositionalCommands are the OwnSlugCommands that take positionals
-// after the slug (ids, text): for them a first word that names no issue is
+// after the slug (ids, text, a type): for them a first word that names no issue is
 // the first positional, not a slug.
-var OwnSlugPositionalCommands = []string{"check", "uncheck", "check-edit", "check-remove", "comment", "prove", "retrospective", "transition"}
+var OwnSlugPositionalCommands = []string{"check", "uncheck", "check-edit", "check-remove", "comment", "prove", "retrospective", "transition", "set-type"}
 
 // OwnSlugNote is the line under a worker briefing's first one, which names
 // the slug: the commands below leave it out.

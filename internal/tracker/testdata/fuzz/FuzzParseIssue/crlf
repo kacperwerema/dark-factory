@@ -1,0 +1,5 @@
+go test fuzz v1
+string("crlf\r\ntitle")
+string("agent\r")
+string("label\r\n")
+string("note\r\n")

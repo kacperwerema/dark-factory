@@ -1,0 +1,7 @@
+{
+  "command": "GET /project-for",
+  "keys": {
+    ".": "object",
+    "project": "string"
+  }
+}

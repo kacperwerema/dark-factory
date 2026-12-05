@@ -237,3 +237,34 @@ func TestAfterInstallNamesViewerRestart(t *testing.T) {
 		t.Errorf("docs/CLI/overview.md doesn't name viewer restart for the after-install step")
 	}
 }
+
+// AC3: paneTail is a pane's last 15 non-empty lines, indented; an empty
+// pane says so, and a pane tmux can't read says that.
+func TestPaneTailIsTheLastFifteenLines(t *testing.T) {
+	s := newViewerServer(t)
+	s.tmux(t, "new-session", "-d", "-x", "80", "-y", "40", "-s", "talk", "for i in $(seq 1 20); do echo line$i; echo; done; exec sleep 600")
+	s.tmux(t, "new-session", "-d", "-s", "quiet", "exec sleep 600")
+	pane := func(session string) string {
+		return strings.TrimSpace(s.tmux(t, "display-message", "-p", "-t", session, "#{pane_id}"))
+	}
+	talk := pane("talk")
+	var got string
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if got = paneTail(talk); strings.Contains(got, "line20") || time.Now().After(deadline) {
+			break
+		}
+	}
+	var want []string
+	for i := 6; i <= 20; i++ {
+		want = append(want, "  line"+strconv.Itoa(i))
+	}
+	if got != strings.Join(want, "\n") {
+		t.Errorf("paneTail:\n%s\nwant lines 6 to 20, indented:\n%s", got, strings.Join(want, "\n"))
+	}
+	if got := paneTail(pane("quiet")); got != "  (pane is empty)" {
+		t.Errorf("empty pane: %q", got)
+	}
+	if got := paneTail("%99999"); got != "  (pane not readable)" {
+		t.Errorf("no such pane: %q", got)
+	}
+}

@@ -123,8 +123,8 @@ type WorkflowType struct {
 }
 
 type WorkflowBoardConfig struct {
-	CardFields []string `yaml:"card_fields" desc:"Frontmatter fields shown on board cards (default: [system, labels])"`
-	Columns    []string `yaml:"columns" desc:"Ordered board column names (default: the status lifecycle)"`
+	CardFields []string `yaml:"card_fields" desc:"Frontmatter fields shown on the hall's crates (default: [system, labels])"`
+	Columns    []string `yaml:"columns" desc:"Not read: the hall draws every status in statuses: order (kept so a file that sets it loads)"`
 }
 
 // ScoringPriority maps priority values (low/medium/high/critical) to weight in points.
@@ -174,6 +174,10 @@ type LeadsConfig struct {
 	// room before the lead tick says so, again each such stretch; 0 is
 	// DefaultIdleMinutes, a negative value turns the check off.
 	IdleMinutes int `yaml:"idle_minutes,omitempty" desc:"Minutes the project may start nothing while it has room (the queue is empty, everything is held, or idle sessions hold the slots) before the lead tick wakes the lead, again each such stretch (default 60; negative turns it off)"`
+	// RotateContextTokens is the lead's context, in tokens of its last
+	// turn, above which the lead tick says to rotate; 0 is
+	// DefaultRotateContextTokens, a negative value turns the line off.
+	RotateContextTokens int64 `yaml:"rotate_context_tokens,omitempty" desc:"Tokens of context in a lead's last turn (its transcript's usage) above which the lead tick says lead context <n>k: rotate, once each time the lead crosses it (default 150000; negative turns it off)"`
 	// Tools are Claude Code tools a lean lead keeps that it otherwise
 	// starts without: one of LeadToolsOff.
 	Tools []string `yaml:"tools,omitempty" desc:"Claude Code tools this project's leads keep that they otherwise start without (Artifact, Workflow, SendFeedback, ReportFindings)"`
@@ -197,6 +201,23 @@ func (l LeadsConfig) GreenBranchWait() time.Duration {
 		return time.Duration(l.GreenBranchMinutes) * time.Minute
 	}
 	return DefaultGreenBranchMinutes * time.Minute
+}
+
+// DefaultRotateContextTokens is leads.rotate_context_tokens when unset:
+// report o-20261127-9576 measured leads at a 142k median context, each
+// wake re-reading all of it.
+const DefaultRotateContextTokens = 150_000
+
+// RotateContext is leads.rotate_context_tokens: the default when unset, 0
+// (off) when negative.
+func (l LeadsConfig) RotateContext() int64 {
+	switch {
+	case l.RotateContextTokens < 0:
+		return 0
+	case l.RotateContextTokens > 0:
+		return l.RotateContextTokens
+	}
+	return DefaultRotateContextTokens
 }
 
 // DefaultIdleMinutes is leads.idle_minutes when unset: the factory runs
@@ -250,11 +271,11 @@ type WorkflowConfig struct {
 	// ProjectActions are custom one-shot agent buttons shown on the project-level
 	// views (list, board, graph). Unlike issue actions they are not bound to a
 	// single issue, so their prompts template against project context ({{project}}) only.
-	ProjectActions []CustomAction `yaml:"project_actions,omitempty" desc:"Custom one-shot agent buttons shown on the project views (list/board/graph); prompts template with {{project}}"`
+	ProjectActions []CustomAction `yaml:"project_actions,omitempty" desc:"Custom one-shot agent buttons shown in HQ's room on the company floor and in the classic sidebar; prompts template with {{project}}"`
 	// Leads holds the brief the project lead is spawned with (`issue-cli
 	// lead spawn`). An empty prompt falls back to the built-in default.
 	Leads   LeadsConfig         `yaml:"leads,omitempty" desc:"Project lead brief: project_addendum adds to the built-in one; the prompts template with {{project}}/{{lead}}"`
-	Board   WorkflowBoardConfig `yaml:"board" desc:"Board display configuration"`
+	Board   WorkflowBoardConfig `yaml:"board" desc:"Hall crate configuration"`
 	Scoring ScoringConfig       `yaml:"scoring,omitempty" desc:"Ticket scoring policy (opt-in)"`
 	// Workbench points the workbench views at the project's own files. It is
 	// project-wide: system overlays cannot override it.
@@ -380,6 +401,11 @@ type WorkflowConfig struct {
 	// move leaves it, so the worker who continues straight on still holds the
 	// issue. A backward move (the issue handed back) still clears it.
 	KeepOwnAssignee bool `yaml:"-" json:"-"`
+	// ClaimAs is set by issue-cli, next to KeepOwnAssignee, to the name the
+	// issue's own worker claims it under: a move whose gate needs an assignee
+	// claims an unclaimed issue as it moves, as start would (claimFor). Empty
+	// for everyone else, who is refused.
+	ClaimAs string `yaml:"-" json:"-"`
 	// CheckHold and CheckDone are set by issue-cli to count red rounds
 	// (internal/redrounds): ValidateTransition asks CheckHold before it runs
 	// a check validation (CheckKey) and refuses with its error, without
@@ -495,13 +521,6 @@ func (w *WorkflowConfig) GetBoardCardFields() []string {
 		return append(append([]string(nil), defaultBoardCardFields...), "type")
 	}
 	return defaultBoardCardFields
-}
-
-func (w *WorkflowConfig) GetBoardColumns() []string {
-	if len(w.Board.Columns) > 0 {
-		return w.Board.Columns
-	}
-	return w.GetStatusOrder()
 }
 
 func stringPtr(s string) *string {

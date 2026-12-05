@@ -79,6 +79,9 @@ type Store struct {
 	// its next news, saved on each tick: a tick that dies without a word
 	// (SIGKILL) leaves it here, and the lead's next tick says it.
 	Held *HeldLines `json:"held,omitempty"`
+	// Respawns are the fresh leads the viewer started in this lead's
+	// place after its CLI exited (exit.go), newest last.
+	Respawns []Respawn `json:"respawns,omitempty"`
 }
 
 // HeldLines are the lines a tick held and had not said yet, and its pid.
@@ -406,6 +409,9 @@ type View struct {
 	// Commands are the issue-cli calls the sections point at, with
 	// --project already in them.
 	Commands Commands
+	// LastExit is the lead CLI's newest exit from its trail (LastExit),
+	// nil when none was recorded.
+	LastExit *Exit
 }
 
 // Commands are the commands a section's "+N more" line and hints name.
@@ -528,6 +534,8 @@ func render(v View, s Store, notes []Note) string {
 		}
 		writeLine(&b, fmt.Sprintf("- since %s (pid %d): %s", w.Started.Local().Format("01-02 15:04"), w.PID, w.Command))
 	}
+
+	exits(&b, v, s)
 
 	b.WriteString("\n## Tomorrow\n\n")
 	tom := v.unpinned(open(notes, KindTomorrow))

@@ -99,7 +99,7 @@ func TestCheckPrintsSetOrMissingNeverTheValue(t *testing.T) {
 func TestConfigErrorsNameTheFix(t *testing.T) {
 	setSecrets(t)
 	cases := map[string]struct{ from, to, want string }{
-		"unknown provider": {"provider: standin", "provider: strpie", `provider: "strpie" is not a registered adapter; registered: standin`},
+		"unknown provider": {"provider: standin", "provider: strpie", `provider: "strpie" is not a registered adapter; registered: przelewy24, standin`},
 		"live stand-in":    {"mode: sandbox", "mode: live", "mode: standin has no live side"},
 		"typo key":         {"invoice: record", "invoce: record", "field invoce not found"},
 		"bad invoice":      {"invoice: record", "invoice: ksef", "invoice: wants none or record"},
@@ -114,12 +114,40 @@ func TestConfigErrorsNameTheFix(t *testing.T) {
 	}
 }
 
-func TestOnlyStandinRegistered(t *testing.T) {
-	if got := payments.Registered(); !slices.Equal(got, []string{"standin"}) {
-		t.Errorf("registered adapters = %v: no real provider is built in yet (lead rule: stand-in only)", got)
+// TestRegisteredProviders: the stand-in and Przelewy24 (sandbox only); another
+// real provider is the owner's decision.
+func TestRegisteredProviders(t *testing.T) {
+	if got := payments.Registered(); !slices.Equal(got, []string{"przelewy24", "standin"}) {
+		t.Errorf("registered adapters = %v", got)
 	}
-	if code, out := runKit("providers"); code != 0 || out != "standin\n" {
+	if code, out := runKit("providers"); code != 0 || out != "przelewy24\nstandin\n" {
 		t.Errorf("providers: %d %q", code, out)
+	}
+}
+
+// TestPrzelewy24Config: check names what is wrong with a P24 config, and
+// mode: live is refused.
+func TestPrzelewy24Config(t *testing.T) {
+	setSecrets(t)
+	good := strings.NewReplacer("provider: standin", "provider: przelewy24",
+		"  webhook_secret: env:PK_TEST_WEBHOOK_SECRET", "  merchant_id: \"12345\"\n  api_key: env:PK_TEST_API_TOKEN\n  crc: env:PK_TEST_EVENTS_SECRET").
+		Replace(config("127.0.0.1:8787", "http://127.0.0.1:3000/ev"))
+	if code, out := runKit("check", "-config", writeConfig(t, good)); code != 0 || !strings.Contains(out, "ok (provider przelewy24, mode sandbox") {
+		t.Errorf("check: %d\n%s", code, out)
+	}
+	for _, c := range []struct{ from, to, want string }{
+		{"mode: sandbox", "mode: live", "mode: przelewy24 has no live side"},
+		{"  merchant_id: \"12345\"\n", "", "provider_settings.merchant_id: missing"},
+		{"  crc: env:PK_TEST_EVENTS_SECRET", "  crc: pasted-crc", "provider_settings.crc: not env:<VAR> or keychain:<service>"},
+		{"provider_settings:\n", "provider_settings:\n  recurring: blik\n", "provider_settings.recurring: blik is not built"},
+	} {
+		path := writeConfig(t, strings.Replace(good, c.from, c.to, 1))
+		if code, out := runKit("check", "-config", path); code == 0 || !strings.Contains(out, c.want) || strings.Contains(out, "pasted-crc") {
+			t.Errorf("%q: %d, want %q\n%s", c.to, code, c.want, out)
+		}
+		if code, _ := runKit("serve", "-config", path); code == 0 {
+			t.Errorf("%q: served", c.to)
+		}
 	}
 }
 

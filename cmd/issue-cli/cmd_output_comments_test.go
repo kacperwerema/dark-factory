@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,9 +78,94 @@ func TestOutputCommentsReplyRevise(t *testing.T) {
 	}
 }
 
+// output revise --append-section makes a version from the new section alone,
+// from --body, a file or stdin.
+func TestOutputReviseAppendSection(t *testing.T) {
+	asLead(t)
+	proj := outputsProject(t)
+	src := filepath.Join(t.TempDir(), "report.md")
+	mustWrite(t, src, "# Report\n\ntext\n")
+	o := addOutput(t, proj, "--issue", "seo-pass", "--title", "Report", "--kind", "report", "--file", src)
+	id := shortID(o.ID)
+	run := func(stdin string, args ...string) (string, error) {
+		ctx, out := goalsCtx(t, proj, false)
+		ctx.Stdin = strings.NewReader(stdin)
+		err := runOutput(ctx, append([]string{"revise", id}, args...))
+		return out.String(), err
+	}
+
+	s, err := run("", "--append-section", "Follow-ups", "--body", `- one\n- two`, "--note", "adds follow-ups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAll(t, s, "✓ "+id+" is at v2, back in review: Report", "?view=changes")
+	if _, err := run("uses `x` (raw \\n)\n", "--append-section", "Notes", "--body-file", "-"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, out := goalsCtx(t, proj, false)
+	if err := runOutput(ctx, []string{"show", id, "--text"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(), "# Report\n\ntext\n\n## Follow-ups\n\n- one\n- two\n\n## Notes\n\nuses `x` (raw \\n)\n")
+
+	if _, err := run("", "--append-section", "notes", "--body", "x"); err == nil || !strings.Contains(err.Error(), "already has the heading") {
+		t.Errorf("existing heading: %v", err)
+	}
+	for _, args := range [][]string{
+		{"--append-section", "New"},
+		{"--append-section", "New", "--body", "x", "--file", src},
+		{"--body", "x"},
+		{"--file", src, "--body", "x"},
+	} {
+		if _, err := run("", args...); err == nil || !strings.Contains(err.Error(), "--append-section \"<heading>\"") {
+			t.Errorf("%v: %v, want the usage", args, err)
+		}
+	}
+	if _, err := run("", "--append-section", "New", "--body", "x", "--body-file", "-"); err == nil || !strings.Contains(err.Error(), "together with --body-file") {
+		t.Errorf("--body with --body-file: %v", err)
+	}
+}
+
 func assertAll(t *testing.T, s string, wants ...string) {
 	t.Helper()
 	for _, w := range wants {
 		assertContains(t, s, w)
 	}
+}
+
+// output revise takes a --path output, by --append-section as a project
+// lead ran it (2026-11-26) and by --file: the path's file is kept as v1 and
+// the output names where it came from.
+func TestOutputRevisePathOutput(t *testing.T) {
+	asLead(t)
+	proj := outputsProject(t)
+	o := addOutput(t, proj, "--issue", "seo-pass", "--title", "Report", "--kind", "report", "--path", "docs/report.md")
+	id := shortID(o.ID)
+	run := func(args ...string) (string, error) {
+		ctx, out := goalsCtx(t, proj, false)
+		err := runOutput(ctx, args)
+		return out.String(), err
+	}
+	s, err := run("revise", id, "--append-section", "Follow-ups", "--body", "- one", "--note", "adds follow-ups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAll(t, s, "✓ "+id+" is at v2, back in review: Report", "(v1 from docs/report.md)", "?view=changes")
+	v1, err := os.ReadFile(filepath.Join(proj.Root(), "docs", "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err = run("show", id, "--text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(s, string(v1)) || !strings.HasSuffix(s, "## Follow-ups\n\n- one\n") {
+		t.Errorf("v2 = %q, want the path's file then the section", s)
+	}
+	v3 := filepath.Join(t.TempDir(), "report.md")
+	mustWrite(t, v3, "# Report v3\n")
+	if s, err = run("revise", id, "--file", v3); err != nil {
+		t.Fatal(err)
+	}
+	assertAll(t, s, "✓ "+id+" is at v3")
 }

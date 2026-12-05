@@ -228,6 +228,49 @@ func TestRunChecklistShowsIDsAndHint(t *testing.T) {
 	assertContains(t, out, "Tick done boxes by id, several at once: issue-cli check cli/sample <id> [<id>...]")
 }
 
+// A Design box's refs on the indented lines below it are listed with it, and
+// stop at the next box, a blank line or a line that isn't indented.
+func TestRunChecklistShowsTheLinesUnderABox(t *testing.T) {
+	proj, slug, issuePath := makeSimpleProject(t, "in progress")
+	body := strings.Replace(readFile(t, issuePath), "- [ ] first task\n- [ ] second task\n",
+		"- [ ] Decisions in force cited:\n  n/a sim/rules#D-1: no rule is touched.\n  Follows sim/rules#D-4: the cap stays.\n"+
+			"- [ ] second task\nplain line\n\n  indented after a blank line\n", 1)
+	if err := os.WriteFile(issuePath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := "  D1 [ ] Decisions in force cited:\n" +
+		"      n/a sim/rules#D-1: no rule is touched.\n" +
+		"      Follows sim/rules#D-4: the cap stays.\n" +
+		"  D2 [ ] second task\n"
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runChecklist(ctx, []string{slug}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, stdout.String(), want)
+	assertNotContains(t, stdout.String(), "plain line")
+	assertNotContains(t, stdout.String(), "indented after")
+
+	// The list a transition prints shows them too.
+	var b strings.Builder
+	for _, it := range collectChecklist(body, nil) {
+		printTransitionChecklistItem(&b, it)
+	}
+	assertContains(t, b.String(), want)
+
+	ctx, stdout, _ = newTestContext(proj, true)
+	if err := runChecklist(ctx, []string{slug}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, stdout.String(), `"more": "n/a sim/rules#D-1: no rule is touched.\nFollows sim/rules#D-4: the cap stays."`)
+
+	// Ticking the box leaves the lines under it alone.
+	ctx, _, _ = newTestContext(proj, false)
+	if err := runCheck(ctx, []string{slug, "D1"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, readFile(t, issuePath), "- [x] Decisions in force cited:\n  n/a sim/rules#D-1: no rule is touched.\n")
+}
+
 func TestRunChecklistDoesNotRepeatIDInText(t *testing.T) {
 	proj, slug, issuePath := makeSimpleProject(t, "in progress")
 	data, _ := os.ReadFile(issuePath)

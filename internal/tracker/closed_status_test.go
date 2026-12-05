@@ -114,6 +114,7 @@ var notIssueStatuses = map[string]string{
 	"cmd/issue-cli/cmd_decision.go|cm.Status":      "a comment's state",
 	"cmd/issue-cli/cmd_show.go|c.Status":           "a comment's state",
 	"cmd/issue-cli/cmd_comments.go|c.Status":       "a comment's state",
+	"cmd/issue-cli/open_questions.go|c.Status":     "a comment's state",
 	"internal/redrounds/redrounds.go|c.Status":     "a comment's state",
 	"internal/viewer/station.go|st.State":          "a belt step's state",
 	"internal/viewer/systems_wb.go|c.State":        "a crate's state",

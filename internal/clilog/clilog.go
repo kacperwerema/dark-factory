@@ -40,6 +40,11 @@ type Record struct {
 	// entry ids, and template/<name> for a bundled template), so a sweep
 	// can count which entries keep coming back.
 	Red []string `json:"red,omitempty"`
+	// Rule is the id of the rule that refused the call (a refused
+	// transition's workflow rule as written, "section_checkboxes_checked:
+	// Design"; ship/, check/ and postmortem/ ids for those commands' own
+	// refusals), so TopRules can count which gates refuse most.
+	Rule string `json:"rule,omitempty"`
 }
 
 // Start is when the call started; zero when TS does not parse.

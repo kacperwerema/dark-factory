@@ -1,5 +1,6 @@
 session: canvas-fold
-issue: ui/canvas-epics-folded-by-default-click-to-open-filter-by-epic
+issue: ui/remove-the-classic-issue-page-classic1
+issue_was: ui/canvas-epics-folded-by-default-click-to-open-filter-by-epic
 title: Issues canvas - lanes folded by default, click to open, filter by epic
 scenario: canvas
 

@@ -83,7 +83,7 @@ func TestRetroWbPageRenders(t *testing.T) {
 	for _, want := range []string{
 		`data-testid="retro.page"`, `data-testid="hall.tabs"`, `aria-current="page" data-testid="hall.tab.retro"`,
 		`href="/p/test-project/decisions" data-testid="hall.tab.decisions"`, "Product hall",
-		"Retro · sorting room", `href="/p/test-project/retros?classic=1" data-testid="retro.classic"`,
+		"Retro · sorting room",
 		"Retro · 2 open", "1 processed · 1 linked bug",
 		`data-presort="/p/test-project/retros/review"`, `data-testid="retro.presort.agent.claude"`, `data-testid="retro.presort.agent.codex"`,
 		// The open retro is selected: header, file, progress.
@@ -192,22 +192,6 @@ func TestRetroWbActionsUseRealEndpoints(t *testing.T) {
 
 	if resp := pagePost(t, ts.URL+"/p/test-project/retros/review", `{"agent":"codex"}`); resp.StatusCode != http.StatusOK || gotAgent != "codex" {
 		t.Errorf("pre-sort = %d, agent %q", resp.StatusCode, gotAgent)
-	}
-}
-
-func TestRetroWbClassic(t *testing.T) {
-	withMockTmuxSessions(t, nil)
-	proj, _ := retroProject(t)
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-	page := pageGet(t, ts.URL+"/p/test-project/retros?classic=1")
-	for _, want := range []string{"Review Retros And Bugs", `data-testid="nav.sidebar"`, `<input type="hidden" name="classic" value="1">`, `id="bugs"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("classic retros page lacks %s", want)
-		}
-	}
-	if strings.Contains(page, `data-testid="retro.page"`) {
-		t.Error("classic view rendered the new page")
 	}
 }
 
@@ -343,8 +327,8 @@ func TestRetroWbBugsView(t *testing.T) {
 	defer ts.Close()
 
 	room := html.UnescapeString(pageGet(t, ts.URL+"/p/test-project/retros"))
-	if !strings.Contains(room, `href="/p/test-project/retros?view=bugs">Bugs</a>`) || strings.Contains(room, "classic=1#bugs") {
-		t.Error("the loop's Bugs step still goes to the classic page")
+	if !strings.Contains(room, `href="/p/test-project/retros?view=bugs">Bugs</a>`) {
+		t.Error("the loop's Bugs step goes to ?view=bugs")
 	}
 	if !strings.Contains(room, `data-testid="seg.retro_view.bugs">Bugs · 1</a>`) {
 		t.Error("no Bugs view switch with the count")

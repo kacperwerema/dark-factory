@@ -1,0 +1,98 @@
+session: decisions-scale
+issue: ui/the-decisions-page-answers-7-5-mb-680-cards-with-their-forms-drawn-at-once-draw-the-newest-days-first
+title: The Decisions log at the live board's size draws the newest decisions and folds the older days
+scenario: decisions-scale
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_zero_size_text, styles_applied, one_primary]
+  console: no_errors
+
+steps:
+  - id: TP3
+    title: The first page draws about 60 of 1728 decisions, the counts are the whole log's, each older day is one line
+    proves: [AC1, AC2, AC4]
+    setup:
+      - open: /p/{project}/decisions
+    checks:
+      - text_contains: { target: decisions.count, text: "1728" }
+      - text_equals: { target: filter.state_active, text: Active · 1728 }
+      # 25 and 24 Nov draw cards; every other day is its line alone.
+      - count: { pattern: decisions.day, equals: 2 }
+      - count: { pattern: decisions.fold.*, equals: 23 }
+      - visible: decisions.fold.2026-10-31
+      - text_contains: { target: decisions.fold.2026-10-31, text: 107 issues · 395 decisions }
+      - text_contains: { target: decisions.fold.2026-11-24, text: The rest of Tue 24 Nov }
+      - visible: decisions.open_all
+
+  - id: TP4
+    title: Opening a day draws it in place, a reload keeps it open, and its buttons work
+    proves: [AC2, AC5]
+    setup:
+      - open: /p/{project}/decisions
+    act:
+      - check: { absent: decisions.row.factory/work-of-11-23-b-item-001.d-1 }
+      - click: decisions.fold.2026-11-23
+      - wait_for: { visible: decisions.row.factory/work-of-11-23-b-item-001.d-1, ms: 8000 }
+      - check: { absent: decisions.fold.2026-11-23 }
+      - check: { url: { contains: open=2026-11-23 } }
+      - click: decisions.row.factory/work-of-11-23-b-item-001.d-1.copy
+      - check: { text_contains: { target: decisions.toast, text: "factory/work-of-11-23-b-item-001#D-1" } }
+      - reload: true
+      - wait_for: { visible: decisions.row.factory/work-of-11-23-b-item-001.d-1, ms: 8000 }
+      - click: decisions.fold.2026-11-20
+      - wait_for: { absent: decisions.fold.2026-11-20, ms: 8000 }
+      - type: { target: decisions.row.factory/work-of-11-23-b-item-001.d-1.words, text: "Yes, on the opened day" }
+      - key: Enter
+      - wait_for: { visible: decisions.row.factory/work-of-11-23-b-item-001.d-1.quote, ms: 8000 }
+    checks:
+      - text_contains: { target: decisions.row.factory/work-of-11-23-b-item-001.d-1.quote, text: "Yes, on the opened day" }
+      - absent: decisions.fold.2026-11-23
+      - absent: decisions.fold.2026-11-20
+
+  - id: TP5
+    title: Without JavaScript the line is a link that draws its day, and one link draws every day
+    proves: [AC3, AC4]
+    setup:
+      - open: /p/{project}/decisions
+    checks:
+      - http: { path: "/p/{project}/decisions", contains: 'href="/p/{project}/decisions?open=2026-11-23#day-2026-11-23"' }
+      - http: { path: "/p/{project}/decisions?open=2026-11-23", contains: 'data-ref="factory/work-of-11-23-b-item-001#D-1"' }
+      - http: { path: "/p/{project}/decisions", contains: 'href="/p/{project}/decisions?open=all"' }
+      - http: { path: "/p/{project}/decisions?open=all", contains: 'data-ref="factory/work-of-10-29-a-item-009#D-1"' }
+      - http: { path: "/p/{project}/decisions?q=factory/work-of-10-29-a-item-009%23D-2", contains: 'data-ref="factory/work-of-10-29-a-item-009#D-2"' }
+
+  - id: TP6
+    title: Question it and Make hard work on an opened day, with the CEO live
+    proves: [AC5]
+    setup:
+      - tmux: [new-session, -d, -s, lead-decscale, -x, "200", -y, "40", cat]
+      - open: /p/{project}/decisions
+    act:
+      - click: decisions.fold.2026-11-20
+      - wait_for: { visible: decisions.row.workflow/work-of-11-20-b-item-001.d-2.question, ms: 8000 }
+      - click: decisions.row.workflow/work-of-11-20-b-item-001.d-2.question
+      - wait_for: { value_equals: { target: company.message.input, value: 'I question workflow/work-of-11-20-b-item-001#D-2 ("The check reads the last line of the report, not the exit code of the wrapper around it, since three of the wrappers on this machine swallow the code of the command they run."): ' }, ms: 4000 }
+      - click: decisions.row.workflow/work-of-11-20-b-item-001.d-1.make_hard
+      - wait_for: { visible: decisions.row.workflow/work-of-11-20-b-item-001.d-1.hard, ms: 8000 }
+    checks:
+      - absent: decisions.row.workflow/work-of-11-20-b-item-001.d-1.make_hard
+      - absent: decisions.fold.2026-11-20
+
+  - id: TP2
+    title: The log reads well with its older days folded
+    setup:
+      - open: /p/{project}/decisions
+    checks:
+      - visible: decisions.log
+    targets:
+      - { id: decisions.fold.2026-11-24, note: the rest of a day whose first cards are drawn }
+      - { id: decisions.fold.2026-11-23, note: a whole older day as one line }
+    do: |
+      1. Scroll past the newest cards to the dashed lines and open one.
+      2. Scroll on and open another; go back up.
+    expect: |
+      Each older day is one line that says how many issues and decisions it
+      has and how many wait for your words. Opening one puts its cards right
+      there, and the page stays where you were.
+    why: ux-test sees the cards arrive; only you can say the folded log is still easy to review.

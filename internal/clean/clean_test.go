@@ -52,6 +52,62 @@ func TestGoCacheOverTheCapLosesTheOldest(t *testing.T) {
 	}
 }
 
+// Go 1.24+ caches a linked binary as a <hash>-d folder holding it: the
+// area counts it at the folder's mtime and removes it whole, oldest first,
+// as Go's own trim does. A folder without the -d suffix, a symlink to a
+// folder outside the cache and the cache's own files stay.
+func TestGoCacheCountsAndTrimsBinaryFolders(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	now := time.Date(2026, 12, 1, 4, 0, 0, 0, time.Local)
+	old, fresh := now.Add(-72*time.Hour), now.Add(-time.Hour)
+	bin := func(entry, name string, mod time.Time) string {
+		d := filepath.Join(dir, entry[:2], entry)
+		writeFile(t, filepath.Join(d, name), 3000, mod)
+		if err := os.Chtimes(d, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	oldBin := bin("aa01-d", "issue-cli", old)
+	newBin := bin("bb02-d", "playtest", fresh)
+	writeFile(t, filepath.Join(dir, "cc", "cc03-a"), 1000, old)
+	writeFile(t, filepath.Join(dir, "cc", "cc04-d"), 1000, fresh)
+	writeFile(t, filepath.Join(dir, "dd", "notanentry", "x"), 5000, old)
+	writeFile(t, filepath.Join(outside, "keep"), 5000, old)
+	if err := os.Symlink(outside, filepath.Join(dir, "dd", "dd05-d")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "fuzz", "corpus"), 5000, old)
+
+	dry := GoCache(dir, 4500, true)
+	if !strings.HasPrefix(dry.Note, MB(8000)+" → "+MB(4000)) {
+		t.Errorf("dry run counts %q, want the 8000 bytes of entries and binaries", dry.Note)
+	}
+	if dry.Files != 2 || dry.FreedBytes != 4000 || !exists(oldBin) {
+		t.Fatalf("dry run: %s; want the old binary and the old entry (4000 bytes), nothing deleted", dry.Line())
+	}
+	a := GoCache(dir, 4500, false)
+	if a.Files != 2 || a.FreedBytes != 4000 {
+		t.Fatalf("want the old binary folder and the old entry gone (4000 bytes): %s", a.Line())
+	}
+	if exists(oldBin) || exists(filepath.Join(dir, "cc", "cc03-a")) {
+		t.Error("the old binary folder or the old entry stayed")
+	}
+	for _, p := range []string{
+		filepath.Join(newBin, "playtest"),
+		filepath.Join(dir, "cc", "cc04-d"),
+		filepath.Join(dir, "dd", "notanentry", "x"),
+		filepath.Join(dir, "dd", "dd05-d"),
+		filepath.Join(outside, "keep"),
+		filepath.Join(dir, "fuzz", "corpus"),
+	} {
+		if !exists(p) {
+			t.Errorf("%s went", p)
+		}
+	}
+}
+
 // A fake GOCACHE under the cap is left alone.
 func TestGoCacheUnderTheCapIsLeftAlone(t *testing.T) {
 	dir := t.TempDir()

@@ -11,8 +11,8 @@ import (
 
 // Roads on the company floor: one road per pair of boxes that pass work,
 // whatever kinds of traffic it carries (the Connections block's rows folded
-// by pair), with the traffic as parcels static/connections.js moves along
-// it. A request the CEO or a group lead relayed travels two roads, through
+// by pair), with the traffic as parcels that move along it (floorParcels,
+// company_floor.go). A request the CEO or a group lead relayed travels two roads, through
 // the relay's box. See ui/roads-between-departments-the-map-shows-roads-
 // with-work-moving-on-them-instead-of-dependency-lines.
 

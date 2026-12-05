@@ -33,6 +33,7 @@ func docQuotes() []docQuote {
 		{feature, "DefaultMaxRedRounds", fmt.Sprintf("(%d by default)", DefaultMaxRedRounds)},
 		{feature, "DefaultMaxRedRounds", "  " + capYAML + "\n"},
 		{"docs/CLI/overview.md", "CloseRule", CloseRule},
+		{"docs/CLI/overview.md", "JSONContractRule", JSONContractRule},
 		{"docs/agent-dispatch.md", "WorkerMessageRule", messageRule},
 		{"docs/getting-started.md", "SandboxViewerRule", SandboxViewerRule},
 		{"docs/patterns/guided-check-scripts.md", "SandboxViewerRule", SandboxViewerRule},
@@ -100,6 +101,22 @@ func TestShellNotesDocMatchesBriefing(t *testing.T) {
 	want := ShellNotes(ShellFacts{Shell: "zsh", BSD: true, RTK: true}, ProjectTests{CI: "make validate", Go: true})
 	if !slices.Equal(bullets, want) {
 		t.Errorf("Shell notes bullets drifted from ShellNotes:\n got %q\nwant %q", bullets, want)
+	}
+}
+
+// TestRedChecksSaysReadTheLogsTail: the briefing's Red checks section tells
+// the worker to read a red check's first lines and the failing step's tail
+// in the log it names (make validate's full log), not the whole log.
+func TestRedChecksSaysReadTheLogsTail(t *testing.T) {
+	section := RedRoundsPromptSection("s", &WorkflowConfig{})
+	for _, want := range []string{"Reading a red check: its first error lines", "the failing step's tail in the log it names", "`full log <path>`", "`tail -n 60 <log>`", "never the whole log."} {
+		if !strings.Contains(section, want) {
+			t.Errorf("Red checks lacks %q:\n%s", want, section)
+		}
+	}
+	notes := strings.Join(ShellNotes(ShellFacts{Shell: "zsh", BSD: true, RTK: true}, ProjectTests{CI: "make validate", Go: true}), "\n")
+	if !strings.Contains(notes, "`validate: full log <path>`") || !strings.Contains(notes, "never the whole file") {
+		t.Errorf("the make validate shell note doesn't send the worker to the full log's tail:\n%s", notes)
 	}
 }
 

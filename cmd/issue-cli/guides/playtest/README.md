@@ -38,7 +38,8 @@ docs/patterns/guided-check-scripts.md.
 
 ```yaml
 session: board-basics          # name; usually the file name
-issue: ui/some-issue-slug      # the issue whose checkboxes the steps tick
+issue: ui/some-issue-slug      # the issue whose checkboxes the steps tick; it must be on the board
+issue_was: ui/an-old-slug      # optional: the issue the steps were written for, when it left the board
 title: One line for reports and the overlay
 scenario: basic                # the known starting state every step uses
 seed: 4127                     # optional: anything random is seeded
@@ -60,6 +61,12 @@ steps:
 
 The rules:
 
+- `issue:` names an issue on the project's board: `playtest check` refuses
+  one that isn't, naming the board's nearest slug. When the issue a session
+  was written for leaves the board, point `issue:` at the issue that owns the
+  feature now and keep the old slug in `issue_was:`. The step ids stay the
+  old issue's box ids, so check reads them for shape only, and moving the
+  session is not adding steps to another issue's session.
 - A step's `id` is a checkbox id from the issue (`issue-cli checklist <slug>`
   shows them, e.g. `TP3`). That is how a result finds its box. See
   [How a step id maps to a box](#how-a-step-id-maps-to-a-box).
@@ -75,8 +82,12 @@ The rules:
   refused and the issue can close with the box open. Prove a criterion one
   way: if a machine step is the proof, leave `proves:` off the judgement step;
   if the step is automated, drop its `do:` and `expect:`.
-  `make playtest-check` warns when an open issue's judgement step and machine
-  step prove the same criterion; `issue-cli prove <slug> --list` and the
+  `make playtest-check` warns, at the session file and line, when an open
+  issue's judgement step lists a criterion in `proves:` that is not ticked
+  yet, so the author learns the criterion is the owner's before
+  `prove --run` says so (leave it when the owner is meant to check it); it
+  warns when an open issue's judgement step and machine step prove the same
+  criterion; `issue-cli prove <slug> --list` and the
   transition into the `criteria_proven` gate warn when a judgement step
   lists one a test or commit link (a `Proves:` trailer or `prove --test`)
   also proves, naming the step to drop `proves:` from. A warning, not a gate.
@@ -305,8 +316,8 @@ This repo's own workflow.yaml sets `playtest: agents`.
 ### Run it from the page (`playtest_command:`, `playtest_report:`)
 
 With the owner's playtest on, the viewer offers **▶ Run playtest** wherever
-it says one is due: the station's playtest step, the Issue tab's Needs-you
-band and the Evidence tab's Playtest card. The click opens tmux window
+it says one is due: the station's playtest step and the Evidence tab's
+Playtest card. The click opens tmux window
 `playtest-<slug>` in the checkout that holds the session (the issue's
 worktree first), with `PLAYTEST_PROJECT=<project>` and `PLAYTEST_CHROME`
 (the viewer's own, else on a Mac the newest Chrome for Testing in
@@ -339,7 +350,8 @@ to Playwright's Chrome when none is on the PATH.
    (separate HOME, config, sockets and ports), so a session can't get it
    wrong.
 3. **Write check** first. It is cheap, and it catches most mistakes.
-4. **Write ux-test.** For each step, start a fresh scenario, run `from`, then
+4. **Write ux-test.** For each step, start on a scenario no earlier step
+   changed (a fresh one, or one a read-only step handed on), run `from`, then
    `setup`, then `act`, then the checks. Wait for conditions with a budget
    and never sleep blindly. Take a screenshot per step and size. Dump the
    available targets into a failing step's log.

@@ -55,3 +55,45 @@ func TestWorkerBriefingNamesTheShortForms(t *testing.T) {
 		}
 	}
 }
+
+// ref takes the #anchor of a docs link, on the page word or after it (there
+// the # may be left out); with
+// heading words too it is refused, and a missed one names the sections.
+func TestRefTakesAnAnchor(t *testing.T) {
+	withCwd(t, filepath.Join("..", ".."))
+	for _, args := range [][]string{{"cli#checkbox-ids"}, {"docs/CLI/overview.md#checkbox-ids"}, {"cli", "#checkbox-ids"}, {"cli", "checkbox-ids"}} {
+		ctx, stdout, _ := newTestContext(nil, false)
+		if err := runRef(ctx, args); err != nil {
+			t.Fatalf("ref %q: %v", args, err)
+		}
+		if s := stdout.String(); !strings.HasPrefix(s, "docs/CLI/overview.md lines ") || !strings.Contains(s, "#### Checkbox ids\n") {
+			t.Errorf("ref %q:\n%s", args, s[:min(len(s), 300)])
+		}
+	}
+	ctx, _, _ := newTestContext(nil, false)
+	if err := runRef(ctx, []string{"cli#checkbox-ids", "more"}); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Errorf("anchor and words: %v", err)
+	}
+	if err := runRef(ctx, []string{"cli#nothing-like-it"}); err == nil || !strings.Contains(err.Error(), `has the anchor "#nothing-like-it"`) {
+		t.Errorf("missed anchor: %v", err)
+	}
+}
+
+// ref finds a topic docs/testing.md covers in a paragraph, not a heading, and
+// still refuses one it covers nowhere.
+func TestRefFindsATopicInASectionsText(t *testing.T) {
+	withCwd(t, filepath.Join("..", ".."))
+	for _, args := range [][]string{{"testing", "git"}, {"testing", "stand-in"}, {"testing", "test cache"}} {
+		ctx, stdout, _ := newTestContext(nil, false)
+		if err := runRef(ctx, args); err != nil {
+			t.Fatalf("ref %q: %v", args, err)
+		}
+		if s := stdout.String(); !strings.HasPrefix(s, "docs/testing.md lines ") || !strings.Contains(s, "this section's text does") {
+			t.Errorf("ref %q:\n%s", args, s[:min(len(s), 300)])
+		}
+	}
+	ctx, _, _ := newTestContext(nil, false)
+	if err := runRef(ctx, []string{"testing", "zzqq-nowhere"}); err == nil || !strings.Contains(err.Error(), "its sections: make validate") {
+		t.Errorf("miss: %v", err)
+	}
+}

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("- [ ] no section\n## A\n- [ ]\n- [ ]x\n    more under it\n")

@@ -17,7 +17,7 @@ func TestHandleList_ReturnsIssueList(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,41 +31,12 @@ func TestHandleList_ReturnsIssueList(t *testing.T) {
 	}
 }
 
-func TestHandleList_IncludesCreateModal(t *testing.T) {
-	proj, _ := setupTestProject(t)
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/p/test-project/?classic=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	html := string(body)
-	for _, marker := range []string{
-		`data-testid="nav.create" data-click="[&#34;openCreateModal&#34;,&#34;&#34;]"`,
-		`id="create-modal"`,
-		`var bodyTemplates =`,
-		`id="create-status"`,
-	} {
-		if !strings.Contains(html, marker) {
-			t.Errorf("list page missing %q", marker)
-		}
-	}
-}
-
 func TestHandleList_IncludesRetrosTab(t *testing.T) {
 	proj, _ := setupTestProject(t)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,34 +82,6 @@ func TestHandleList_FiltersWork(t *testing.T) {
 				t.Fatalf("expected 200, got %d", resp.StatusCode)
 			}
 		})
-	}
-}
-
-func TestHandleList_ShowsActiveBotSummaryAndIssueChip(t *testing.T) {
-	proj, _ := setupTestProject(t)
-	withMockTmuxSessions(t, []AgentSession{
-		{Name: "agent-bug-in-login", StartTime: "2026-04-02 21:57:59"},
-		{Name: "agent-unrelated-work", StartTime: "2026-04-02 21:58:59"},
-	})
-
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/p/test-project/?classic=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	html := string(body)
-	for _, want := range []string{"1 agent running", "1 agent active"} {
-		if !strings.Contains(html, want) {
-			t.Fatalf("expected list view to contain %q\n%s", want, html)
-		}
 	}
 }
 
@@ -307,7 +250,7 @@ func TestFilterIssues(t *testing.T) {
 	}
 }
 
-// The page paints from these after an auto-refresh, so they must fold case
+// A client paints from these, so they must fold case
 // the way the server's templates do (audit 1.5): "In Design" is in-design's
 // colour, not the grey a raw-name map gave it.
 func TestIssuesJSONCarriesTheServersColours(t *testing.T) {
@@ -343,23 +286,4 @@ func TestIssuesJSONCarriesTheServersColours(t *testing.T) {
 		return
 	}
 	t.Fatalf("mixed missing from issues.json: %+v", issues)
-}
-
-// TestAutoRefreshKeepsNoColourMap: auto-refresh.js paints with the colours
-// /issues.json sends. A second map in the script drifted from the Go one.
-func TestAutoRefreshKeepsNoColourMap(t *testing.T) {
-	js, err := staticFS.ReadFile("static/auto-refresh.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, colour := range []string{statusColorOf("idea"), statusColorOf("backlog"), statusColorOf("shipping")} {
-		if strings.Contains(string(js), colour) {
-			t.Errorf("auto-refresh.js holds %s: status and priority colours come from /issues.json", colour)
-		}
-	}
-	for _, field := range []string{"iss.status_color", "iss.status_text_color", "iss.priority_color"} {
-		if !strings.Contains(string(js), field) {
-			t.Errorf("auto-refresh.js doesn't read %s", field)
-		}
-	}
 }

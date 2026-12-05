@@ -26,6 +26,9 @@ type RoutingConfig struct {
 	StopAt map[string]int `yaml:"stop_at,omitempty" desc:"Percent of an agent's weekly limit at which it rests like one at its limit, per agent (default 98, 100 is off); read from Product's workflow.yaml"`
 	// Rules are tried in order; the first that matches picks the agent.
 	Rules []RoutingRule `yaml:"rules,omitempty" desc:"First match wins: type, label, status, department, lead → agent, and model (a --model name, or default for the project's own; docs and report start on claude-sonnet-5-5 unless a rule says model: default)"`
+	// Stages split a worker's walk into a plan on one model and a build on
+	// another (stage_models.go); nil or half-set is off.
+	Stages *StageModels `yaml:"stages,omitempty" desc:"Model per stage: plan_model (default: the project's own) for the statuses before build_from, build_model from build_from on, entered as a fresh session; types (default feature, bugfix, tweak) and agent (default the routing default) limit it; off unless build_model and build_from are set (see docs/agent-dispatch.md, The model per stage)"`
 	// Codex is how a Codex start may run; nil leaves Codex's own defaults.
 	Codex *CodexSandbox `yaml:"codex,omitempty" desc:"Codex's sandbox for a start: writable (issues, git) and approval (ask, auto-review, never); unset keeps Codex's own defaults (see docs/agent-dispatch.md, Codex's sandbox)"`
 }
@@ -59,19 +62,19 @@ type CodexSandbox struct {
 // RoutingRule picks Agent for a start whose subject matches every key the
 // rule names. A rule naming no key matches everything.
 type RoutingRule struct {
-	Type   string `yaml:"type,omitempty"`
-	Label  string `yaml:"label,omitempty"`
-	Status string `yaml:"status,omitempty"`
+	Type   string `yaml:"type,omitempty" desc:"Matches an issue of this type; unset matches any type"`
+	Label  string `yaml:"label,omitempty" desc:"Matches an issue carrying this label; unset matches any labels"`
+	Status string `yaml:"status,omitempty" desc:"Matches an issue at this status; unset matches any status"`
 	// Department is a box key (DepartmentKey) or a department name.
-	Department string `yaml:"department,omitempty"`
+	Department string `yaml:"department,omitempty" desc:"Matches work in this department, by box key or name; unset matches any department"`
 	// Lead matches leads (true) or everything but leads (false).
-	Lead  *bool  `yaml:"lead,omitempty"`
-	Agent string `yaml:"agent"`
+	Lead  *bool  `yaml:"lead,omitempty" desc:"true matches leads only, false everything but leads; unset matches both"`
+	Agent string `yaml:"agent" desc:"Agent CLI a start this rule matches runs (claude, codex)"`
 	// Model is the model a start this rule matches runs on, passed as
 	// --model to Agent: a name, or ModelDefault for the project's own model
 	// (agent_models, else the CLI's). "" leaves the built-in default
 	// (routing.DefaultModels) in force.
-	Model string `yaml:"model,omitempty"`
+	Model string `yaml:"model,omitempty" desc:"Model a start this rule matches runs on, passed as --model: a name, or default for the project's own; unset keeps the built-in default"`
 }
 
 // ModelDefault on a rule's model: hands the start back to the project's own
@@ -145,6 +148,11 @@ func cloneRouting(in *RoutingConfig) *RoutingConfig {
 			r.Lead = &v
 		}
 		out.Rules[i] = r
+	}
+	if in.Stages != nil {
+		st := *in.Stages
+		st.Types = slices.Clone(in.Stages.Types)
+		out.Stages = &st
 	}
 	if in.Codex != nil {
 		c := *in.Codex

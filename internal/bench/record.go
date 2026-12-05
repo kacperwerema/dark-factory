@@ -82,6 +82,10 @@ type TaskRecord struct {
 	Started time.Time `json:"started"`
 	WallSec float64   `json:"wall_sec"`
 	Usage   Usage     `json:"usage"`
+	// Sessions is how many worker sessions the task took: one, and one
+	// more for each session: fresh status the worker entered (0 in runs
+	// before sessions were counted).
+	Sessions int `json:"sessions,omitempty"`
 
 	// From the sandbox's clilog: issue-cli calls, the refused ones,
 	// transitions that passed with no refused try before them, backward

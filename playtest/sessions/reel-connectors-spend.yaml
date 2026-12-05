@@ -13,7 +13,7 @@ steps:
     proves: [AC5]
     title: Kling reads 0 / 500 credits this month (an earlier month doesn't count), ElevenLabs "no cap set", voices with consent noted or missing
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company#room-video
       - click: company.room.connectors
     checks:
       - visible: [company.room.connectors, company.room.connector.spend, company.room.connector.voice]

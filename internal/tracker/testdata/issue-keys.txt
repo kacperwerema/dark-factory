@@ -1,0 +1,16 @@
+approved_for: string
+assignee: string
+created: string
+done_at: string
+human_approval: string
+labels: list of string
+number: int
+priority: string
+queued_approval: string
+repo: string
+slug: string
+started_at: string
+status: string
+system: string
+title: string
+version: string

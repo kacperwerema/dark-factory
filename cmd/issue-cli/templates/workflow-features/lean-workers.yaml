@@ -20,7 +20,11 @@ what: |
   connectors and plugins; `leads: tools:` keeps one, `leads: setup: full` gives them
   your whole setup. Since v0.66.0 `workers: nice: <0..19>` starts each worker's session
   under nice, so its tests and builds yield the cores to the lead and to what else the
-  machine serves; leads stay at 0.
+  machine serves; leads stay at 0. `workers: rotate_context: pilot | all` (off by
+  default) rotates a lean worker whose last turn's context passed
+  `rotate_context_tokens` (150000): its hook tells it to write HANDOFF.md and stop, and
+  the lead's `dispatch --fresh` starts a new session at the same status on the stage
+  briefing; `pilot` only for issues labelled context-rotate.
 why: |
   Every tool name, server instruction and skill description sits in a worker's first
   turn and is read again on every turn; a worker that never opens a browser pays for
@@ -35,8 +39,9 @@ snippet: |
     # skills:
     #   - stageshow
     #   - {skill: "anthropic-skills:pdf", types: [report]}
-    # tools: [Artifact]      # or Workflow, SendFeedback, ReportFindings, ListAgents
+    # tools: [Artifact]      # or Workflow, SendFeedback, ReportFindings, ListAgents, AskUserQuestion
     # nice: 10               # workers yield the cores (leads stay at 0)
+    # rotate_context: pilot  # a fresh session past 150k of context (all, or pilot: issues labelled context-rotate)
     # setup: full            # the owner's whole setup, as before
   # leads:
   #   tools: [Artifact]      # a lead keeps it (Workflow, SendFeedback, ReportFindings too)

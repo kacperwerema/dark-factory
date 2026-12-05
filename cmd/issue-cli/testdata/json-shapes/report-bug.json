@@ -1,0 +1,13 @@
+{
+  "command": "report-bug 'Json shaped report'",
+  "keys": {
+    ".": "object",
+    "branch": "string",
+    "file": "string",
+    "project": "string",
+    "reports": "number",
+    "result": "string",
+    "slug": "string",
+    "still_queued": "number"
+  }
+}

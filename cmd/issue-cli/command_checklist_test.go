@@ -25,6 +25,7 @@ var commandWideTests = []string{
 	"TestEveryCommandHelpNeedsNoProject",
 	"TestEveryCommandRejectsUnknownFlags",
 	"TestEveryHelpHintNamesRealFlags",
+	"TestEveryJSONCommandHasAShape",
 	"TestIntrospectFlagsEveryCommandWithoutSideEffects",
 	"TestReadCommandsLeaveAnotherProjectUnchanged",
 }
@@ -36,6 +37,8 @@ var notCommandWide = map[string]string{
 	"TestCommandAccessNamesOnlyCommands":                "stale commandAccess entries",
 	"TestReadSamplesCoverEveryReadCommand":              "checks the samples that exist",
 	"TestCommandsTableNamesOnlyCommands":                "stale Commands-table rows",
+	"TestCLIOverviewCoversEveryCommand":                 "a Commands-table row per command, by its own name",
+	"TestCLIOverviewCoverageCatchesANewCommand":         "that check's negative case",
 	"TestCommandWideTestsListsEveryTestOverAllCommands": "this list's own check",
 }
 

@@ -13,7 +13,7 @@ steps:
     title: The tile opens the form over the templates; Preview shows the plan and keeps the edited role.md
     proves: [AC1, AC2]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company
     act:
       - click: tile.new_department
       - wait_for: { visible: company.new_dept.form }

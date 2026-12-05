@@ -60,10 +60,10 @@ func TestReleaseCandidateCutFirst(t *testing.T) {
 		`v0.53.0 is published when`,
 		`data-testid="status.release_wait.cut_rc"`,
 		`Ready to cut release candidate v0.53.0-rc.1`,
-		`Cut it: <code>issue-cli release cut v0.53.0</code>. It creates <code>release/v0.53</code> from main and its worktree, and tags v0.53.0-rc.1 there; the candidate tag is never pushed.`,
+		`Cut it: <code class="wb-code">issue-cli release cut v0.53.0</code>. It creates <code class="wb-code">release/v0.53</code> from main and its worktree, and tags v0.53.0-rc.1 there; the candidate tag is never pushed.`,
 	)
 	// Never the direct publish steps while no candidate has soaked.
-	wantNone(t, "page", page, `status.release_wait.ready"`, `status.release_wait.publish`, `status.release_wait.candidate"`, `rename <code>## Unreleased</code>`, `rc_badge`)
+	wantNone(t, "page", page, `status.release_wait.ready"`, `status.release_wait.publish`, `status.release_wait.candidate"`, `rename <code class="wb-code">## Unreleased</code>`, `rc_badge`)
 	wantAll(t, "status.md", md,
 		"- Milestone 0.53: 1/1 done; ready to cut release candidate v0.53.0-rc.1: issue-cli release cut v0.53.0 (tags it on release/v0.53, never pushed), install that build from the release worktree and restart what runs it, then tell the CEOs of the projects that run it\n",
 	)
@@ -88,14 +88,14 @@ func TestReleaseCandidateSoakingAsksTheOwner(t *testing.T) {
 		`Nothing merged after v0.53.0-rc.2 but the changelog`,
 		`data-testid="status.release_wait.candidate"`,
 		// Folded behind a one-line summary; the rows open on click.
-		`<details class="status-more status-fold" data-fold="release_wait.candidate" data-testid="status.release_wait.candidate.fold">`,
-		`<summary data-testid="status.release_wait.candidate.summary"><span class="mono">v0.53.0-rc.2</span> · cut 2d ago · nothing merged since</summary>`,
-		`<span class="status-strong mono">v0.53.0-rc.2</span><span class="mono status-meta">nothing merged since</span>`,
+		`<details class="wb-rel-fold" data-testid="status.release_wait.candidate.fold">`,
+		`<summary data-testid="status.release_wait.candidate.summary"><span class="wb-mono-inline">v0.53.0-rc.2</span> · cut 2d ago · nothing merged since</summary>`,
+		`<b class="wb-mono-inline">v0.53.0-rc.2</b><span class="wb-rel-meta">nothing merged since</span>`,
 		`cut 2d ago`,
 		`data-testid="status.release_wait.publish"`,
 		`v0.53.0-rc.2 soaking: publish v0.53.0 only on the owner's ok`,
 		`Never publish without their ok.`,
-		`rename <code>## Unreleased</code> to <code>## v0.53.0 — `+today+`</code>`,
+		`rename <code class="wb-code">## Unreleased</code> to <code class="wb-code">## v0.53.0 — `+today+`</code>`,
 	)
 	// Not the engine project: no soak rows, no reports check.
 	wantNone(t, "page", page, `status.release_wait.ready"`, `status.release_wait.cut_rc`, `candidate.running`, `check.reports`)
@@ -143,7 +143,7 @@ func TestReleaseCandidateTagsIgnoredWithoutTheKey(t *testing.T) {
 	stubCandidates(t, map[string]time.Time{"v0.53.0-rc.1": time.Now()}, 0)
 	page, md := getStatusBoth(t, proj)
 	wantAll(t, "page", page, `data-testid="status.release_wait.ready"`, `ready to cut</span>`)
-	wantNone(t, "page", page, `candidate`, `check.soaked`, `cut_rc`, `rc_badge`)
+	wantNone(t, "page", page, `status.release_wait.candidate`, `check.soaked`, `cut_rc`, `rc_badge`)
 	wantAll(t, "status.md", md, "ready to cut v0.53.0: rename ## Unreleased in CHANGELOG.md")
 	wantNone(t, "status.md", md, "Candidate", "release candidate")
 }
@@ -189,7 +189,7 @@ func TestReleaseCandidateSoakOnTheEngine(t *testing.T) {
 	stubAgentsGit(t)
 	ts := newTestServer(t, projects)
 	defer ts.Close()
-	_, page := getResp(t, ts.URL+"/p/rel/status?classic=1")
+	_, page := getResp(t, ts.URL+"/p/rel/status")
 	_, md := getResp(t, ts.URL+"/p/rel/status.md")
 
 	wantAll(t, "page", page,
@@ -198,9 +198,9 @@ func TestReleaseCandidateSoakOnTheEngine(t *testing.T) {
 		`data-testid="status.release_wait.check.reports" data-ok="false"`,
 		`1 report open: cli/rc-crash`,
 		`data-testid="status.release_wait.candidate.running" data-stale="true"`,
-		`Running: viewer <code>dev</code>, issue-cli <code>v0.53.0-rc.1-1-gabc</code>`,
+		`Running: viewer <code class="wb-code">dev</code>, issue-cli <code class="wb-code">v0.53.0-rc.1-1-gabc</code>`,
 		`not the candidate: install v0.53.0-rc.1 and restart the viewer`,
-		`<summary data-testid="status.release_wait.candidate.summary"><span class="mono">v0.53.0-rc.1</span> · cut 1d ago · nothing merged since · ran by 1 of 3 · 1 open report · <span class="status-check-detail">not the candidate</span></summary>`,
+		`<summary data-testid="status.release_wait.candidate.summary"><span class="wb-mono-inline">v0.53.0-rc.1</span> · cut 1d ago · nothing merged since · ran by 1 of 3 · 1 open report · <span class="wb-rel-detail">not the candidate</span></summary>`,
 		`Ran v0.53.0-rc.1 · 1 of 3`,
 		`data-testid="status.release_wait.candidate.project.rel"`,
 		`2 calls, last 1d ago`,
@@ -296,7 +296,7 @@ func TestReleaseCandidateOnTheBranchPublishesFromTheWorktree(t *testing.T) {
 		`issue-cli release publish v0.53.0</code>`,
 		`release-v0.53 &amp;&amp; issue-cli release publish v0.53.0`,
 	)
-	wantNone(t, "page", page, `rename <code>## Unreleased</code>`)
+	wantNone(t, "page", page, `rename <code class="wb-code">## Unreleased</code>`)
 	wantAll(t, "status.md", md, "publish v0.53.0 only on the owner's ok on the soak: cd ", "/.worktrees/release-v0.53 && issue-cli release publish v0.53.0\n")
 }
 

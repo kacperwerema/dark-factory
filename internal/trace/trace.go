@@ -62,6 +62,11 @@ type Span struct {
 	// in came from a later one.
 	Back        bool `json:"back,omitempty"`
 	EnteredBack bool `json:"entered_back,omitempty"`
+
+	// Ships are the issue-cli ship runs started in the visit, each with its
+	// seconds per phase (lock wait, merge, each check round, the landed
+	// check); the shipping span holds them.
+	Ships []tracker.ShipRun `json:"ships,omitempty"`
 }
 
 // Tokens are a visit's tokens from the transcripts' messages timed in it.
@@ -99,6 +104,7 @@ type In struct {
 	Transitions []tracker.TransitionStat
 	Briefings   []tracker.Briefing
 	Dispatches  []tracker.Dispatch
+	Ships       []tracker.ShipRun
 	Calls       []clilog.Record
 	Messages    []Message
 	// Statuses is the workflow's status order, for back moves.
@@ -205,6 +211,10 @@ func Build(in In) []Span {
 			bb := b
 			s.Briefing = &bb
 		}
+	}
+	for _, sh := range in.Ships {
+		s := &spans[idx(sh.At)]
+		s.Ships = append(s.Ships, sh)
 	}
 	for _, m := range in.Messages {
 		s := &spans[idx(m.At)]

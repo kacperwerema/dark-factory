@@ -32,14 +32,14 @@ func sectionsOwning(body string, h headingMatch) []headingMatch {
 }
 
 func AppendIssueBodyToSection(body, section, text string, force bool) (string, bool, error) {
-	text = stripLeadingHeading(text, section)
+	text = stripLeadingHeading(collapseLeadingHeading(text), section)
 	matches := findHeadingMatches(body, section)
 	if len(matches) > 1 && !force {
 		var labels []string
 		for _, match := range matches {
 			labels = append(labels, fmt.Sprintf("%s (line %d)", match.Line, match.StartLine+1))
 		}
-		return body, false, fmt.Errorf("multiple matching sections for %q: %s\n\nRerun with --force to merge into the first matching section", section, strings.Join(labels, ", "))
+		return body, false, fmt.Errorf("multiple matching sections for %q: %s\n\nRerun with --force to merge into the first matching section%s", section, strings.Join(labels, ", "), dropCopiesHint(body, section))
 	}
 	if len(matches) > 1 {
 		nextBody, changed := appendContentToMatch(body, matches[0], text)
@@ -66,6 +66,120 @@ func stripLeadingHeading(text, section string) string {
 	return text
 }
 
+// collapseLeadingHeading drops the first line of text while it is a heading
+// followed, blank lines aside, by the same heading at the same level: a body
+// that opens with its own heading twice writes it once.
+func collapseLeadingHeading(text string) string {
+	for {
+		trimmed := strings.TrimLeft(text, " \t\r\n")
+		first, rest, _ := strings.Cut(trimmed, "\n")
+		level, title, ok := parseHeadingLine(first)
+		if !ok {
+			return text
+		}
+		rest = strings.TrimLeft(rest, " \t\r\n")
+		second, _, _ := strings.Cut(rest, "\n")
+		level2, title2, ok := parseHeadingLine(second)
+		if !ok || level2 != level || normalizeHeadingKey(title2) != normalizeHeadingKey(title) {
+			return text
+		}
+		text = rest
+	}
+}
+
+// sectionCopies returns the section DropSectionCopies keeps and its copies:
+// the headings titled section at the level section names ("## X"; a bare
+// title means the shallowest level it has) under the same parent heading, the
+// first such group when several parents have one. The same title deeper, or
+// under another heading, is a different section.
+func sectionCopies(body, section string) (keep headingMatch, copies []headingMatch, ok bool) {
+	level, _, leveled := parseHeadingLine(section)
+	matches := findHeadingMatches(body, section)
+	if !leveled {
+		for _, m := range matches {
+			if level == 0 || m.Level < level {
+				level = m.Level
+			}
+		}
+	}
+	headings := findAllHeadings(body)
+	parent := func(m headingMatch) int {
+		at := -1
+		for _, h := range headings {
+			if h.StartLine >= m.StartLine {
+				break
+			}
+			if h.Level < m.Level {
+				at = h.StartLine
+			}
+		}
+		return at
+	}
+	for i, m := range matches {
+		if m.Level != level {
+			continue
+		}
+		ok = true
+		for _, other := range matches[i+1:] {
+			if other.Level == level && parent(other) == parent(m) {
+				copies = append(copies, other)
+			}
+		}
+		if len(copies) > 0 {
+			return m, copies, true
+		}
+	}
+	return keep, nil, ok
+}
+
+// dropCopiesHint is the line a refusal on several matching sections ends
+// with when some are copies of one another; "" when none is.
+func dropCopiesHint(body, section string) string {
+	if _, copies, _ := sectionCopies(body, section); len(copies) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\nTo keep the first and drop its copies: issue-cli replace <slug> --section %s --drop-copies", shell.Quote(section))
+}
+
+// DropSectionCopies deletes every copy of a section but the first, which
+// keeps its text or, with text non-nil, gets that text. dropped names each
+// deleted copy by heading, line and size. It errors, changing nothing, when
+// the section is missing or has no copy.
+func DropSectionCopies(body, section string, text *string) (next string, dropped []string, err error) {
+	keep, copies, ok := sectionCopies(body, section)
+	if !ok {
+		return body, nil, fmt.Errorf("no section matching %q in issue body", section)
+	}
+	if len(copies) == 0 {
+		return body, nil, fmt.Errorf("section %q has no second copy: nothing to drop", section)
+	}
+	lines := strings.Split(body, "\n")
+	for _, c := range copies {
+		n := 0
+		for _, l := range lines[c.StartLine+1 : c.EndLine] {
+			if strings.TrimSpace(l) != "" {
+				n++
+			}
+		}
+		noun := "lines"
+		if n == 1 {
+			noun = "line"
+		}
+		dropped = append(dropped, fmt.Sprintf("%s (line %d, %d %s of text)", c.Line, c.StartLine+1, n, noun))
+	}
+	// From the bottom up, so the earlier line numbers stay put.
+	for i := len(copies) - 1; i >= 0; i-- {
+		lines = append(lines[:copies[i].StartLine], lines[copies[i].EndLine:]...)
+	}
+	next = strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
+	if text != nil {
+		// The kept section starts above its copies and ends at the first of
+		// them at the latest, so it still spans the same lines.
+		next, _ = replaceContentInMatch(next, keep, *text)
+	}
+	return next, dropped, nil
+}
+
 // ReplaceIssueBodySection replaces the content of an existing section with text.
 // The heading line is preserved; everything between it and the next heading of
 // equal or shallower depth is replaced. Errors if no matching section exists,
@@ -80,7 +194,7 @@ func ReplaceIssueBodySection(body, section, text string, force bool) (string, bo
 		for _, match := range matches {
 			labels = append(labels, fmt.Sprintf("%s (line %d)", match.Line, match.StartLine+1))
 		}
-		return body, false, fmt.Errorf("multiple matching sections for %q: %s\n\nRerun with --force to replace the first matching section", section, strings.Join(labels, ", "))
+		return body, false, fmt.Errorf("multiple matching sections for %q: %s\n\nRerun with --force to replace the first matching section%s", section, strings.Join(labels, ", "), dropCopiesHint(body, section))
 	}
 	nextBody, changed := replaceContentInMatch(body, matches[0], text)
 	return nextBody, changed, nil

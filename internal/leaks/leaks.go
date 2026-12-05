@@ -20,6 +20,7 @@
 package leaks
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -114,8 +115,10 @@ func Find(o Options) Report {
 	if o.TmpRoot == "" {
 		o.TmpRoot = "/tmp"
 	}
-	mine, _ := procs.Mine()
+	// One list for both: with no list there is nothing to name, and a
+	// second call that failed would leave skip without the ancestors.
 	all, _ := procs.List()
+	mine := procs.MineOf(all)
 	skip := procs.Ancestors(all, os.Getpid())
 	var r Report
 	if o.Under != "" {
@@ -300,9 +303,12 @@ func tmuxServers(root string, now time.Time) []Finding {
 		if st.Socket == "" {
 			continue
 		}
-		cmd := exec.Command("tmux", "-S", st.Socket, "display-message", "-p", "#{pid}")
+		// A killed run's server may be stuck: a bounded ask, not a hang.
+		ctx, cancel := context.WithTimeout(context.Background(), agentrun.ReadLimit)
+		cmd := exec.CommandContext(ctx, "tmux", "-S", st.Socket, "display-message", "-p", "#{pid}")
 		cmd.Env = tmuxguard.EnvWithoutTMUX()
 		b, err := cmd.Output()
+		cancel()
 		if err != nil {
 			continue // no server answers: only a folder
 		}

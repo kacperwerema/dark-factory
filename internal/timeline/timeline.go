@@ -1,6 +1,6 @@
 // Package timeline derives where an issue's time went: its life by status,
 // split into agent working, waiting on the owner, idle and rework. The
-// detail page's Timeline tab and the project aggregate (Aggregate, the
+// station's Timeline tab and the project aggregate (Aggregate, the
 // `workflow` health family, /stats) both build on Split, so the numbers they
 // show for one issue are the same. The rules are in docs/workflow-stats.md,
 // "Timeline tab".
@@ -35,12 +35,28 @@ type Sources struct {
 	// and RedRounds the red rounds its sidecar holds (RedRoundCount).
 	Model     string
 	RedRounds int
-	MergeSHA  string
-	Calls     []Call
-	Commits   []Commit
-	Runs      []PlaytestRun
+	// Parts split Model and RedRounds by routing: stages: stage model
+	// (tracker.StageParts); nil when no launch ran under the stages.
+	Parts    []tracker.StagePart
+	MergeSHA string
+	Calls    []Call
+	Commits  []Commit
+	Runs     []PlaytestRun
+	// Critiques are the critic's runs on the issue (internal/critique),
+	// oldest first.
+	Critiques []CritiqueRun
 	Missing   []Missing
 	Read      []string
+}
+
+// CritiqueRun is one critique run as the split reads it: when it ran, the
+// gate it read (To is "" for a run by hand, which holds no gate) and
+// whether it holds that gate (critique.Run.Holds: blocks, a failed run or
+// an output problem, and no override).
+type CritiqueRun struct {
+	At       time.Time
+	From, To string
+	Holds    bool
 }
 
 // Missing is a source that could not be read.

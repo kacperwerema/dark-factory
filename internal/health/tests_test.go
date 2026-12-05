@@ -41,7 +41,7 @@ func TestTestsFamily(t *testing.T) {
 		}
 	}
 	fakeResults(t, map[string]TestRun{"unit": {Finished: now.Add(-48 * time.Hour),
-		Summary: testresults.Summary{Tests: 3, Passed: 2, Failed: 1, WallS: 30, SumS: 40, MeanMS: 13333, P50MS: 10, P90MS: 39000,
+		Summary: testresults.Summary{Tests: 3, Passed: 2, Failed: 1, Skipped: 3, SkippedBy: map[string]int{"tool:git": 2, "short": 1}, WallS: 30, SumS: 40, MeanMS: 13333, P50MS: 10, P90MS: 39000,
 			Parts: []testresults.Part{{Name: "cmd/playtest", Seconds: 30}}},
 		Tests: []testresults.Test{{Name: "TestA", Part: "cmd/playtest", Area: "cmd", Seconds: 39, Outcome: "pass"}, {Name: "TestB", Part: ".", Area: ".", Seconds: 0.5, Outcome: "pass"}, {Name: "TestC", Part: ".", Area: ".", Seconds: 0.5, Outcome: "fail"}}}})
 
@@ -66,6 +66,8 @@ func TestTestsFamily(t *testing.T) {
 		"tests.count_by_area{area=.,kind=unit}":                    2,
 		"tests.slowest.seconds{kind=unit,test=cmd/playtest.TestA}": 39,
 		"tests.run_age_days{kind=unit}":                            2,
+		"tests.skipped{kind=unit,reason=tool:git}":                 2,
+		"tests.skipped{kind=unit,reason=short}":                    1,
 		"tests.e2e.sessions{system=all}":                           1,
 		"tests.e2e.steps{system=all}":                              2,
 		"tests.e2e.sessions{system=UI}":                            1,
@@ -132,5 +134,102 @@ func TestFamiliesWarnWhenAGlobMatchesNothing(t *testing.T) {
 	}
 	if w := snap.Families["tests"].Warnings; len(w) != 0 {
 		t.Errorf("tests warnings = %q: e2e/board.yaml matches", w)
+	}
+}
+
+// One heavy package (internal/bench on dark-factory, 39% of the summed time
+// on 2026-11-29) moves the whole mean: the family sets the part with the
+// most summed time apart, with the mean of the rest beside it.
+func TestTopPartIsSetApart(t *testing.T) {
+	tests := []testresults.Test{
+		{Name: "TestBench1", Part: "internal/bench", Seconds: 30},
+		{Name: "TestBench2", Part: "internal/bench", Seconds: 10},
+		{Name: "TestA", Part: "internal/a", Seconds: 4},
+		{Name: "TestB", Part: "internal/a", Seconds: 2},
+		{Name: "TestC", Part: "cmd/c", Seconds: 4},
+	}
+	got := map[string]float64{}
+	for _, m := range topPartMetrics("unit", tests) {
+		got[RowID(m.Name, m.Labels)] = m.Value
+	}
+	want := map[string]float64{
+		"tests.per_test_ms{kind=unit,stat=mean_without_top}":        3333.333,
+		"tests.top_part.per_test_ms{kind=unit,part=internal/bench}": 20000,
+		"tests.top_part.tests{kind=unit,part=internal/bench}":       2,
+		"tests.top_part.share{kind=unit,part=internal/bench}":       0.8,
+	}
+	if len(got) != len(want) {
+		t.Errorf("rows = %v, want %v", got, want)
+	}
+	for id, v := range want {
+		if got[id] != v {
+			t.Errorf("%s = %v, want %v", id, got[id], v)
+		}
+	}
+	// One part only, or no time at all: nothing to set apart.
+	if m := topPartMetrics("unit", tests[:2]); m != nil {
+		t.Errorf("one part: rows %v, want none", m)
+	}
+	if m := topPartMetrics("unit", []testresults.Test{{Part: "a"}, {Part: "b"}}); m != nil {
+		t.Errorf("no time: rows %v, want none", m)
+	}
+}
+
+// Only work whose type's path has the testing (verify) status can have a
+// playtest session: dark-factory's Product counted 39 uncovered in Nov 2026,
+// all chores (lead flushes) and reports (queue sweeps) with no page. A
+// system spelled in lowercase folds into its capitalised spelling.
+func TestCoverageIgnoresTypesWithNoUI(t *testing.T) {
+	now := time.Now()
+	root, proj := healthRepo(t, now)
+	writeT(t, root, "workflow.yaml", `statuses:
+  - name: idea
+  - name: in progress
+  - name: testing
+  - name: done
+transitions: []
+types:
+  feature:
+    path: [idea, in progress, testing, done]
+  report:
+    path: [idea, in progress, done]
+`)
+	writeT(t, root, "playtest/sessions/board.yaml", "session: board\nissue: factory/board\nsteps:\n  - id: TP1\n")
+	commitAt(t, root, now.AddDate(0, 0, -1), "sessions")
+	issues := map[string]string{
+		"Ops/sweep-1": "report", "Ops/sweep-2": "report", "Ops/sweep-3": "report",
+		"Ops/feat-1": "feature", "Ops/feat-2": "feature",
+		"Factory/board": "feature", "Factory/tweak": "feature",
+	}
+	for name, typ := range issues {
+		sys := filepath.Dir(name)
+		if name == "Factory/tweak" {
+			sys = "factory"
+		}
+		writeT(t, root, "issues/"+name+".md", "---\ntitle: \""+filepath.Base(name)+"\"\nstatus: \"done\"\ntype: \""+typ+"\"\nsystem: \""+sys+"\"\n---\n")
+		st := tracker.StatsStore{Transitions: []tracker.TransitionStat{{From: "in progress", To: "done", TS: now.AddDate(0, 0, -2)}}}
+		if err := tracker.SaveStats(filepath.Join(root, "issues", name+".md"), st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env, err := NewEnv(proj, root, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _, err := take(context.Background(), env, TriggerManual, []registered{{"tests", testsFamily}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := snap.Families["tests"].Error; e != "" {
+		t.Fatal(e)
+	}
+	if got, _ := value(snap, "tests.e2e.uncovered{system=Ops}"); got != 2 {
+		t.Errorf("uncovered{system=Ops} = %v, want 2: the 3 reports have no testing status", got)
+	}
+	if got, _ := value(snap, "tests.e2e.coverage"); got != 0.5 {
+		t.Errorf("coverage = %v, want 0.5 (2 of 4 features in covered systems)", got)
+	}
+	if _, ok := value(snap, "tests.e2e.uncovered{system=factory}"); ok {
+		t.Error("a lowercase factory row: system names must fold into Factory")
 	}
 }

@@ -1,0 +1,36 @@
+{
+  "run": {
+    "date": "s1",
+    "project": "s2",
+    "branch": "s3",
+    "commit": "s4",
+    "trigger": "s5",
+    "duration_ms": 6
+  },
+  "families": {
+    "*": {
+      "ms": 7,
+      "metrics": 8,
+      "error": "s9",
+      "hint": "s10",
+      "warnings": [
+        "s11"
+      ]
+    }
+  },
+  "metrics": [
+    {
+      "id": "s12",
+      "metric": "s13",
+      "labels": {
+        "*": "s14"
+      },
+      "value": 15.5,
+      "name": "s16",
+      "group": "s17",
+      "band": {
+        "unit": "s18"
+      }
+    }
+  ]
+}

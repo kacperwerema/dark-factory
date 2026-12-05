@@ -63,8 +63,10 @@ func TestLeadSetupTurnsOffSkillsArtifactAndTools(t *testing.T) {
 		if !slices.Equal(disallowed, []string{c.disallowed}) {
 			t.Errorf("%s: --disallowedTools %q, want %q", name, disallowed, c.disallowed)
 		}
-		if strings.Contains(strings.Join(ls.Flags, " "), "ListAgents") {
-			t.Errorf("%s: ListAgents off: %q", name, ls.Flags)
+		for _, kept := range []string{"ListAgents", "AskUserQuestion"} {
+			if strings.Contains(strings.Join(ls.Flags, " "), kept) {
+				t.Errorf("%s: %s off: %q", name, kept, ls.Flags)
+			}
 		}
 		set := filepath.Join(dir, "settings.json")
 		if !slices.Contains(ls.Flags, "--settings="+set) {
@@ -193,6 +195,11 @@ func TestLeadLaunchSetup(t *testing.T) {
 	if slices.Contains(lead, "--strict-mcp-config") || !hasPrefix(lead, "--settings=") || !slices.Contains(lead, "--disallowedTools=Workflow,SendFeedback,ReportFindings") {
 		t.Errorf("lead argv %q", lead)
 	}
+	// Workers start without AskUserQuestion (no worker called it in 7 days,
+	// 2026-11-23); a lead keeps it to ask the owner.
+	if strings.Contains(strings.Join(lead, " "), "AskUserQuestion") {
+		t.Errorf("lead argv turns AskUserQuestion off: %q", lead)
+	}
 	if lead[len(lead)-1] != "the brief" {
 		t.Errorf("lead argv ends %q", lead[len(lead)-1])
 	}
@@ -205,7 +212,7 @@ func TestLeadLaunchSetup(t *testing.T) {
 	}
 
 	worker := start(Spec{Session: "agent-screen", IssueSlug: "screen", Workflow: wf})
-	if !slices.Contains(worker, "--strict-mcp-config") || !hasPrefix(worker, "--settings=") || !slices.Contains(worker, "--disallowedTools=Workflow,SendFeedback,ReportFindings,ListAgents") {
+	if !slices.Contains(worker, "--strict-mcp-config") || !hasPrefix(worker, "--settings=") || !slices.Contains(worker, "--disallowedTools=Workflow,SendFeedback,ReportFindings,ListAgents,AskUserQuestion") {
 		t.Errorf("worker argv %q", worker)
 	}
 }

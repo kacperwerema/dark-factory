@@ -36,6 +36,9 @@ type Test struct {
 	Part    string  `json:"part,omitempty"`
 	Seconds float64 `json:"s"`
 	Outcome string  `json:"outcome"`
+	// SkipReason is a skipped Go test's reason, from its skip message
+	// (internal/testskip: tool:git, env:PLAYTEST_CHROME, short, other).
+	SkipReason string `json:"skip_reason,omitempty"`
 }
 
 // Part is a unit that runs as a whole: a Go package, a test class or suite,
@@ -82,30 +85,36 @@ func Parse(format string, data []byte) (*Suite, error) {
 // Summary is what a run record keeps per kind (.ci/runs/<sha>.json,
 // "results"), and what the health tests family reads.
 type Summary struct {
-	Format   string  `json:"format"`
-	File     string  `json:"file,omitempty"`
-	Tests    int     `json:"tests"`
-	Subtests int     `json:"subtests,omitempty"`
-	Passed   int     `json:"passed"`
-	Failed   int     `json:"failed"`
-	Skipped  int     `json:"skipped"`
-	WallS    float64 `json:"wall_s"`
-	SumS     float64 `json:"sum_s"`
-	MeanMS   float64 `json:"mean_ms"`
-	P50MS    float64 `json:"p50_ms"`
-	P90MS    float64 `json:"p90_ms"`
-	MaxS     float64 `json:"max_s"`
+	Format   string `json:"format"`
+	File     string `json:"file,omitempty"`
+	Tests    int    `json:"tests"`
+	Subtests int    `json:"subtests,omitempty"`
+	Passed   int    `json:"passed"`
+	Failed   int    `json:"failed"`
+	Skipped  int    `json:"skipped"`
+	// SkippedBy counts the skipped tests by SkipReason (go test -json
+	// only; a run recorded before 2026-11-29 has none).
+	SkippedBy map[string]int `json:"skipped_by,omitempty"`
+	WallS     float64        `json:"wall_s"`
+	SumS      float64        `json:"sum_s"`
+	MeanMS    float64        `json:"mean_ms"`
+	P50MS     float64        `json:"p50_ms"`
+	P90MS     float64        `json:"p90_ms"`
+	MaxS      float64        `json:"max_s"`
 	// Parts are the slowest parts, slowest first (at most TopParts).
 	Parts []Part `json:"parts,omitempty"`
 	// List is the per-test list file, relative to the project root.
 	List  string `json:"list,omitempty"`
 	Error string `json:"error,omitempty"`
 	// Load is the machine's 1-minute load average around the run (the
-	// higher of the readings just before and just after its command) and
-	// Cores its core count; both 0 without a reading. Local CI sets them:
-	// a run under load has inflated times (docs/workbench-files.md, "The
-	// tests family").
+	// higher of the readings just before and just after its command),
+	// Load5 the 5-minute load average of that same reading and Cores its
+	// core count; all 0 without a reading (Load5 also on a run recorded
+	// before it was kept, 2026-11-29). Local CI sets them: a run under
+	// load has inflated times (docs/workbench-files.md, "The tests
+	// family").
 	Load  float64 `json:"load,omitempty"`
+	Load5 float64 `json:"load5,omitempty"`
 	Cores int     `json:"cores,omitempty"`
 }
 
@@ -127,6 +136,12 @@ func Summarize(s *Suite) Summary {
 			sum.Failed++
 		case Skip:
 			sum.Skipped++
+			if t.SkipReason != "" {
+				if sum.SkippedBy == nil {
+					sum.SkippedBy = map[string]int{}
+				}
+				sum.SkippedBy[t.SkipReason]++
+			}
 		}
 		sum.SumS += t.Seconds
 		secs = append(secs, t.Seconds)

@@ -81,7 +81,8 @@ func runWorktreeAdd(ctx *Context, args []string) error {
 		return fmt.Errorf("worktree add: %s not made", wt.Path)
 	}
 	// A tree whose package scripts can't run is not a finished tree: say
-	// which node_modules the main checkout has that this one lacks.
+	// which node_modules (or root node_modules/.bin) the main checkout has
+	// that this one lacks; a folder of nothing but a cache is none.
 	if missing := agentrun.MissingDeps(root, wt.Path); len(missing) > 0 {
 		install := agentrun.InstallCommand(wt.Path)
 		if install == "" {

@@ -1,7 +1,6 @@
 package agentrun
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -35,7 +34,7 @@ var (
 )
 
 func defaultListPanes() []Pane {
-	out, err := exec.Command("tmux", "list-panes", "-a", "-F", panesFormat).Output()
+	out, err := ReadOutput("tmux", "list-panes", "-a", "-F", panesFormat)
 	if err != nil {
 		return nil
 	}
@@ -63,7 +62,7 @@ func ParsePanes(out string) []Pane {
 }
 
 func defaultProcessTable() []Proc {
-	out, err := exec.Command("ps", "-Ao", "pid=,ppid=,stat=").Output()
+	out, err := ReadOutput("ps", "-Ao", "pid=,ppid=,stat=")
 	if err != nil {
 		return nil
 	}

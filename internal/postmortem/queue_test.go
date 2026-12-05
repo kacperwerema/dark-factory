@@ -306,7 +306,7 @@ func TestMarkedIsTheOwnersRecentMarks(t *testing.T) {
 	if _, err := Overtake(moved, "A1", "9b8b225", "owner", "", now); err != nil {
 		t.Fatal(err)
 	}
-	got := Marked(dir, "owner", now)
+	got := Marked(dir, now, "owner")
 	if len(got) != 2 || got[0].Issue != "till" || got[0].ID != "A1" || got[1].Issue != "cart" || got[1].ID != "A1" {
 		t.Fatalf("marked: %+v", got)
 	}

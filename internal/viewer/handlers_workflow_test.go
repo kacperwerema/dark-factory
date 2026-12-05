@@ -1,7 +1,6 @@
 package viewer
 
 import (
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,39 +53,22 @@ The workflow prompt was clear.
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/retros?classic=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	html := string(body)
-
-	for _, want := range []string{
-		"Project-scoped workflow feedback",
-		"Bug in login",
-		"Good handoff",
-		`href="/p/test-project/issue/bug-in-login"`,
-		"append duplicated a workflow section",
-		"related.json",
-		"Review Retros And Bugs",
-		"Open retros",
-		"Open related bugs",
-	} {
-		if !strings.Contains(html, want) {
-			t.Fatalf("expected retros page to contain %q\n%s", want, html)
+	room := pageGet(t, ts.URL+"/p/test-project/retros")
+	for _, want := range []string{"Bug in login", "Good handoff", `href="/p/test-project/issue/bug-in-login"`} {
+		if !strings.Contains(room, want) {
+			t.Fatalf("expected retros page to contain %q\n%s", want, room)
 		}
 	}
-	if strings.Contains(html, "not part of this project") {
-		t.Fatalf("expected retros page to exclude unrelated global bug reports\n%s", html)
+	bugs := pageGet(t, ts.URL+"/p/test-project/retros?view=bugs")
+	for _, want := range []string{"append duplicated a workflow section", `href="/p/test-project/issue/bug-in-login"`, `data-testid="retro.bug.related_json"`} {
+		if !strings.Contains(bugs, want) {
+			t.Fatalf("expected the bugs view to contain %q\n%s", want, bugs)
+		}
+	}
+	for _, html := range []string{room, bugs} {
+		if strings.Contains(html, "not part of this project") {
+			t.Fatalf("expected retros page to exclude unrelated global bug reports\n%s", html)
+		}
 	}
 }
 
@@ -163,20 +145,12 @@ Needs triage.
 		t.Fatalf("expected bug file to be marked fixed\n%s", string(updatedBug))
 	}
 
-	resp, err = http.Get(ts.URL + "/p/test-project/retros?classic=1&retro_status=processed&bug_status=fixed")
-	if err != nil {
-		t.Fatal(err)
+	if html := pageGet(t, ts.URL+"/p/test-project/retros"); !strings.Contains(html, `data-testid="retro.list.processed"`) {
+		t.Errorf("no processed list after marking the retro processed\n%s", html)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	html := string(body)
-	for _, want := range []string{"Review processed", "status-fixed"} {
-		if !strings.Contains(html, want) {
-			t.Fatalf("expected filtered retros page to contain %q\n%s", want, html)
-		}
+	html := pageGet(t, ts.URL+"/p/test-project/retros?view=bugs&bug_status=fixed")
+	if !strings.Contains(html, `data-testid="retro.bug.bug_json.status">fixed`) {
+		t.Fatalf("expected the fixed bugs to contain bug.json\n%s", html)
 	}
 }
 
@@ -332,7 +306,7 @@ func TestWorkflowDesignerRemoved(t *testing.T) {
 	withMockTmuxSessions(t, nil)
 	ts := newTestServer(t, []tracker.Project{f.proj})
 	defer ts.Close()
-	for _, path := range []string{"/?classic=1", "/board?classic=1", "/graph", "/canvas", "/agents", "/docs?classic=1", "/stats", "/decisions", "/retros?classic=1"} {
+	for _, path := range []string{"/", "/hall", "/graph", "/canvas", "/agents", "/docs", "/stats", "/decisions", "/retros"} {
 		if strings.Contains(pageGet(t, ts.URL+"/p/wb"+path), "workflow-designer") {
 			t.Errorf("%s: still links to the removed workflow designer", path)
 		}

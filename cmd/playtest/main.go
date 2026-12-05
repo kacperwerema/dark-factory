@@ -8,6 +8,7 @@
 //	playtest report -issue S [-apply]    tick passed boxes, comment failures
 //	playtest shots -list F -base U -out D the README's screenshots (make readme-shots)
 //	playtest shot -url U [-w W] [-out F]  one screenshot of one page (make shot)
+//	playtest page-metrics -url U          one page's bytes, DOM nodes, load time (make page-metrics)
 //	playtest serve -scenario N [-ref R]   a scenario board left running (make serve)
 //	playtest stop [-scenario N]           stop what serve started (make serve-stop)
 //
@@ -41,11 +42,13 @@ const usage = `playtest — run issue-viewer playtest sessions (playtest/session
 Commands:
   check                        validate every session: schema, actions, checks,
                                targets (internal/testids), scenarios, step ids
-  ux-test  [-issue SLUG] [-s SESSION] [-step ID,…] [-repeat N] [-jobs N] [-keep] [-headed] [-results FILE]
+  ux-test  [-issue SLUG] [-s SESSION] [-step ID,…] [-repeat N] [-jobs N] [-keep] [-headed] [-fresh] [-results FILE]
                                run the machine checks headless at every viewport;
                                exit 1 on any failure; -repeat N diffs N runs;
                                -jobs N runs N sessions side by side (default 3;
                                1 while mem-guard says BLOCKED or with -headed);
+                               steps share a session's board while each leaves it
+                               unchanged; -fresh stages one per step instead;
                                -results writes sessions, steps and times as JSON
                                (default $CI_RESULTS_DIR/e2e.json in local CI)
   playtest [-issue SLUG] [-s SESSION]
@@ -68,6 +71,13 @@ Commands:
                                serve runs; -ref R also shoots its R board into
                                FILE with .base before the extension; -html also
                                saves each page's rendered HTML for a diff
+  page-metrics -url URL [-w W] [-h H] [-rounds N] [-ref R] [-scenario NAME]
+                               one page's bytes over the wire, DOM node count
+                               and load time (best and median of N cache-less
+                               loads, default 5), each load followed by a blank
+                               baseline page's, with the machine's load and
+                               cores beside them (make page-metrics); -url and
+                               -ref as for shot
   serve    -scenario NAME [-ref REF] [-port N] [-dir DIR]
                                stage the scenario as ux-test does (own HOME, XDG
                                dirs, tmux socket) and leave its board running;
@@ -103,10 +113,11 @@ type opts struct {
 	url, scroll               string
 	scenario, baseRef, dir    string
 	repeat, width, height     int
+	rounds                    int
 	jobs                      int
 	port                      int
 	keep, headed, apply, full bool
-	html                      bool
+	html, fresh               bool
 }
 
 func run(args []string, out, errw io.Writer) int {
@@ -131,10 +142,12 @@ func run(args []string, out, errw io.Writer) int {
 	fs.StringVar(&o.steps, "step", "", "only these step ids (comma-separated)")
 	fs.StringVar(&o.project, "project", "", "check, report: the project of the real issue (default $PLAYTEST_PROJECT, $ISSUE_VIEWER_PROJECT, the configured project whose issues dir is this repo's; else issue-viewer)")
 	fs.StringVar(&o.results, "results", resultsDefault(), "ux-test: also write the e2e results (sessions, steps, times) here; default $CI_RESULTS_DIR/e2e.json in local CI")
+	fs.IntVar(&o.rounds, "rounds", 0, "page-metrics: how many loads of the page, each with a baseline load (default 5)")
 	fs.IntVar(&o.repeat, "repeat", 1, "run N times and fail if results differ")
 	fs.IntVar(&o.jobs, "jobs", defaultJobs, "ux-test: run N sessions side by side, each worker its own Chrome (1 while mem-guard says BLOCKED, or with -headed)")
 	fs.BoolVar(&o.keep, "keep", false, "keep scenario temp dirs")
 	fs.BoolVar(&o.headed, "headed", false, "show the browser during ux-test")
+	fs.BoolVar(&o.fresh, "fresh", false, "ux-test: stage a fresh scenario for every step and viewport instead of sharing a session's unchanged board (make ux-test FRESH=1)")
 	fs.BoolVar(&o.apply, "apply", false, "report: tick and comment through issue-cli")
 	fs.StringVar(&o.list, "list", "", "shots: the shot list (docs/images/shots.yaml)")
 	fs.StringVar(&o.base, "base", "", "shots: the board's URL")
@@ -171,6 +184,8 @@ func run(args []string, out, errw io.Writer) int {
 		return cmdShots(o, out, errw)
 	case "shot":
 		return cmdShot(repo, o, out, errw)
+	case "page-metrics":
+		return cmdMetrics(repo, o, out, errw)
 	case "serve":
 		return cmdServe(repo, o, out, errw)
 	case "stop":
@@ -211,9 +226,10 @@ func loadAll(o opts, out, errw io.Writer, resolve bool) []*Session {
 	all, errs := LoadSessions(o.sessions)
 	v := &Validator{ScenarioDir: o.scenarios}
 	var open func(string) bool
+	var ticked func(issue, id string) bool
 	if resolve {
-		var note string
-		v.Checklist, open, note = boardChecklist(o.project, o.repo, listProjects)
+		b, note := boardChecklist(o.project, o.repo, listProjects)
+		v.Checklist, v.Nearest, open, ticked = b.checklist, b.nearest, b.open, b.ticked
 		if note != "" {
 			fmt.Fprintln(out, "note:", note)
 		}
@@ -221,10 +237,8 @@ func loadAll(o opts, out, errw io.Writer, resolve bool) []*Session {
 	for _, s := range all {
 		errs = append(errs, v.Validate(s)...)
 	}
+	errs = append(errs, ForeignSteps(o.repo, o.sessions, all)...)
 	for _, n := range v.Notes {
-		fmt.Fprintln(out, "note:", n)
-	}
-	if n := UnresolvedNote(v.Unresolved); n != "" {
 		fmt.Fprintln(out, "note:", n)
 	}
 	if len(errs) > 0 {
@@ -236,6 +250,9 @@ func loadAll(o opts, out, errw io.Writer, resolve bool) []*Session {
 	}
 	if resolve {
 		for _, w := range ProofOverlapWarnings(all, open) {
+			fmt.Fprintln(out, "warning:", w)
+		}
+		for _, w := range OwnerProofWarnings(all, open, ticked) {
 			fmt.Fprintln(out, "warning:", w)
 		}
 	}
@@ -298,7 +315,7 @@ func cmdUXTest(repo string, o opts, out, errw io.Writer) int {
 	if len(sel) == 0 {
 		return 1
 	}
-	r := &Runner{Repo: repo, ScenarioDir: o.scenarios, RunsRoot: o.runs, Build: BuildID(repo), Keep: o.keep, Out: out, OwnIssue: OwnIssue(repo, o.issue), Named: o.session}
+	r := &Runner{Repo: repo, ScenarioDir: o.scenarios, RunsRoot: o.runs, Build: BuildID(repo), Keep: o.keep, Fresh: o.fresh, Out: out, OwnIssue: OwnIssue(repo, o.issue), Named: o.session}
 	if o.runs == filepath.Join(repo, ".playtest", "runs") {
 		r.EvidenceRuns = EvidenceRunsDir(repo)
 	}
@@ -386,6 +403,14 @@ func cmdUXTest(repo string, o opts, out, errw io.Writer) int {
 		}
 		fmt.Fprintf(errw, "✗ ux-test failed (%s)\n", uxSummary(len(sel), workers, took))
 	}
+	// The results paths come last, so the line a reader looks for is the
+	// output's last one (a run of another issue's session goes under the
+	// primary checkout, where that issue's Evidence tab reads it).
+	for _, s := range sessions {
+		for _, path := range s.results {
+			fmt.Fprintf(out, "results: %s\n", path)
+		}
+	}
 	return code
 }
 
@@ -405,6 +430,8 @@ type uxSessionRun struct {
 	shotsSkipped bool
 	err          error
 	out, errOut  bytes.Buffer
+	// results is each run's results.yaml, printed after the summary line.
+	results []string
 }
 
 // uxSession runs s (-repeat times) on its own copy of r, writing into the
@@ -424,7 +451,7 @@ func (r *Runner) uxSession(b *Browser, s *Session, o opts) uxSessionRun {
 			return run
 		}
 		run.e2e = append(run.e2e, e2eSession(res, time.Since(start)))
-		fmt.Fprintf(&run.out, "results: %s\n", filepath.Join(dir, "results.yaml"))
+		run.results = append(run.results, filepath.Join(dir, "results.yaml"))
 		if f := failLines(res); len(f) > 0 {
 			run.failed = true
 			run.failLines = append(run.failLines, f...)
@@ -569,18 +596,25 @@ func boardDir(project, repo string, list func() ([]byte, error)) (string, error)
 	return "", errors.New("issue-cli doesn't list it here")
 }
 
-// boardChecklist reads the project's board once and answers each issue's
-// checkbox ids (uppercase) with their sections, and whether each is still
-// open. The issue files are read
-// here, not through issue-cli checklist: a session outlives its issue, and a
-// child per session would add a record to the project's clilog on every
-// validate, a failing one for each issue that has left the board.
+// board is what check reads from the project's board: each issue's
+// checkbox ids (uppercase) with their sections, whether it is still open,
+// whether a box is ticked, and the slug nearest to one not on it.
+type board struct {
+	checklist func(string) (map[string]string, bool)
+	open      func(string) bool
+	ticked    func(issue, id string) bool
+	nearest   func(string) string
+}
+
+// boardChecklist reads the project's board once. The issue files are read
+// here, not through issue-cli checklist: a child per session would add a
+// record to the project's clilog on every validate.
 //
-// A project it can't read gives a nil checklist and open, so nothing is
-// looked up, and the one note that says so.
-func boardChecklist(project, repo string, list func() ([]byte, error)) (func(string) (map[string]string, bool), func(string) bool, string) {
-	unread := func(why string) (func(string) (map[string]string, bool), func(string) bool, string) {
-		return nil, nil, fmt.Sprintf("no board read for project %q (%s; -project, PLAYTEST_PROJECT or LIVE_BOARD names one): step ids checked for shape only", project, why)
+// A project it can't read gives an empty board, so nothing is looked up,
+// and the one note that says so.
+func boardChecklist(project, repo string, list func() ([]byte, error)) (board, string) {
+	unread := func(why string) (board, string) {
+		return board{}, fmt.Sprintf("no board read for project %q (%s; -project, PLAYTEST_PROJECT or LIVE_BOARD names one): step ids checked for shape only", project, why)
 	}
 	dir, err := boardDir(project, repo, list)
 	if err != nil {
@@ -590,20 +624,32 @@ func boardChecklist(project, repo string, list func() ([]byte, error)) (func(str
 	if err != nil {
 		return unread(err.Error())
 	}
-	board := make(map[string]map[string]string, len(issues))
+	ids := make(map[string]map[string]string, len(issues))
 	open := make(map[string]bool, len(issues))
+	ticked := map[string]bool{}
+	slugs := make([]string, 0, len(issues))
 	for _, issue := range issues {
-		ids := map[string]string{}
+		slug := strings.ToLower(issue.Slug)
+		boxes := map[string]string{}
 		for _, it := range tracker.ListCheckboxes(issue.BodyRaw) {
 			if it.ID != "" {
-				ids[strings.ToUpper(it.ID)] = it.Section
+				boxes[strings.ToUpper(it.ID)] = it.Section
+				ticked[slug+"|"+strings.ToUpper(it.ID)] = it.Checked
 			}
 		}
-		board[strings.ToLower(issue.Slug)] = ids
-		open[strings.ToLower(issue.Slug)] = !tracker.IsClosedStatus(nil, issue.Status)
+		ids[slug] = boxes
+		open[slug] = !tracker.IsClosedStatus(nil, issue.Status)
+		slugs = append(slugs, slug)
 	}
-	return func(slug string) (map[string]string, bool) {
-		ids, ok := board[strings.ToLower(slug)]
-		return ids, ok
-	}, func(slug string) bool { return open[strings.ToLower(slug)] }, ""
+	return board{
+		checklist: func(slug string) (map[string]string, bool) {
+			b, ok := ids[strings.ToLower(slug)]
+			return b, ok
+		},
+		open: func(slug string) bool { return open[strings.ToLower(slug)] },
+		ticked: func(slug, id string) bool {
+			return ticked[strings.ToLower(slug)+"|"+strings.ToUpper(id)]
+		},
+		nearest: func(slug string) string { return nearestSlug(slug, slugs) },
+	}, ""
 }

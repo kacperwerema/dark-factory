@@ -32,21 +32,20 @@ func TestCompanyShowsAGroupWithItsDepartmentsInside(t *testing.T) {
 	withGTMGroup(&a)
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, company := getBody(t, ts.URL+"/p/agents/company")
 
-	g := strings.Index(company, `data-testid="company.room.group"`)
-	inside := strings.Index(company, `data-testid="company.room.group.departments"`)
-	mkt := strings.Index(company, `<span class="wb-room-title">Marketing`)
-	ops := strings.Index(company, `<span class="wb-room-title">Ops`)
-	if g < 0 || inside < g || mkt < inside || ops < mkt {
-		t.Fatalf("want the GTM room, Marketing inside it, then Ops (group %d, inside %d, marketing %d, ops %d)", g, inside, mkt, ops)
+	g := strings.Index(company, `data-testid="floor.tile.group"`)
+	mkt := strings.Index(company, `data-testid="floor.sub"`)
+	ops := strings.Index(company, `data-testid="floor.tile.dept"`)
+	if g < 0 || mkt < g || ops < mkt {
+		t.Fatalf("want the GTM wing, Marketing inside it, then Ops (group %d, marketing %d, ops %d)", g, mkt, ops)
 	}
-	if strings.Count(company, `<span class="wb-room-title">Marketing`) != 1 {
+	if strings.Count(company, `data-testid="floor.sub"`) != 1 {
 		t.Error("Marketing is drawn once, inside GTM")
 	}
-	assertContains(t, company, "1 department · ", "A steady pipeline", "lead-agents-gtm", `data-spawn-lead="/p/agents/lead/spawn?dept=gtm"`, `data-testid="company.room.group.waiting"`)
-	if c := strings.Count(company, `data-testid="company.room.dept"`); c != 2 {
-		t.Errorf("department rooms = %d, want Marketing and Ops", c)
+	assertContains(t, company, "1 department · ", "A steady pipeline", "lead-agents-gtm", `data-spawn-lead="/p/agents/lead/spawn?dept=gtm"`, `data-testid="floor.group.waiting"`)
+	if c := strings.Count(company, `data-testid="floor.tile.dept"`); c != 1 {
+		t.Errorf("department tiles = %d, want Ops alone", c)
 	}
 }
 
@@ -113,9 +112,9 @@ func TestNewDeptTileAddsAGroupThenNoMore(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	_, company := getBody(t, ts.URL+"/p/acme/company?classic=1")
-	assertContains(t, company, `value="gtm"`, "group: installs Marketing under it")
-	if strings.Contains(company, `data-testid="company.new_dept.parent"`) {
+	_, pick := getBody(t, ts.URL+"/p/acme/departments/new")
+	assertContains(t, pick, `value="gtm"`, "group: installs Marketing under it")
+	if strings.Contains(pick, `data-testid="company.new_dept.parent"`) {
 		t.Error("no group yet: the tile asks for none")
 	}
 	_, preview := getBody(t, ts.URL+"/p/acme/departments/new?template=gtm")
@@ -129,9 +128,9 @@ func TestNewDeptTileAddsAGroupThenNoMore(t *testing.T) {
 	cfg, _ := os.ReadFile(config)
 	assertContains(t, string(cfg), "- name: GTM", "- name: Marketing", "parent: gtm")
 
-	_, company = getBody(t, ts.URL+resp.Header.Get("Location"))
+	_, company := getBody(t, ts.URL+resp.Header.Get("Location"))
 	assertContains(t, company, "✓ Added GTM: "+strconv.Itoa(wrote)+" files written", `data-testid="floor.tile.group"`, `3 templates left`)
-	_, pick := getBody(t, ts.URL+"/p/acme/departments/new")
+	_, pick = getBody(t, ts.URL+"/p/acme/departments/new")
 	assertContains(t, pick, `value="video"`)
 	// Sales (under GTM), Video and Legal are the templates left; with them added
 	// the tile offers none.
@@ -145,7 +144,7 @@ func TestNewDeptTileAddsAGroupThenNoMore(t *testing.T) {
 		t.Fatalf("add legal: status %d", resp.StatusCode)
 	}
 	cfg, _ = os.ReadFile(config)
-	_, company = getBody(t, ts.URL+"/p/acme/company?classic=1")
+	_, company = getBody(t, ts.URL+"/p/acme/company")
 	assertContains(t, company, "Every department template is added")
 	if strings.Contains(company, `data-testid="company.new_dept.form"`) {
 		t.Error("every template is added: the tile still has its form")
@@ -177,8 +176,8 @@ func TestNewDeptTileAddsADepartmentUnderAGroup(t *testing.T) {
 	ts := newTestServer(t, projects)
 	defer ts.Close()
 
-	_, company := getBody(t, ts.URL+"/p/acme/company?classic=1")
-	assertContains(t, company, `data-testid="company.new_dept.parent"`, `<option value="biz">Biz</option>`)
+	_, pick := getBody(t, ts.URL+"/p/acme/departments/new")
+	assertContains(t, pick, `data-testid="company.new_dept.parent"`, `<option value="biz">Biz</option>`)
 	resp := postAdd(t, ts.URL, url.Values{"template": {"marketing"}, "parent": {"biz"}}, sameOrigin)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("add under biz: status %d", resp.StatusCode)

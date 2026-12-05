@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -67,7 +68,7 @@ steps:
   - id: TP2
     title: the same criterion, by machine
     proves: [AC1]
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
 `
 
 // check prints the warning and still passes: a warning, not a problem. The
@@ -99,5 +100,68 @@ func TestPlaytestGuideSaysWhatProvesDoes(t *testing.T) {
 				t.Errorf("%s: missing %q", path, want)
 			}
 		}
+	}
+}
+
+// A judgement step's proves: is named with its file and line: the criterion
+// becomes the owner's. One a machine step also proves is the overlap
+// warning's, a ticked one is left out, and a closed issue says nothing.
+func TestOwnerProofWarnings(t *testing.T) {
+	judge := overlapStep("TP1", "reads well", "AC1", "AC2", "AC3")
+	judge.Line = 12
+	sessions := []*Session{
+		{Name: "a", Issue: "cli/one", File: "playtest/sessions/a.yaml", Steps: []*Step{
+			judge,
+			overlapStep("TP2", "", "AC2"),
+		}},
+		{Name: "c", Issue: "cli/closed", File: "playtest/sessions/c.yaml", Steps: []*Step{overlapStep("TP1", "fine", "AC1")}},
+	}
+	open := func(issue string) bool { return issue == "cli/one" }
+	ticked := func(issue, id string) bool { return issue == "cli/one" && id == "AC3" }
+	got := OwnerProofWarnings(sessions, open, ticked)
+	if len(got) != 1 {
+		t.Fatalf("want one warning for a.yaml TP1, got:\n%s", strings.Join(got, "\n"))
+	}
+	if want := "playtest/sessions/a.yaml:12: judgement step TP1 proves AC1: that makes AC1 the owner's"; !strings.HasPrefix(got[0], want) {
+		t.Errorf("warning = %q, want prefix %q", got[0], want)
+	}
+	if got := OwnerProofWarnings(sessions, open, nil); len(got) != 1 || !strings.Contains(got[0], "proves AC1, AC3:") {
+		t.Errorf("unticked AC3 left out: %v", got)
+	}
+}
+
+const ownerProofSession = `session: s
+issue: cli/real
+scenario: basic
+steps:
+  - id: TP1
+    title: a step
+    proves: [AC1]
+    do: look
+    expect: it reads well
+`
+
+// make playtest-check prints it with the session file and line and still
+// passes; a done issue's step, or a ticked criterion, says nothing.
+func TestCheckWarnsWhenAJudgementStepProves(t *testing.T) {
+	b := newCheckBoard(t, "TP1")
+	writeBoardSession(t, b, ownerProofSession)
+	if code, out, errw := b.check(t); code != 0 || strings.Contains(out, "warning:") {
+		t.Fatalf("done issue: code %d\nout: %s\nerr: %s", code, out, errw)
+	}
+
+	b.setStatus(t, "in progress")
+	code, out, errw := b.check(t)
+	want := filepath.Join(b.sessions, "s.yaml") + ":5: judgement step TP1 proves AC1: that makes AC1 the owner's"
+	if code != 0 || !strings.Contains(out, "warning: "+want) {
+		t.Fatalf("open issue: want %q\ncode %d\nout: %s\nerr: %s", want, code, out, errw)
+	}
+
+	body := strings.Replace(mustRead(t, b.issue), "- [ ] AC1", "- [x] AC1", 1)
+	if err := os.WriteFile(b.issue, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errw := b.check(t); code != 0 || strings.Contains(out, "warning:") {
+		t.Fatalf("ticked AC1: code %d\nout: %s\nerr: %s", code, out, errw)
 	}
 }

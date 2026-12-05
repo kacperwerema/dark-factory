@@ -4,23 +4,33 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// fakeGH puts a stand-in gh first on PATH that records its arguments and
-// the GH_TOKEN it saw in rec, then exits with exit. HOME is an empty folder,
-// so nothing under a home path can be what makes the close work.
+// fakeGHBody is the stand-in gh: it records its arguments and the GH_TOKEN
+// it saw in $FAKEGH_REC, prints $FAKEGH_STDERR and exits $FAKEGH_EXIT. The
+// body is the same in every test and every run, so standin.Write's cache
+// holds it already checked and no test waits on macOS's first-exec check.
+const fakeGHBody = `printf 'token=%s\nargs=%s\n' "${GH_TOKEN-unset}" "$*" > "$FAKEGH_REC.tmp" && mv "$FAKEGH_REC.tmp" "$FAKEGH_REC"
+printf '%s' "$FAKEGH_STDERR" >&2
+exit "$FAKEGH_EXIT"`
+
+// fakeGH puts the stand-in gh first on PATH, told to exit with exit after
+// printing stderr, and returns where it records what it saw. HOME is an
+// empty folder, so nothing under a home path can be what makes the close
+// work.
 func fakeGH(t *testing.T, exit int, stderr string) (rec string) {
 	t.Helper()
 	bin := t.TempDir()
 	rec = filepath.Join(t.TempDir(), "gh.rec")
-	writeScript(t, filepath.Join(bin, "gh"),
-		`printf 'token=%s\nargs=%s\n' "${GH_TOKEN-unset}" "$*" > "`+rec+`.tmp" && mv "`+rec+`.tmp" "`+rec+`"`+"\n"+
-			`printf '%s' '`+stderr+`' >&2`+"\n"+
-			"exit "+string(rune('0'+exit)))
+	writeScript(t, filepath.Join(bin, "gh"), fakeGHBody)
+	t.Setenv("FAKEGH_REC", rec)
+	t.Setenv("FAKEGH_EXIT", strconv.Itoa(exit))
+	t.Setenv("FAKEGH_STDERR", stderr)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GH_TOKEN", "")

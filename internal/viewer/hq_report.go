@@ -338,129 +338,11 @@ func deptBox(p *tracker.Project, prefix string, dept tracker.Department, color s
 	if sec == nil {
 		sec = &weekplan.Section{Box: key, Name: dept.Name}
 	}
-	if len(sec.Goals) > 0 {
-		moved := 0
-		row := HQRRow{Label: "Goals"}
-		for _, g := range sec.Goals {
-			if g.Moved {
-				moved++
-			}
-			text := g.Name + ": " + g.Value
-			switch {
-			case g.Target != "" && g.Progress == nil:
-				text += " (target " + g.Target + ")"
-			case g.Target != "":
-				text += " of " + g.Target
-			}
-			if g.Progress != nil {
-				text += fmt.Sprintf(" (%d%%)", *g.Progress)
-			}
-			row.Lines = append(row.Lines, HQRLine{Text: text + " · " + g.Move})
-		}
-		b.Rows = append(b.Rows, row)
-		b.Parts = append(b.Parts, HQRPart{Text: fmt.Sprintf("%d of %s moved", moved, plural(len(sec.Goals), "goal", "goals"))})
-	}
-	if n := len(sec.Review) + len(sec.Reviewed) + len(sec.Published); n > 0 {
-		row := HQRRow{Label: "Outputs"}
-		shelf := shelfURL(prefix, key, "")
-		add := func(list []weekplan.OutputLine, word, tone string) {
-			for _, o := range list {
-				row.Lines = append(row.Lines, HQRLine{Text: word + ": " + o.Title + " (" + o.Kind + ", " + o.Date + ")", URL: shelf, Tone: tone})
-			}
-		}
-		add(sec.Published, "shipped", "green")
-		add(sec.Reviewed, "reviewed", "")
-		add(sec.Review, "waiting on your review", "you")
-		b.Rows = append(b.Rows, row)
-		if len(sec.Published) > 0 {
-			b.Parts = append(b.Parts, HQRPart{Text: fmt.Sprintf("%d shipped", len(sec.Published)), Tone: "green"})
-		}
-		if len(sec.Review) > 0 {
-			b.Parts = append(b.Parts, HQRPart{Text: plural(len(sec.Review), "output", "outputs") + " to review", Tone: "you"})
-		}
-	}
-	if len(sec.Jobs) > 0 {
-		row := HQRRow{Label: "Jobs"}
-		due, missed := 0, 0
-		for _, j := range sec.Jobs {
-			text := j.Name + " (" + j.Schedule + ")"
-			tone := ""
-			switch {
-			case j.Error != "":
-				text, tone = text+" · error: "+j.Error, "red"
-			case j.Due:
-				due++
-				text += " · due"
-				if j.Reason != "" {
-					text += ": " + j.Reason
-				}
-			default:
-				text += " · not due"
-			}
-			if j.Missed > 0 {
-				missed += j.Missed
-				text += " · missed " + plural(j.Missed, "period", "periods")
-				tone = "red"
-			}
-			url := ""
-			if j.Last != "" {
-				text += " · last run " + j.Last + " (" + j.Status + ")"
-				url = prefix + "/issue/" + j.Last
-			} else {
-				text += " · never run"
-			}
-			row.Lines = append(row.Lines, HQRLine{Text: text, URL: url, Tone: tone})
-		}
-		b.Rows = append(b.Rows, row)
-		if due > 0 {
-			b.Parts = append(b.Parts, HQRPart{Text: plural(due, "job", "jobs") + " due"})
-		}
-		if missed > 0 {
-			b.Parts = append(b.Parts, HQRPart{Text: "missed " + plural(missed, "period", "periods"), Tone: "red"})
-		}
-	}
-	if len(sec.Blocked) > 0 {
-		row := HQRRow{Label: "Blocked"}
-		var on []string
-		seen, slugs := map[string]bool{}, map[string]bool{}
-		for _, l := range sec.Blocked {
-			slugs[l.Slug] = true
-			row.Lines = append(row.Lines, HQRLine{Text: l.Title + " (" + l.Status + ") · on " + l.On + " · " + l.Why, URL: prefix + "/issue/" + l.Slug, Tone: "red"})
-			who := l.On
-			if i := strings.Index(who, " ("); i > 0 {
-				who = who[:i]
-			}
-			if !seen[who] {
-				seen[who] = true
-				on = append(on, who)
-			}
-		}
-		b.Rows = append(b.Rows, row)
-		b.Parts = append(b.Parts, HQRPart{Text: fmt.Sprintf("%d blocked (on %s)", len(slugs), strings.Join(on, ", ")), Tone: "red"})
-	}
-	if len(sec.HandoffsIn)+len(sec.HandoffsOut) > 0 {
-		row := HQRRow{Label: "Handoffs"}
-		hl := func(h weekplan.HandoffLine, dir string) HQRLine {
-			text := h.Title + " · " + dir + " " + h.Other
-			switch {
-			case h.Waiting != "":
-				text += " · waiting on " + h.Waiting + " to forward it"
-			case h.State != "":
-				text += " · " + h.State
-			default:
-				text += " · at " + h.Status
-			}
-			return HQRLine{Text: text, URL: prefix + "/issue/" + h.Slug}
-		}
-		for _, h := range sec.HandoffsIn {
-			row.Lines = append(row.Lines, hl(h, "from"))
-		}
-		for _, h := range sec.HandoffsOut {
-			row.Lines = append(row.Lines, hl(h, "to"))
-		}
-		b.Rows = append(b.Rows, row)
-		b.Parts = append(b.Parts, HQRPart{Text: fmt.Sprintf("handoffs %d in · %d out", len(sec.HandoffsIn), len(sec.HandoffsOut))})
-	}
+	deptGoals(&b, sec)
+	deptOutputs(&b, sec, shelfURL(prefix, key, ""))
+	deptJobs(&b, sec, prefix)
+	deptBlocked(&b, sec, prefix)
+	deptHandoffs(&b, sec, prefix)
 	if part, row := spendParts(sp, key); part != nil {
 		b.Parts = append(b.Parts, *part)
 		b.Rows = append(b.Rows, *row)
@@ -489,6 +371,155 @@ func deptBox(p *tracker.Project, prefix string, dept tracker.Department, color s
 		b.Rows = append([]HQRRow{health}, b.Rows...)
 	}
 	return b
+}
+
+// deptGoals adds the section's goals: a row and how many moved.
+func deptGoals(b *HQRBox, sec *weekplan.Section) {
+	if len(sec.Goals) == 0 {
+		return
+	}
+	moved := 0
+	row := HQRRow{Label: "Goals"}
+	for _, g := range sec.Goals {
+		if g.Moved {
+			moved++
+		}
+		text := g.Name + ": " + g.Value
+		switch {
+		case g.Target != "" && g.Progress == nil:
+			text += " (target " + g.Target + ")"
+		case g.Target != "":
+			text += " of " + g.Target
+		}
+		if g.Progress != nil {
+			text += fmt.Sprintf(" (%d%%)", *g.Progress)
+		}
+		row.Lines = append(row.Lines, HQRLine{Text: text + " · " + g.Move})
+	}
+	b.Rows = append(b.Rows, row)
+	b.Parts = append(b.Parts, HQRPart{Text: fmt.Sprintf("%d of %s moved", moved, plural(len(sec.Goals), "goal", "goals"))})
+}
+
+// deptOutputs adds the section's outputs: shipped, reviewed and waiting
+// on the owner's review, each linking to the shelf.
+func deptOutputs(b *HQRBox, sec *weekplan.Section, shelf string) {
+	if len(sec.Review)+len(sec.Reviewed)+len(sec.Published) == 0 {
+		return
+	}
+	row := HQRRow{Label: "Outputs"}
+	add := func(list []weekplan.OutputLine, word, tone string) {
+		for _, o := range list {
+			row.Lines = append(row.Lines, HQRLine{Text: word + ": " + o.Title + " (" + o.Kind + ", " + o.Date + ")", URL: shelf, Tone: tone})
+		}
+	}
+	add(sec.Published, "shipped", "green")
+	add(sec.Reviewed, "reviewed", "")
+	add(sec.Review, "waiting on your review", "you")
+	b.Rows = append(b.Rows, row)
+	if len(sec.Published) > 0 {
+		b.Parts = append(b.Parts, HQRPart{Text: fmt.Sprintf("%d shipped", len(sec.Published)), Tone: "green"})
+	}
+	if len(sec.Review) > 0 {
+		b.Parts = append(b.Parts, HQRPart{Text: plural(len(sec.Review), "output", "outputs") + " to review", Tone: "you"})
+	}
+}
+
+// deptJobs adds the section's jobs: each one's schedule, whether it is
+// due, missed periods and its last run.
+func deptJobs(b *HQRBox, sec *weekplan.Section, prefix string) {
+	if len(sec.Jobs) == 0 {
+		return
+	}
+	row := HQRRow{Label: "Jobs"}
+	due, missed := 0, 0
+	for _, j := range sec.Jobs {
+		text := j.Name + " (" + j.Schedule + ")"
+		tone := ""
+		switch {
+		case j.Error != "":
+			text, tone = text+" · error: "+j.Error, "red"
+		case j.Due:
+			due++
+			text += " · due"
+			if j.Reason != "" {
+				text += ": " + j.Reason
+			}
+		default:
+			text += " · not due"
+		}
+		if j.Missed > 0 {
+			missed += j.Missed
+			text += " · missed " + plural(j.Missed, "period", "periods")
+			tone = "red"
+		}
+		url := ""
+		if j.Last != "" {
+			text += " · last run " + j.Last + " (" + j.Status + ")"
+			url = prefix + "/issue/" + j.Last
+		} else {
+			text += " · never run"
+		}
+		row.Lines = append(row.Lines, HQRLine{Text: text, URL: url, Tone: tone})
+	}
+	b.Rows = append(b.Rows, row)
+	if due > 0 {
+		b.Parts = append(b.Parts, HQRPart{Text: plural(due, "job", "jobs") + " due"})
+	}
+	if missed > 0 {
+		b.Parts = append(b.Parts, HQRPart{Text: "missed " + plural(missed, "period", "periods"), Tone: "red"})
+	}
+}
+
+// deptBlocked adds the section's blocked issues and who they wait on.
+func deptBlocked(b *HQRBox, sec *weekplan.Section, prefix string) {
+	if len(sec.Blocked) == 0 {
+		return
+	}
+	row := HQRRow{Label: "Blocked"}
+	var on []string
+	seen, slugs := map[string]bool{}, map[string]bool{}
+	for _, l := range sec.Blocked {
+		slugs[l.Slug] = true
+		row.Lines = append(row.Lines, HQRLine{Text: l.Title + " (" + l.Status + ") · on " + l.On + " · " + l.Why, URL: prefix + "/issue/" + l.Slug, Tone: "red"})
+		who := l.On
+		if i := strings.Index(who, " ("); i > 0 {
+			who = who[:i]
+		}
+		if !seen[who] {
+			seen[who] = true
+			on = append(on, who)
+		}
+	}
+	b.Rows = append(b.Rows, row)
+	b.Parts = append(b.Parts, HQRPart{Text: fmt.Sprintf("%d blocked (on %s)", len(slugs), strings.Join(on, ", ")), Tone: "red"})
+}
+
+// deptHandoffs adds the section's handoffs in and out.
+func deptHandoffs(b *HQRBox, sec *weekplan.Section, prefix string) {
+	if len(sec.HandoffsIn)+len(sec.HandoffsOut) == 0 {
+		return
+	}
+	row := HQRRow{Label: "Handoffs"}
+	hl := func(h weekplan.HandoffLine, dir string) HQRLine {
+		text := h.Title + " · " + dir + " " + h.Other
+		switch {
+		case h.Waiting != "":
+			text += " · waiting on " + h.Waiting + " to forward it"
+		case h.State != "":
+			text += " · " + h.State
+		default:
+			text += " · at " + h.Status
+		}
+		return HQRLine{Text: text, URL: prefix + "/issue/" + h.Slug}
+	}
+	for _, h := range sec.HandoffsIn {
+		row.Lines = append(row.Lines, hl(h, "from"))
+	}
+	for _, h := range sec.HandoffsOut {
+		row.Lines = append(row.Lines, hl(h, "to"))
+	}
+	b.Rows = append(b.Rows, row)
+	b.Parts = append(b.Parts, HQRPart{Text: fmt.Sprintf("handoffs %d in · %d out", len(sec.HandoffsIn), len(sec.HandoffsOut))})
 }
 
 // leadProgress is the department lead's newest progress: comment on an

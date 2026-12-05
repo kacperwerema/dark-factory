@@ -172,4 +172,15 @@ func TestReplaceWarnsWhenItDropsOneCheckbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContains(t, stdout.String(), "⚠ the new body drops 1 box the old section had; D1 no longer names it:\n  D1 [ ] first task\n")
+	// A box the old section lacked came with it, so it may be a rewording.
+	assertContains(t, stdout.String(), "  only a box's text changed? next time, to keep its id: issue-cli check-edit "+slug+" D1 --text '<new text>'\n")
+
+	// Only dropped: no box to take its place, so nothing about check-edit.
+	stdout.Reset()
+	if err := runReplace(ctx, []string{slug, "--section", "Design", "--body", "- [ ] second task"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stdout.String(), "check-edit") {
+		t.Errorf("a plain drop named check-edit:\n%s", stdout)
+	}
 }

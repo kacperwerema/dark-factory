@@ -25,7 +25,6 @@
 .wb-rbtn--shadow:active { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--ink); }
 .wb-rbtn--mono { font-family: var(--mono); font-weight: 600; font-size: 13px; }
 .wb-rlink { margin-left: auto; font-size: 13.5px; font-weight: 700; }
-.wb-rtitle-actions .wb-rlink { margin-left: 4px; }
 /* actions: buttons, links, copy-commands */
 .wb-ract { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 14px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-weight: 800; font-size: 14px; text-decoration: none; cursor: pointer; background: #fff; color: var(--ink); }
 .wb .wb-ract--you { background: var(--you); color: var(--ink); }
@@ -152,3 +151,28 @@
 .wb-rrelease { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid #E1E5EB; }
 .wb-rrelease:last-of-type { border-bottom: 0; }
 .wb-rrelease-sum { font-size: 13px; line-height: 1.4; color: #3A4252; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* The Epics card: one grid for area and epic rows; on a phone the bar and chips go under the title. */
+.wb-repics-head { align-items: center; }
+.wb-repics-controls { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.wb-repics .wb-seg-item { border: 0; background: transparent; font: inherit; gap: 5px; cursor: pointer; }
+.wb-repics .wb-seg-item--on { background: var(--ink); color: #fff; }
+.wb-repics-version { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
+.wb-repics-version select, .wb-repics-filter { min-height: 32px; padding: 0 10px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; color: var(--ink); font: inherit; font-size: 13px; min-width: 0; max-width: 100%; }
+.wb-repics-filter { width: 150px; }
+.wb-repics-panel { display: flex; flex-direction: column; gap: 8px; }
+.wb-repics-panel[hidden], .wb-repics [hidden] { display: none; }
+.wb-repics-area { border: 1.5px solid var(--line); border-radius: 12px; padding: 4px 12px; min-width: 0; }
+.wb-repics-area > summary { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; list-style: none; }
+.wb-repics-area > summary::-webkit-details-marker { display: none; }
+.wb-repics-area > summary::before { content: "▸"; flex: none; width: 12px; font-weight: 800; }
+.wb-repics-area[open] > summary::before { content: "▾"; }
+.wb-repics-row { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 110px 96px 150px; align-items: center; gap: 12px; }
+.wb-repics-name { font-size: 14.5px; font-weight: 800; overflow-wrap: anywhere; }
+.wb-repics-epic { padding: 8px 0 8px 20px; border-top: 1px solid #E1E5EB; }
+.wb-repics-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.wb-repics-num { text-align: right; font-family: var(--display); font-weight: 800; font-size: 15px; }
+.wb-repics-later { display: block; font-family: var(--ui); font-size: 12px; font-weight: 600; color: var(--muted-2); }
+.wb-repics-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; font-size: 12px; font-weight: 700; }
+.wb-repics-more { padding: 6px 0 6px 20px; border-top: 1px solid #E1E5EB; }
+.wb-repics-more .wb-repics-epic { padding-left: 0; }
+.wb .wb-repics a.wb-chip { text-decoration: none; border: 1.5px solid var(--you); }

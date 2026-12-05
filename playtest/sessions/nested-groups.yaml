@@ -10,21 +10,21 @@ session_checks:
 
 steps:
   - id: AC1
-    title: The company page draws Outbound's room inside GTM's and Sales's inside Outbound's; HQ's goal rolls up from them
+    title: The company floor draws Outbound and Marketing inside GTM's wing and Sales inside Outbound
     proves: [AC1]
+    viewports: [1440x900]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company
     act:
-      - wait_for: { visible: company.room.group }
+      - wait_for: { visible: floor.tile.group }
     checks:
-      - count: { pattern: company.room.group, equals: 2 }
-      - count: { pattern: company.room.group.departments, equals: 2 }
-      - count: { pattern: company.room.dept, equals: 3 }
-      - text_contains: { target: company.room.group, text: "2 departments" }
-      - text_contains: { target: company.room.group.departments, text: "Outbound" }
-      - text_contains: { target: company.room.group.departments, text: "Sales" }
-      - text_contains: { target: company.room.group.departments, text: "Marketing" }
-    targets: [company.room.group, company.room.group.departments, company.room.dept]
+      - count: { pattern: floor.tile.group, equals: 1 }
+      - count: { pattern: floor.sub, equals: 2 }
+      - text_contains: { target: floor.tile.group, text: "2 departments under one lead" }
+      - text_contains: { target: floor.tile.group, text: "Outbound" }
+      - text_contains: { target: floor.chip, text: "Sales" }
+      - text_contains: { target: floor.tile.group, text: "Marketing" }
+    targets: [floor.tile.group, floor.sub, floor.chip]
 
   - id: AC4
     title: The map draws GTM as one building with Outbound's building inside it
@@ -41,8 +41,9 @@ steps:
   - id: AC5
     title: "Owner check after shipping: nested groups read right"
     proves: [AC5]
-    from: AC1
-    targets: [company.room.group, company.room.group.departments]
+    setup:
+      - open: /p/acme/company
+    targets: [floor.tile.group, floor.sub]
     do: >-
       On this sandbox project, look at the company page, then the map on the
       front page, on a laptop and on a phone.

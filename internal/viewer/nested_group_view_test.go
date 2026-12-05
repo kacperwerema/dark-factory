@@ -32,23 +32,26 @@ func TestCompanyNestsAGroupInsideAGroup(t *testing.T) {
 	withNestedGroups(&a)
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, company := getBody(t, ts.URL+"/p/agents/company")
 
 	at := func(box string) int { return strings.Index(company, `data-box="`+box+`"`) }
-	gtm, out, sales, mkt, ops := at("gtm"), at("outbound"), at("sales"), at("marketing"), at("ops")
-	if gtm < 0 || out < gtm || sales < out || mkt < sales || ops < mkt {
-		t.Fatalf("want GTM, Outbound inside it, Sales inside Outbound, then Marketing, then Ops (gtm %d, outbound %d, sales %d, marketing %d, ops %d)", gtm, out, sales, mkt, ops)
+	gtm, out, mkt, ops := at("gtm"), at("outbound"), at("marketing"), at("ops")
+	if gtm < 0 || out < gtm || mkt < out || ops < mkt {
+		t.Fatalf("want GTM, Outbound inside it, then Marketing, then Ops (gtm %d, outbound %d, marketing %d, ops %d)", gtm, out, mkt, ops)
 	}
-	if c := strings.Count(company, `data-testid="company.room.group"`); c != 2 {
-		t.Errorf("group rooms = %d, want GTM and Outbound", c)
+	// Sales is a chip of Outbound's sub-room.
+	sub := section(company, `data-testid="floor.head.outbound"`, `data-testid="floor.head.marketing"`)
+	assertContains(t, sub, `href="#room-sales" data-pick="sales"`)
+	if c := strings.Count(company, `data-testid="floor.tile.group"`); c != 1 {
+		t.Errorf("wings = %d, want GTM", c)
 	}
-	if c := strings.Count(company, `data-testid="company.room.dept"`); c != 3 {
-		t.Errorf("department rooms = %d, want Sales, Marketing and Ops", c)
+	if c := strings.Count(company, `data-testid="floor.sub"`); c != 2 {
+		t.Errorf("sub-rooms = %d, want Outbound and Marketing", c)
 	}
 	if strings.Count(company, `data-box="sales"`) != 1 {
 		t.Error("Sales is drawn once, inside Outbound")
 	}
-	assertContains(t, company, "2 departments · ", "1 department · ", "lead-agents-outbound")
+	assertContains(t, company, "2 departments under one lead", "lead-agents-outbound")
 }
 
 func TestMapDrawsANestedGroupInsideItsGroup(t *testing.T) {

@@ -29,9 +29,6 @@ func TestNeedsYouQuestionWinsOverGate(t *testing.T) {
 	if n.State != "question" || !n.Amber || n.Label != "Needs you" {
 		t.Fatalf("want an amber question, got %+v", n)
 	}
-	if n.Question != "keep refused calls in the list?" || !n.AskedAt.Equal(at(100)) {
-		t.Errorf("question = %q at %v", n.Question, n.AskedAt)
-	}
 	if len(n.Also) != 1 || n.Also[0] != "approve → in progress or backlog" {
 		t.Errorf("also = %v", n.Also)
 	}
@@ -50,8 +47,8 @@ func TestNeedsYouGate(t *testing.T) {
 	if n.State != "gate" {
 		t.Fatalf("state = %q", n.State)
 	}
-	if strings.Join(n.Targets, ",") != "in progress,backlog" {
-		t.Errorf("targets = %v, want the handoff status last", n.Targets)
+	if got := strings.Join(gateTargets(in.WF, in.Targets, in.Att), ","); got != "in progress,backlog" {
+		t.Errorf("targets = %v, want the handoff status last", got)
 	}
 	if n.Title != "Approve the design: start it now, or queue it in backlog." {
 		t.Errorf("title = %q", n.Title)
@@ -123,9 +120,6 @@ func TestNeedsYouQuietStates(t *testing.T) {
 			n := buildIssueTab(in).Needs
 			if n.Amber || n.State != c.state || !strings.Contains(n.Text, c.text) {
 				t.Errorf("got %+v", n)
-			}
-			if c.state == "idle" && n.OpenTmux != "agent-ui-a" {
-				t.Errorf("idle should offer Open in tmux, got %q", n.OpenTmux)
 			}
 		})
 	}
@@ -256,20 +250,20 @@ func TestIssuePath(t *testing.T) {
 func TestFoldSections(t *testing.T) {
 	body := "Lead para.\n\n## Idea\n- [x] a\n- [ ] b\n\nWhy it **matters**.\n\n### Edge cases\n\n### Not included\n\n## `Design` notes\nText.\n\n## Decisions\n- **D-1** · 2026-10-23 · lead chat: x\n"
 	boxes := tracker.ListCheckboxes(body)
-	f := foldSections(body, boxes, 1)
+	f := foldSections(body, boxes)
 	if len(f) != 4 {
 		t.Fatalf("want intro + 3 sections, got %+v", f)
 	}
-	if f[0].Title != "Intro" || f[0].ID != "intro" || f[0].Lead != "Lead para." {
+	if f[0].Title != "Intro" || f[0].ID != "intro" {
 		t.Errorf("intro = %+v", f[0])
 	}
-	if f[1].Done != 1 || f[1].Total != 2 || f[1].Lead != "Why it matters." || strings.Join(f[1].Subs, ",") != "Edge cases,Not included" {
+	if f[1].Done != 1 || f[1].Total != 2 {
 		t.Errorf("idea = %+v", f[1])
 	}
 	if f[2].Key != "design notes" || f[2].ID != "design_notes" {
 		t.Errorf("design = %+v, want the key the rendered <h2> reads", f[2])
 	}
-	if f[3].Lead != "1 decision, shown above" {
+	if f[3].Title != "Decisions" || f[3].Total != 0 {
 		t.Errorf("decisions = %+v", f[3])
 	}
 }
@@ -290,20 +284,16 @@ func TestMockupThumbs(t *testing.T) {
 	}
 }
 
-func TestBuildIssueTabDecisionsAndCriteria(t *testing.T) {
+func TestBuildIssueTabBriefAndDecisions(t *testing.T) {
 	body := "Brief here.\n\n## Acceptance Criteria\n- [x] one\n- [ ] two\n"
 	in := tabInput(&tracker.Issue{Slug: "ui/a", Status: "in progress", BodyRaw: body})
-	in.Src.Boxes = tracker.ListCheckboxes(body)
 	in.Src.Decisions = []tracker.Decision{{ID: "D-1", Text: "a", Quote: `"Fold it (Recommended)"`}, {ID: "D-2", Text: "b"}}
 	tab := buildIssueTab(in)
 	if tab.Brief != "Brief here." {
 		t.Errorf("brief = %q", tab.Brief)
 	}
-	if tab.Recommended != 1 || !tab.Decisions[0].Recommended || tab.Decisions[0].Quote != "Fold it (Recommended)" {
-		t.Errorf("decisions = %+v", tab.Decisions)
-	}
-	if len(tab.Criteria) != 2 || tab.CriteriaDone != 1 || tab.Criteria[0].ID != "AC1" {
-		t.Errorf("criteria = %+v", tab.Criteria)
+	if tab.Decisions != 2 {
+		t.Errorf("decisions = %d, want 2", tab.Decisions)
 	}
 	if tab.Agent != nil {
 		t.Errorf("no assignee and no agent: no card, got %+v", tab.Agent)

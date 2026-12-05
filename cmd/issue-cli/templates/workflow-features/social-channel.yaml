@@ -1,5 +1,5 @@
 id: social-channel
-version: v0.61.0
+version: v0.66.0
 category: lifecycle
 propose: true
 templates: [marketing]
@@ -17,8 +17,12 @@ what: |
   under `## Research` and the research report on the shelf (`has_output: report`);
   the brief cites that output by id and the finding behind each choice, a Brief box
   brief → draft checks. draft makes no connector call; owner review → publish is
-  `owner_only` and waits for both outputs' approval; publish schedules only the
-  approved posts through the `social` connector; measure reads each post's
+  `owner_only` and waits for both outputs' approval; the draft heads each post
+  `## <n>. <Network>, <YYYY-MM-DD HH:MM>: <topic>` with its images, a per-slide alt
+  and its text, so publish sends each approved post the way `reel routes` says: a
+  direct `publish:` connector (`connector exec … -- publish --item <posts.md>#<n>`,
+  Facebook, Instagram, Pinterest) or the `social` connector, scheduling only the
+  approved posts; measure reads each post's
   numbers through the read-only `social-analytics` connector (kind: rest, GET
   only) when the department has it, else the `social` connector's analytics
   read calls. Prompts name connectors, never the tool behind them. An eval `social` scores

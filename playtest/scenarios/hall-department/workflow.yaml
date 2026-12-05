@@ -5,6 +5,7 @@ statuses:
     description: "Being built"
   - name: "testing"
     description: "Being checked"
+    optional: true
   - name: "done"
     description: "Finished"
 

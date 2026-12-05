@@ -92,3 +92,56 @@ func TestCheckBranchNamesAnUncoveredKey(t *testing.T) {
 		t.Errorf("problems = %q", rep.Problems)
 	}
 }
+
+// Over every file of the repository, the entries PlannedEntries names
+// before an edit hold each one CheckBranch names after it, for that file.
+// not a guard test: it compares two functions over the repo, no rule a branch can forget.
+func TestPlannedEntriesHoldEveryEntryCatalogCheckNames(t *testing.T) {
+	files := trackedFiles(t, repoRoot(t))
+	b := realBranch(t, files, nil, nil)
+	b.Base = func(string) ([]byte, bool) { return nil, false }
+	rep, err := CheckBranch(b, "v0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := RepoCatalog(Repo{Read: b.Head, Dir: b.HeadDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := map[string]bool{}
+	for _, e := range PlannedEntries(entries, files) {
+		for _, m := range e.Matches {
+			planned[e.ID+" "+m.File] = true
+		}
+	}
+	if len(rep.Entries) == 0 {
+		t.Fatal("catalog-check names no entry for a change to every file")
+	}
+	for _, e := range rep.Entries {
+		for _, f := range e.Files {
+			if !planned[e.ID+" "+f] {
+				t.Errorf("catalog-check names %s for %s, affected doesn't", e.ID, f)
+			}
+		}
+	}
+	var stamps []string
+	for _, ct := range rep.Templates {
+		stamps = append(stamps, ct.Name)
+	}
+	if got, want := strings.Join(PlannedTemplates(files), " "), strings.Join(stamps, " "); got != want || want == "" {
+		t.Errorf("PlannedTemplates = %q, catalog-check asks for %q", got, want)
+	}
+}
+
+// A file an entry lists by several symbols names them all; one it also
+// lists whole is not narrow.
+func TestPlannedEntriesNameEverySymbolOfAFile(t *testing.T) {
+	entries := []Entry{
+		{ID: "two", Sources: []string{"a/a.go#One", "a/a.go#Two"}},
+		{ID: "whole", Sources: []string{"a/a.go#One", "a/**"}},
+	}
+	got := PlannedEntries(entries, []string{"a/a.go"})
+	if len(got) != 2 || !got[0].Narrow || len(got[0].Matches) != 2 || got[1].Narrow {
+		t.Errorf("PlannedEntries = %+v", got)
+	}
+}

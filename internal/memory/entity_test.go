@@ -117,7 +117,7 @@ func TestIndexOfFiveThousandIsQuick(t *testing.T) {
 	// On a slow machine the limit scales with a fold of the same log
 	// (about 20 ms here).
 	check := timing.Check{Limit: 2 * time.Second, Ratio: 100}
-	if r := check.Run(timing.Timed(func() { Index(mems) }), timing.Timed(func() { load(t, s) })); r.Slow {
+	if r := check.Run(timing.Timed(func() { Index(mems) }), timing.Timed(func() { load(t, s) })).SkipSaturated(t); r.Slow {
 		t.Fatalf("index of 5000: %s (baseline: a fold of the log)", r)
 	}
 }

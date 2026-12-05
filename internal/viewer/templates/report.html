@@ -16,6 +16,7 @@
             {{template "wb/bottleneck" .Bottleneck}}
             {{template "wb/active-list" .Active}}
             {{template "wb/where" .Where}}
+            {{template "wb/epics" .Epics}}
             {{template "wb/shipped" .Shipped}}
         </div>
         <div class="wb-report-side">
@@ -31,6 +32,7 @@
 </main>
 </div>
 <script src="/static/workshop.js"></script>
+<script src="/static/workshop-report.js"></script>
 <script nonce="{{cspNonce}}">
 // Copy as markdown (status.md) and the copy-command buttons. Without a
 // clipboard, status.md opens and a command is shown to copy by hand.

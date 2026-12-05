@@ -7,8 +7,9 @@ import (
 )
 
 // commandHints maps words agents type for a command that is named otherwise
-// to the command that does the job. A hint is never a registered command or
-// alias (those resolve), and always names one
+// to the command line that does the job: a command name, then any
+// subcommand or flags it needs ("health lint"). A hint is never a registered
+// command or alias (those resolve), and its first word always names one
 // (TestCommandHintsNameRealCommands). Unlike an alias it doesn't run the
 // command: it only names it in the unknown-command error.
 var commandHints = map[string]string{
@@ -37,6 +38,11 @@ var commandHints = map[string]string{
 	"ls":            "list",
 	"find":          "search",
 	"grep":          "search",
+	"shelf":         "outputs (one output: output show <id>)",
+	"children":      "list --parent <epic>",
+	"lint":          "health lint",
+	"criteria":      "prove",
+	"recurring":     "jobs",
 }
 
 // unknownCommandError is the error for a command name nothing registers: the
@@ -47,9 +53,14 @@ func unknownCommandError(name string) error {
 	if where, ok := outsideCommands[strings.ToLower(name)]; ok {
 		return fmt.Errorf("%s: %s", msg, where)
 	}
+	// zsh doesn't split an unquoted P="--project x", so issue-cli $P show
+	// sees "--project x" as the command: name that cause, not a near name.
+	if flag, val, ok := strings.Cut(name, " "); ok && strings.HasPrefix(flag, "--") && len(flag) > 2 {
+		return fmt.Errorf("%s: that is a flag and its value as one word (zsh doesn't split $VAR): pass `%s %s` as two words, or use an array\n\nRun: issue-cli help", msg, flag, strings.TrimSpace(val))
+	}
 	if near := suggestCommand(name); near != "" {
 		msg += fmt.Sprintf("\n\nDid you mean: issue-cli %s", near)
-		if c := lookupCommand(near); c != nil && c.ShortHelp != "" {
+		if c := lookupCommand(strings.Fields(near)[0]); c != nil && c.ShortHelp != "" {
 			msg += " — " + c.ShortHelp
 		}
 	}
@@ -135,6 +146,7 @@ var subcommandHints = map[string]string{
 	"job list":           "jobs",
 	"job ls":             "jobs",
 	"job show":           "jobs",
+	"lead queue":         "queue",
 }
 
 // subcommandHint is the "Did you mean" paragraph for an unknown subcommand

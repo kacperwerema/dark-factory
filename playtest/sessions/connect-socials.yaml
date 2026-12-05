@@ -13,7 +13,7 @@ steps:
     title: The page shows the tool, each network's state and what it needs, linked from the room
     proves: [AC5]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company#room-marketing
       - click: company.room.connectors
     act:
       - check: { visible: [company.room.connectors.socials, company.room.connectors.expired] }

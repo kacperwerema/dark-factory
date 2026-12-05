@@ -65,37 +65,36 @@ func TestUpdatesTabListsProposals(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	code, body := getBody(t, ts.URL+"/p/test-project/updates?classic=1")
+	code, body := getBody(t, ts.URL+"/p/test-project/updates?all=1")
 	if code != http.StatusOK {
 		t.Fatalf("status %d", code)
 	}
 	for _, want := range []string{
-		`data-testid="updates.page"`,
+		`data-testid="upd.page"`,
 		"development@v0.36.0",
-		`data-testid="updates.state">behind`,
-		`data-testid="updates.card.ci-test-results"`,
-		`data-testid="updates.card.proof-links"`,
-		`data-testid="updates.card.lead-prompt"`,
-		`data-testid="nav.tab.updates.count"`,
-		`data-testid="updates.declined.scoring"`,
+		`data-testid="chip.upd_state">behind`,
+		`data-testid="upd.card.ci-test-results"`,
+		`data-testid="upd.card.proof-links"`,
+		`data-testid="upd.card.lead-prompt"`,
+		`data-testid="upd.declined.scoring"`,
 		"Which CI commands write test results",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	for _, not := range []string{`data-testid="updates.card.local-ci"`, `data-testid="updates.card.scoring"`} {
+	for _, not := range []string{`data-testid="upd.card.local-ci"`, `data-testid="upd.card.scoring"`} {
 		if strings.Contains(body, not) {
 			t.Errorf("should not list %q (installed or declined)", not)
 		}
 	}
 	// Newest first: a v0.54.0 proposal comes before the v0.36.0 opt-ins.
-	if strings.Index(body, "updates.card.ci-test-results") > strings.Index(body, "updates.card.worktree") {
+	if strings.Index(body, "upd.card.ci-test-results") > strings.Index(body, "upd.card.worktree") {
 		t.Error("v0.54.0 proposals should come before v0.36.0 ones")
 	}
 
-	_, filtered := getBody(t, ts.URL+"/p/test-project/updates?category=workbench&classic=1")
-	if !strings.Contains(filtered, "updates.card.health-tuning") || strings.Contains(filtered, "updates.card.proof-links") {
+	_, filtered := getBody(t, ts.URL+"/p/test-project/updates?category=workbench")
+	if !strings.Contains(filtered, "upd.card.health-tuning") || strings.Contains(filtered, "upd.card.proof-links") {
 		t.Error("category filter should keep workbench cards only")
 	}
 }
@@ -116,27 +115,24 @@ func TestUpdatesDeclineAndReopenWriteTheRecord(t *testing.T) {
 	if !strings.Contains(string(raw), "ci:\n  run:\n    - cmd: make check\n") {
 		t.Fatalf("decline changed more than the record:\n%s", raw)
 	}
-	_, body := getBody(t, ts.URL+loc+"&classic=1")
-	for _, want := range []string{`data-testid="updates.flash"`, "health-tuning declined", `data-testid="updates.undo"`, `updates-declined-row just`} {
+	_, body := getBody(t, ts.URL+loc)
+	for _, want := range []string{`data-testid="upd.flash"`, "health-tuning declined", `data-testid="upd.undo"`, `upd-declined-row--just`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("after decline: missing %q", want)
 		}
 	}
-	if strings.Contains(body, `data-testid="updates.card.health-tuning"`) {
+	if strings.Contains(body, `data-testid="upd.card.health-tuning"`) {
 		t.Error("declined card still listed")
 	}
 
-	loc = postForm(t, ts.URL+"/p/test-project/updates/reopen", url.Values{"id": {"health-tuning"}, "classic": {"1"}})
-	if !strings.HasSuffix(loc, "&classic=1") {
-		t.Errorf("a classic form should go back to the classic tab: %q", loc)
-	}
-	_, body = getBody(t, ts.URL+loc)
-	if !strings.Contains(body, `data-testid="updates.card.health-tuning"`) || !strings.Contains(body, "re-opened") {
+	loc = postForm(t, ts.URL+"/p/test-project/updates/reopen", url.Values{"id": {"health-tuning"}})
+	_, body = getBody(t, ts.URL+loc+"&all=1")
+	if !strings.Contains(body, `data-testid="upd.card.health-tuning"`) || !strings.Contains(body, "re-opened") {
 		t.Error("re-open should list the card again")
 	}
 
 	loc = postForm(t, ts.URL+"/p/test-project/updates/decline", url.Values{"id": {"no-such-feature"}})
-	_, body = getBody(t, ts.URL+loc+"&classic=1")
+	_, body = getBody(t, ts.URL+loc)
 	if !strings.Contains(body, "unknown feature id") {
 		t.Errorf("unknown id: no error flash in %s", loc)
 	}
@@ -181,8 +177,8 @@ func TestUpdatesShowsARunningInstall(t *testing.T) {
 	defer ts.Close()
 	withMockTmuxSessions(t, []AgentSession{{Name: "agent-other"}, {Name: "agent-test-project-install-lead-prompt"}})
 
-	_, body := getBody(t, ts.URL+"/p/test-project/updates?classic=1")
-	if !strings.Contains(body, `data-testid="updates.card.lead-prompt.installing"`) || strings.Contains(body, `data-testid="updates.card.lead-prompt.decline"`) {
+	_, body := getBody(t, ts.URL+"/p/test-project/updates?all=1")
+	if !strings.Contains(body, `data-testid="upd.card.lead-prompt.installing"`) || strings.Contains(body, `data-testid="upd.card.lead-prompt.decline"`) {
 		t.Error("a running install shows its chip and hides Decline")
 	}
 }
@@ -210,10 +206,10 @@ func TestUpdatesOverviewComparesProjects(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{a, b})
 	defer ts.Close()
 
-	_, body := getBody(t, ts.URL+"/updates?classic=1")
-	for _, want := range []string{`data-testid="updates.overview"`, `href="/p/test-project/updates"`, "development@v0.36.0", ">behind<", "built-in or custom", "1 installed · 1 declined"} {
+	_, body := getBody(t, ts.URL+"/updates")
+	for _, want := range []string{`data-testid="updates_overview.page"`, `href="/p/test-project/updates"`, "development@v0.36.0", ">behind<", "built-in or custom", "1 installed · 1 declined"} {
 		if !strings.Contains(body, want) {
-			t.Errorf("classic overview missing %q", want)
+			t.Errorf("overview missing %q", want)
 		}
 	}
 	if strings.Index(body, "Test Project") > strings.Index(body, "Plain") {
@@ -264,8 +260,8 @@ func TestUpdatesStaleRecordIsNotUpToDate(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	_, body := getBody(t, ts.URL+"/p/test-project/updates?classic=1")
-	if !strings.Contains(body, `data-testid="updates.state">not recorded`) {
+	_, body := getBody(t, ts.URL+"/p/test-project/updates")
+	if !strings.Contains(body, `data-testid="chip.upd_state">not recorded`) {
 		t.Errorf("state should be not recorded:\n%s", body)
 	}
 	_, overview := getBody(t, ts.URL+"/updates")
@@ -276,7 +272,7 @@ func TestUpdatesStaleRecordIsNotUpToDate(t *testing.T) {
 
 // One Updates page asks tmux which install agents run with one listing, not
 // a has-session per proposal. With the viewer's machine readings on (as
-// viewer.Run turns them on), the page and the classic page each make at most
+// viewer.Run turns them on), the page makes at most
 // 2 tmux calls (list-sessions and list-windows) however many cards they show;
 // read afresh every time, they still make no has-session.
 func TestUpdatesAsksTmuxOncePerRequest(t *testing.T) {
@@ -300,7 +296,7 @@ func TestUpdatesAsksTmuxOncePerRequest(t *testing.T) {
 		}
 		return nil
 	}
-	pages := []string{"/p/test-project/updates?classic=1", "/p/test-project/updates"}
+	pages := []string{"/p/test-project/updates"}
 
 	for _, page := range pages {
 		for _, call := range calls(page) {

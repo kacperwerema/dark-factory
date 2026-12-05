@@ -55,6 +55,15 @@ func days(d time.Duration) int    { return int(d / (24 * time.Hour)) }
 
 // Numbers is the table, in the order the page shows it.
 func Numbers() []Number {
+	var ns []Number
+	for _, group := range [][]Number{timeNumbers(), memoryNumbers(), autostartNumbers(), leadNumbers()} {
+		ns = append(ns, group...)
+	}
+	return ns
+}
+
+// timeNumbers is the timeline and health windows and the board's own caps.
+func timeNumbers() []Number {
 	return []Number{
 		{
 			Name: "Idle gap", Value: minutes(timeline.IdleAfter), Unit: "min", Source: "timeline.IdleAfter",
@@ -103,6 +112,12 @@ func Numbers() []Number {
 				`At max_red_rounds \(workflow\.yaml, (\d+) when unset`,
 			},
 		},
+	}
+}
+
+// memoryNumbers is mem-guard's lines.
+func memoryNumbers() []Number {
+	return []Number{
 		{
 			Name: "mem-guard start limit", Value: memguard.StartMax, Unit: "%", Source: "memguard.StartMax",
 			Meaning: "`mem-guard check` refuses at or over this much memory used",
@@ -125,6 +140,12 @@ func Numbers() []Number {
 			Name: "mem-guard hard limit", Value: memguard.HardLimit, Unit: "%", Source: "memguard.HardLimit",
 			Meaning: "Memory use is never to exceed this",
 		},
+	}
+}
+
+// autostartNumbers is auto-start's lines and the turn between projects.
+func autostartNumbers() []Number {
+	return []Number{
 		{
 			Name: "Auto-start memory line", Value: autostart.DefaultBelow, Unit: "%", Source: "autostart.DefaultBelow",
 			Meaning: "Auto-start, the queue and the nightly loop start only while memory used is under this",
@@ -174,6 +195,12 @@ func Numbers() []Number {
 			Meaning: "How far back the share line counts each project's starts",
 			Copies:  []string{`share of the start gap \((\d+)h`},
 		},
+	}
+}
+
+// leadNumbers is the lead's tick, worktree sweeps and the viewer's timers.
+func leadNumbers() []Number {
+	return []Number{
 		{
 			Name: "Queue refill line", Value: leadstate.RefillLine, Source: "leadstate.RefillLine",
 			Meaning: "At this many open queue items or fewer the lead's tick says the queue wants refilling",

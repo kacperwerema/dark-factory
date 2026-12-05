@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"context"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,7 @@ func RepoFiles(root string) []string {
 	if root == "" {
 		return nil
 	}
-	if out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output(); err == nil {
+	if out, err := boundedOutput("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"); err == nil {
 		var files []string
 		for _, f := range strings.Split(string(out), "\x00") {
 			if f != "" {
@@ -42,4 +43,11 @@ func RepoFiles(root string) []string {
 		return nil
 	})
 	return files
+}
+
+// boundedOutput is name args' stdout, killed after GitTimeout.
+func boundedOutput(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), GitTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
 }

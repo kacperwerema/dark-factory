@@ -12,18 +12,20 @@ session_checks:
   viewports: [1440x900]
   layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
   console: no_errors
+  # wb-stampcard is a JS hook on the station's stamp form (not this issue's).
+  layout_ignore: [station.stamp]
 
 steps:
   - id: TP2
     title: Click the button, wait for the window's last line, press Enter, check the page
     setup:
-      - open: /p/{project}/issue/ui/play-due?classic=1
+      - open: /p/{project}/issue/ui/play-due
     act:
-      - click: detail.needs.run_playtest
+      - click: station.move.run_playtest
       # The window exists before its command finishes: wait for the line, not the session.
       - wait_for: { tmux: { pane: playtest-ui-play-due, contains: "Press Enter to close" }, ms: 15000 }
       - tmux: [send-keys, -t, playtest-ui-play-due, Enter]
-      - wait_for: { text_contains: { target: detail.needs.playtest_result, text: "Playtest done: 1 passed, 1 failed." }, ms: 15000 }
+      - wait_for: { text_contains: { target: station.move.playtest_result, text: "Playtest done: 1 passed, 1 failed." }, ms: 15000 }
     checks:
       - tmux: { session: playtest-ui-play-due, present: false }
-      - visible: detail.needs.playtest_tick
+      - visible: station.move.playtest_tick

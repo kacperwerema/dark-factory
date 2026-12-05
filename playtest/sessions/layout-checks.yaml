@@ -1,5 +1,6 @@
 session: layout-checks
-issue: workflow/playtest-layout-checks-styles-applied-rule-and-besidebelowcsssize-checks
+issue: ui/playtest-session-pitfalls-the-runner-and-playtest-check-dont-flag-segments-quoted-expect-open-under-checks-zero-size-elements-testids
+issue_was: workflow/playtest-layout-checks-styles-applied-rule-and-besidebelowcsssize-checks
 title: Shape checks in the owner's overlay
 scenario: status
 
@@ -12,18 +13,18 @@ steps:
   - id: TP4
     title: The overlay runs beside, below, size and css live and shows what it measured
     setup:
-      - open: /p/{project}/status?classic=1
+      - open: /p/{project}/status
     checks:
-      - beside: [status.waiting.pop, status.working.pop]
-      - below: [status.milestone, status.epics]
-      - size: { target: status.all_progress.bar, min_width: 30, min_height: 4 }
-      - css: { target: status.page, property: display, not: none }
+      - beside: [report.card.waiting, report.card.agents]
+      - below: [report.card.waiting, report.bottleneck]
+      - size: { target: report.where, min_width: 300, min_height: 80 }
+      - css: { target: report.page, property: display, not: none }
     targets:
-      - { id: status.waiting.pop, note: First tile }
-      - { id: status.working.pop, note: Second tile, beside it }
-    do: Look at the four checks in the dock, then hover the mark next to "beside [status.waiting.pop, status.working.pop]".
+      - { id: report.card.waiting, note: First card }
+      - { id: report.card.agents, note: Second card, beside it }
+    do: Look at the four checks in the dock, then hover the mark next to "beside [report.card.waiting, report.card.agents]".
     expect: |
-      All four checks show ✓. The tooltip reads "actual: status.waiting.pop x … y …,
-      status.working.pop x … y …" with the second tile's x starting after the
+      All four checks show ✓. The tooltip reads "actual: report.card.waiting x … y …,
+      report.card.agents x … y …" with the second card's x starting after the
       first one's.
     why: ux-test runs the same checks headless; only you see the overlay's dock and tooltips.

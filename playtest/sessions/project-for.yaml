@@ -1,0 +1,35 @@
+session: project-for
+issue: viewers-project-for-has-a-playtest-session
+title: /project-for maps a folder to the project whose work directory holds it
+scenario: basic
+
+# /project-for?cwd=<path> (routes.go handleProjectFor) is a read-only JSON
+# route for a client that knows its folder but not its project. {dir} is the
+# scenario's project root, the demo project's work directory. A path no
+# project holds, and a request with no cwd at all, both get the route's
+# not-found answer (http.NotFound: 404 "404 page not found").
+
+session_checks:
+  viewports: [1440x900]
+  console: no_errors
+
+steps:
+  - id: TP3
+    title: A folder inside the demo project, and its root, answer with the demo project's slug
+    proves: [AC1]
+    checks:
+      - http: { path: "/project-for?cwd={dir}", status: 200, json: { project: demo } }
+      - http: { path: "/project-for?cwd={dir}/issues/sub", status: 200, json: { project: demo } }
+
+  - id: TP4
+    title: A path no project holds gets the not-found answer
+    proves: [AC1]
+    checks:
+      - http: { path: "/project-for?cwd=/nowhere/at/all", status: 404, contains: "404 page not found" }
+
+  - id: TP5
+    title: A request with no cwd, or an empty one, gets the same not-found answer
+    proves: [AC1]
+    checks:
+      - http: { path: "/project-for", status: 404, contains: "404 page not found" }
+      - http: { path: "/project-for?cwd=", status: 404, contains: "404 page not found" }

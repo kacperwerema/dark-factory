@@ -87,3 +87,17 @@ func TestMachineOnStatusAndOnceAcrossProjects(t *testing.T) {
 		t.Errorf("one project counts %d (want 4); across projects missing %q", one.Count, want)
 	}
 }
+
+// A test binary never records this machine's fseventsd: TestRun_* start the
+// health watcher, whose first tick wrote the host's reading into the
+// package's one XDG_STATE_HOME, and with the host's fseventsd over 2 GB every
+// later test's Needs you counted a fourth row (TestReportPage,
+// TestStatusMarkdownEndpoint, …: "waiting on you" 4, not 3, 2026-11-26).
+// Vacuous on a machine without fseventsd.
+func TestATestBinaryNeverRecordsTheHostsFseventsd(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	recordMachine(time.Now(), map[string]string{})
+	if rs := fseventsd.Load(fseventsd.Path()); len(rs) != 0 {
+		t.Errorf("the test binary recorded the host's fseventsd: %+v", rs)
+	}
+}

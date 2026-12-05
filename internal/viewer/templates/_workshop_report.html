@@ -33,9 +33,8 @@ templates/report.html composes them.
                    and agent; agents on issues not started
   wb/released      Recently released                         data: WbReleased
 
-wb/release and wb/ci read the classic Status page's model (ReleaseWait,
-CI) and keep its status.release_wait.* and status.ci.* test ids, so the
-release flow reads the same on both pages.
+wb/release and wb/ci read the Status model (ReleaseWait, CI); their test
+ids are status.release_wait.* and status.ci.*.
 */}}
 
 {{define "wb/view-toggle"}}<div class="wb-toggle" role="group" aria-label="Project view">{{range .}}{{if .Current}}<span class="wb-toggle-on" aria-current="page" data-testid="view.{{.TestID}}">{{.Label}}</span>{{else}}<a href="{{.URL}}" data-testid="view.{{.TestID}}">{{.Label}}</a>{{end}}{{end}}</div>{{end}}
@@ -57,7 +56,6 @@ release flow reads the same on both pages.
     <div class="wb-rtitle-actions">
         <button type="button" class="wb-rbtn wb-rbtn--shadow" data-copy-md="{{.MDURL}}" data-testid="report.copy_md"><span class="wb-copy-label">Copy as markdown</span></button>
         <a class="wb-rbtn wb-rbtn--mono" href="{{.MDURL}}" data-testid="report.raw_md">status.md</a>
-        <a class="wb-rlink" href="{{.Classic}}" data-testid="report.classic">Classic view</a>
     </div>
 </section>
 {{end}}
@@ -109,9 +107,43 @@ release flow reads the same on both pages.
     {{range .Milestones}}{{template "wb/bar" .}}{{if and .Current $.Segments}}<div class="wb-rmile" data-testid="report.where.milestone">{{template "wb/stack-bar" $.Segments}}<div class="wb-rmile-legend">{{range $.Legend}}<span><i class="wb-swatch" style="background:{{.Color}}"></i>{{.Label}} <b>{{.Count}}</b></span>{{end}}</div>{{with $.Areas}}<div class="wb-rmile-areas" data-testid="report.where.areas"><span class="wb-muted wb-small">Open by area</span>{{range .}}<span class="wb-chip wb-chip--{{.Tone}}"{{with .Title}} title="{{.}}"{{end}}>{{.Text}}</span>{{end}}</div>{{end}}</div>{{end}}{{end}}
     {{with .MoreMilestones}}<details class="wb-rfold" data-hold data-testid="report.where.more_versions"><summary>+{{len .}} more versions</summary><div class="wb-rfold-body">{{range .}}{{template "wb/bar" .}}{{end}}</div></details>{{end}}
     {{with .Locked}}<div class="wb-locknote" data-testid="report.where.locked">{{template "wb/lock-icon"}}<div class="wb-locknote-text"><b>{{.}}</b> {{$.LockedWhy}}</div><a class="wb-locknote-link" href="#unlock">How?</a></div>{{end}}
-    {{if .Epics}}<div class="wb-rsub">Open epics</div>{{range .Epics}}{{template "wb/bar" .}}{{end}}{{if .MoreEpics}}<div class="wb-muted wb-small">+{{.MoreEpics}} more open epics</div>{{end}}{{end}}
 </section>
 {{end}}
+
+{{define "wb/epics"}}{{with .}}
+{{$first := .First}}
+<section class="wb-rcard wb-repics" aria-labelledby="epics-h" data-testid="report.epics" data-project="{{.Project}}">
+    <div class="wb-rcard-head wb-repics-head"><h2 class="wb-rcard-h" id="epics-h">Epics</h2>
+        <div class="wb-repics-controls">
+            <div class="wb-seg wb-seg--small" role="group" aria-label="Which epics">
+                <button type="button" class="wb-seg-item" data-tab="active" data-testid="report.epics.tab.active" aria-pressed="false">Active <span data-count="active">{{$first.Active}}</span></button>
+                <button type="button" class="wb-seg-item" data-tab="not_started" data-testid="report.epics.tab.not_started" aria-pressed="false">Not started <span data-count="not_started">{{$first.NotStarted}}</span></button>
+                <button type="button" class="wb-seg-item wb-seg-item--on" data-tab="all" data-testid="report.epics.tab.all" aria-pressed="true">All <span data-count="all">{{$first.All}}</span></button>
+            </div>
+            {{if gt (len .Panels) 1}}<label class="wb-repics-version">Version <select data-testid="report.epics.version">{{range .Panels}}<option value="{{.Key}}"{{if eq .Key $first.Key}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+            <input type="search" class="wb-repics-filter" placeholder="Filter epics" aria-label="Filter epics" data-testid="report.epics.filter">
+        </div>
+    </div>
+    {{range .Panels}}
+    <div class="wb-repics-panel" data-version="{{.Key}}" data-active="{{.Active}}" data-not-started="{{.NotStarted}}" data-testid="report.epics.panel.{{tid .Key}}"{{if ne .Key $first.Key}} hidden{{end}}>
+        {{range .Areas}}{{$area := .Area}}{{$rest := rest $.Cap .Epics}}
+        <details class="wb-repics-area" data-fold="area.{{.Area}}" data-area="{{.Area}}" data-started="{{.Started}}" data-testid="report.epics.area.{{tid .Area}}"{{if .Started}} open{{end}}>
+            <summary><span class="wb-repics-row"><span class="wb-repics-name">{{.Area}}</span><span class="wb-rbar-track"><div style="width:{{.Progress.Pct}}%"></div></span><span class="wb-repics-num">{{.Progress.Done}}/{{.Progress.Total}}</span><span class="wb-repics-chips"><span class="wb-chip wb-chip--idle">{{plural (len .Epics) "epic" "epics"}}</span></span></span></summary>
+            {{range $i, $e := .Epics}}{{if eq $i $.Cap}}<details class="wb-rfold wb-repics-more" data-fold="area.{{$area}}.more" data-testid="report.epics.area.{{tid $area}}.more"><summary>+{{len $rest}} more in {{$area}}</summary>{{end}}
+            <div class="wb-repics-row wb-repics-epic" data-testid="report.epic.{{tid .Issue.Slug}}" data-started="{{gt .Progress.Done 0}}" data-filter="{{.Issue.Slug}} {{.Issue.Title}}">
+                <a class="wb-repics-title" href="{{$.IssueURL .Issue.Slug}}" title="{{.Issue.Slug}} · {{.Issue.Status}} · {{.Note}}">{{.Issue.Title}}</a>
+                <span class="wb-rbar-track"><div style="width:{{.Progress.Pct}}%"></div></span>
+                <span class="wb-repics-num">{{.Progress.Done}}/{{.Progress.Total}}{{if .LaterOpen}}<span class="wb-repics-later" data-testid="report.epic.later.{{tid .Issue.Slug}}" title="{{plural .LaterOpen "child" "children"}} still open in {{.LaterIn}}: the epic continues there">+{{.LaterOpen}} → {{.LaterIn}}</span>{{end}}</span>
+                <span class="wb-repics-chips">{{if .ReadyToClose}}<a class="wb-chip wb-chip--you" href="{{$.IssueURL .Issue.Slug}}" data-testid="report.epic.close.{{tid .Issue.Slug}}" title="All children done; the epic is still {{.Issue.Status}}. Move it to done to close it">close?</a>{{else}}<span class="wb-chip wb-chip--idle" title="The epic's own status">{{.Issue.Status}}</span>{{end}}{{if .Running}}<span class="wb-chip wb-chip--green" data-testid="report.epic.running.{{tid .Issue.Slug}}" title="{{plural .Running "child" "children"}} with agents">{{.Running}} running</span>{{end}}</span>
+            </div>
+            {{end}}{{if $rest}}</details>{{end}}
+        </details>
+        {{end}}
+    </div>
+    {{end}}
+    <p class="wb-empty" data-testid="report.epics.empty" hidden>No epics match.</p>
+</section>
+{{end}}{{end}}
 
 {{define "wb/shipped"}}
 <section class="wb-rcard" aria-labelledby="shipped-h" data-testid="report.shipped">
@@ -197,6 +229,12 @@ release flow reads the same on both pages.
     <div class="wb-rel-list" data-testid="status.release_wait.norefs">
         <div class="wb-rsub" title="release pick &lt;slug&gt; finds an issue's commits by their Refs: line, so it never picks these. Pick one by sha if the release needs it">Not on <span class="wb-mono-inline">{{.Branch}}</span>, no Refs: line · {{len .NoRefs}}</div>
         {{range .NoRefs}}<div class="wb-rel-stack" data-testid="status.release_wait.norefs.commit.{{.Short}}"><span><span class="wb-mono-inline">{{.Short}}</span> {{.Subject}}</span><span class="wb-rel-detail">{{.PickCommand}}</span></div>{{end}}
+    </div>
+    {{end}}
+    {{if .StrayChecks}}
+    <div class="wb-rel-list" data-testid="status.release_wait.stray_checks">
+        <div class="wb-rsub" title="A pick brought these with a commit that also changed code; main dropped them. The candidate&#39;s checks fail on them: git rm them on the branch, commit, and cut the next candidate">Guided check scripts on <span class="wb-mono-inline">{{.Branch}}</span> that main no longer has · {{len .StrayChecks}}</div>
+        {{range .StrayChecks}}<div class="wb-rel-stack"><span class="wb-mono-inline">{{.}}</span></div>{{end}}
     </div>
     {{end}}
     {{with .Candidate}}
@@ -300,6 +338,12 @@ release flow reads the same on both pages.
         {{range .NoRefs}}<div class="wb-rel-stack" data-testid="status.release_wait.patch.norefs.commit.{{.Short}}"><span><span class="wb-mono-inline">{{.Short}}</span> {{.Subject}}</span><span class="wb-rel-detail">{{.PickCommand}}</span></div>{{end}}
     </div>
     {{end}}
+    {{if .StrayChecks}}
+    <div class="wb-rel-list" data-testid="status.release_wait.patch.stray_checks">
+        <div class="wb-rsub" title="A pick brought these with a commit that also changed code; main dropped them. The candidate&#39;s checks fail on them: git rm them on the branch, commit, and cut the next candidate">Guided check scripts on <span class="wb-mono-inline">{{.Branch}}</span> that main no longer has · {{len .StrayChecks}}</div>
+        {{range .StrayChecks}}<div class="wb-rel-stack"><span class="wb-mono-inline">{{.}}</span></div>{{end}}
+    </div>
+    {{end}}
     {{end}}
     {{if .Changelog}}
     <div class="wb-rel-list" data-testid="status.release_wait.unreleased">
@@ -368,13 +412,14 @@ release flow reads the same on both pages.
     <div class="wb-rcard-head">
         <h2 class="wb-rcard-h" id="queue-h">Queue</h2>
         <span class="wb-rcard-count" data-testid="status.queue.count">{{.Active}}</span>
-        {{if .Blocked}}<span class="wb-chip wb-chip--idle" data-testid="status.queue.blocked">{{.Blocked}} blocked</span>{{end}}
+        {{with .Counts.Blocked}}<span class="wb-chip wb-chip--idle" data-testid="status.queue.blocked">{{.}} blocked</span>{{end}}
     </div>
     {{if .Error}}
     <div class="wb-empty" data-testid="status.queue.error">{{.Error}}</div>
     {{else}}
     <div class="wb-rel-list">
-        <div class="wb-rsub">Next</div>
+        <span class="wb-rel-meta" data-testid="status.queue.counts">{{.Counts}}</span>
+        <div class="wb-rsub">In order</div>
         {{range .Next}}
         <span class="wb-rel-title" data-testid="status.queue.item.{{.ID}}">{{.ID}}. {{if .Started}}[&gt;]{{else}}[ ]{{end}} {{if .URL}}<a href="{{.URL}}">{{.Label}}</a>{{else}}idea: {{.Label}}{{end}}</span>
         {{with .Hold}}<span class="wb-rel-meta">{{.}}</span>{{end}}

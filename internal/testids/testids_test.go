@@ -60,14 +60,14 @@ func TestCompatible(t *testing.T) {
 }
 
 func TestKnownAndSuggest(t *testing.T) {
-	if !Known("board.card.ui/dark-mode-toggle.title") {
-		t.Error("a concrete card title id should be known")
+	if !Known("issues.crate.ui/dark-mode-toggle.title") {
+		t.Error("a concrete crate title id should be known")
 	}
-	if Known("board.colum.backlog") {
+	if Known("issues.shelv.backlog") {
 		t.Error("a misspelt id should not be known")
 	}
-	if got := Suggest("board.colum.*"); got != "board.column.*" {
-		t.Errorf("Suggest = %q, want board.column.*", got)
+	if got := Suggest("issues.shelv.*"); got != "issues.shelf.*" {
+		t.Errorf("Suggest = %q, want issues.shelf.*", got)
 	}
 	if got := Suggest("zzzzzzzzzzzzzzzzzzzzzzzzzz"); got != "" {
 		t.Errorf("Suggest for nonsense = %q, want empty", got)

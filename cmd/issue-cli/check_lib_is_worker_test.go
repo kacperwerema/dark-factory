@@ -14,12 +14,13 @@ import (
 // is_worker in the check library asks this issue-cli's lead whoami, the
 // worker guard's own test: 0 for a worker, 1 for a clean shell.
 func TestCheckLibIsWorkerAsksTheGuard(t *testing.T) {
+	t.Parallel()
 	bash, err := checks.FindBash()
 	if err != nil {
 		t.Skip("no bash 4 or newer")
 	}
 	if testing.Short() {
-		t.Skip("builds issue-cli")
+		t.Skip("-short: builds issue-cli")
 	}
 	// A real build: this test binary's init() drops a worker's identity
 	// (lead_test.go), so it can't stand in for issue-cli here.
@@ -30,7 +31,7 @@ func TestCheckLibIsWorkerAsksTheGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := filepath.Join(dir, "probe.sh")
-	os.WriteFile(script, []byte("source \"$CHECKS_LIB\"\nis_worker\necho \"RC=$?\"\n"), 0o644)
+	os.WriteFile(script, []byte("source \"$CHECKS_LIB\"\nis_worker\necho \"RC=$?\"\nis_not_worker\necho \"NOT=$?\"\n"), 0o644)
 	root := t.TempDir() // not under .worktrees/: the folder alone isn't a worker signal
 
 	run := func(extra ...string) string {
@@ -51,11 +52,11 @@ func TestCheckLibIsWorkerAsksTheGuard(t *testing.T) {
 		out, _ := cmd.CombinedOutput()
 		return string(out)
 	}
-	if out := run("ISSUE_VIEWER_ISSUE_SLUG=cli/some-issue"); !strings.Contains(out, "RC=0\n") {
-		t.Fatalf("worker env: want RC=0\n%s", out)
+	if out := run("ISSUE_VIEWER_ISSUE_SLUG=cli/some-issue"); !strings.Contains(out, "RC=0\n") || !strings.Contains(out, "NOT=1\n") {
+		t.Fatalf("worker env: want RC=0 NOT=1\n%s", out)
 	}
-	if out := run(); !strings.Contains(out, "RC=1\n") {
-		t.Fatalf("clean env: want RC=1\n%s", out)
+	if out := run(); !strings.Contains(out, "RC=1\n") || !strings.Contains(out, "NOT=0\n") {
+		t.Fatalf("clean env: want RC=1 NOT=0\n%s", out)
 	}
 }
 
@@ -70,12 +71,13 @@ func TestCheckLibIsWorkerAsksTheGuard(t *testing.T) {
 // then a known issue, then the marker removed): a sandbox per outcome
 // tripled the setup, 34.4 s of a loaded validate.
 func TestCheckScriptWorkerRunsOwnerOnlyStepsOnAMarkedSandbox(t *testing.T) {
+	t.Parallel()
 	bash, err := checks.FindBash()
 	if err != nil {
 		t.Skip("no bash 4 or newer")
 	}
 	if testing.Short() {
-		t.Skip("builds issue-cli")
+		t.Skip("-short: builds issue-cli")
 	}
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")

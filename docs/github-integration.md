@@ -12,7 +12,7 @@ number: 42
 repo: "owner/repo"
 ```
 
-When both are set, the detail view sidebar shows a clickable link to `https://github.com/owner/repo/issues/42`.
+When both are set, the station's Fields card shows a clickable link to `https://github.com/owner/repo/issues/42`.
 
 ## Auto-Close on Done
 

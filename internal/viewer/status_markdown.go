@@ -18,14 +18,37 @@ import (
 // exists, the issue-cli command that lists the rest.
 func statusMarkdown(m *StatusModel) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s status, %s\n", m.Project, m.AsOf.Format("2006-01-02 15:04"))
-	fmt.Fprintf(&b, "%d/%d done", m.All.Done, m.All.Total)
+	statusHeaderMarkdown(&b, m)
+	waitingMarkdown(&b, m)
+	workingOnMarkdown(&b, m)
+	whereWeAreMarkdown(&b, m)
+	ciMarkdown(&b, m.CI)
+	healthMarkdown(&b, m.Health)
+	behindMarkdown(&b, m.Behind)
+	if m.ReleaseWait != nil {
+		releaseWaitMarkdown(&b, m.ReleaseWait, m.AsOf)
+	}
+
+	epicsMarkdown(&b, m.EpicsByArea)
+
+	nextMarkdown(&b, m)
+	shippedMarkdown(&b, m)
+	versionsMarkdown(&b, m)
+	releasesMarkdown(&b, m)
+	return b.String()
+}
+
+// statusHeaderMarkdown is the title, the done count and the one-line
+// states (privacy, auto-start, queue, jobs, machine, departments).
+func statusHeaderMarkdown(b *strings.Builder, m *StatusModel) {
+	fmt.Fprintf(b, "# %s status, %s\n", m.Project, m.AsOf.Format("2006-01-02 15:04"))
+	fmt.Fprintf(b, "%d/%d done", m.All.Done, m.All.Total)
 	if ev := m.EpicsByArea; ev.Epics > 0 {
-		fmt.Fprintf(&b, " · %s in %s", plural(ev.Epics, "epic", "epics"), plural(ev.Areas, "area", "areas"))
+		fmt.Fprintf(b, " · %s in %s", plural(ev.Epics, "epic", "epics"), plural(ev.Areas, "area", "areas"))
 	}
 	b.WriteString("\n")
 	for _, pb := range m.Privacy.badges() {
-		fmt.Fprintf(&b, "%s: %s\n", pb.Label, pb.Sentence)
+		fmt.Fprintf(b, "%s: %s\n", pb.Label, pb.Sentence)
 	}
 	if a := m.AutoStart; a != nil {
 		state := "on"
@@ -40,7 +63,7 @@ func statusMarkdown(m *StatusModel) string {
 		if a.Share != "" {
 			share = " · " + a.Share
 		}
-		fmt.Fprintf(&b, "Auto-start: %s below %d%% memory, cap %d (owner: %q)%s · now: %s%s\n", state, a.Below, a.Cap, a.Words, load, a.Verdict, share)
+		fmt.Fprintf(b, "Auto-start: %s below %d%% memory, cap %d (owner: %q)%s · now: %s%s\n", state, a.Below, a.Cap, a.Words, load, a.Verdict, share)
 	}
 	if line := queueStatusLine(m.Queue); line != "" {
 		b.WriteString(line + "\n")
@@ -64,18 +87,21 @@ func statusMarkdown(m *StatusModel) string {
 		b.WriteString(m.Push + "\n")
 	}
 	if m.HQReport != "" {
-		fmt.Fprintf(&b, "Departments: the HQ report, one line each, at %s (issue-cli status --hq)\n", m.HQReport)
+		fmt.Fprintf(b, "Departments: the HQ report, one line each, at %s (issue-cli status --hq)\n", m.HQReport)
 	}
+}
 
-	fmt.Fprintf(&b, "\n## Waiting on you (%d)\n", m.WaitingCount())
+// waitingMarkdown is the Waiting on you section.
+func waitingMarkdown(b *strings.Builder, m *StatusModel) {
+	fmt.Fprintf(b, "\n## Waiting on you (%d)\n", m.WaitingCount())
 	if m.CI.Red() {
-		fmt.Fprintf(&b, "- Local CI red on %s since %s: %s (issue-cli ci status)\n", m.CI.Branch, m.CI.Sha, m.CI.Failed)
+		fmt.Fprintf(b, "- Local CI red on %s since %s: %s (issue-cli ci status)\n", m.CI.Branch, m.CI.Sha, m.CI.Failed)
 	}
 	if m.UnsentBugReports > 0 {
-		fmt.Fprintf(&b, "- %d issue-cli bug report(s) not sent (issue-cli report-bug --send)\n", m.UnsentBugReports)
+		fmt.Fprintf(b, "- %d issue-cli bug report(s) not sent (issue-cli report-bug --send)\n", m.UnsentBugReports)
 	}
 	for _, sw := range m.Shelf {
-		fmt.Fprintf(&b, "- %s to review on the shelf (issue-cli outputs %s --state review)\n", plural(sw.Count, sw.Name+" output", sw.Name+" outputs"), outputs.DeptKey(sw.Name))
+		fmt.Fprintf(b, "- %s to review on the shelf (issue-cli outputs %s --state review)\n", plural(sw.Count, sw.Name+" output", sw.Name+" outputs"), outputs.DeptKey(sw.Name))
 	}
 	own := 0
 	for _, it := range m.Waiting {
@@ -83,37 +109,40 @@ func statusMarkdown(m *StatusModel) string {
 			continue // clarify and partner rows: with the other rows below
 		}
 		if own == capMDList {
-			fmt.Fprintf(&b, "- +%d more on the Status page\n", m.ownWaiting()-own)
+			fmt.Fprintf(b, "- +%d more on the Status page\n", m.ownWaiting()-own)
 			break
 		}
 		own++
 		switch it.Kind {
 		case "gate":
-			fmt.Fprintf(&b, "- Approve %s: %s → %s\n", it.Issue.Slug, it.Issue.Status, it.Target)
+			fmt.Fprintf(b, "- Approve %s: %s → %s\n", it.Issue.Slug, it.Issue.Status, it.Target)
 		case "playtest":
-			fmt.Fprintf(&b, "- Playtest %s: session %s, no judge run\n", it.Issue.Slug, strings.Join(it.Sessions, ", "))
+			fmt.Fprintf(b, "- Playtest %s: session %s, no judge run\n", it.Issue.Slug, strings.Join(it.Sessions, ", "))
 		case "checks":
-			fmt.Fprintf(&b, "- Run checks %s: issue-cli check-script %s (%s), no owner run\n", it.Issue.Slug, it.Issue.Slug, strings.Join(it.Sessions, ", "))
+			fmt.Fprintf(b, "- Run checks %s: issue-cli check-script %s (%s), no owner run\n", it.Issue.Slug, it.Issue.Slug, strings.Join(it.Sessions, ", "))
 		case "question":
-			fmt.Fprintf(&b, "- Answer %s: open question: comment\n", it.Issue.Slug)
+			fmt.Fprintf(b, "- Answer %s: open question: comment\n", it.Issue.Slug)
 		}
 	}
 	for _, r := range m.NeedsYouOther() {
 		if r.Kind != "outputs" {
-			fmt.Fprintf(&b, "- %s: %s\n", r.Label, r.Note)
+			fmt.Fprintf(b, "- %s: %s\n", r.Label, r.Note)
 		}
 	}
 	if m.WaitingCount() == 0 {
 		b.WriteString("- Nothing\n")
 	}
+}
 
+// workingOnMarkdown is the Working on section, with the open sibling asks.
+func workingOnMarkdown(b *strings.Builder, m *StatusModel) {
 	b.WriteString("\n## Working on\n")
 	if m.LeadName != "" {
-		fmt.Fprintf(&b, "CEO: %s (%s)\n", m.LeadName, strings.ReplaceAll(m.LeadState, "-", " "))
+		fmt.Fprintf(b, "CEO: %s (%s)\n", m.LeadName, strings.ReplaceAll(m.LeadState, "-", " "))
 	}
 	for i, r := range m.Active {
 		if i == capMDList {
-			fmt.Fprintf(&b, "- +%d more on the Status page\n", len(m.Active)-i)
+			fmt.Fprintf(b, "- +%d more on the Status page\n", len(m.Active)-i)
 			break
 		}
 		agent := "no agent"
@@ -136,7 +165,7 @@ func statusMarkdown(m *StatusModel) string {
 		if r.Age.Approx {
 			approx = "≈"
 		}
-		fmt.Fprintf(&b, "- [%s %s%s] %s (%s)\n", r.Issue.Status, approx, r.Age.Text, r.Issue.Slug, agent)
+		fmt.Fprintf(b, "- [%s %s%s] %s (%s)\n", r.Issue.Status, approx, r.Age.Text, r.Issue.Slug, agent)
 	}
 	if len(m.Active) == 0 {
 		b.WriteString("- Nothing between in progress and shipping\n")
@@ -150,21 +179,25 @@ func statusMarkdown(m *StatusModel) string {
 			}
 			parts = append(parts, fmt.Sprintf("%s (%s)", c.Issue.Slug, c.State))
 		}
-		fmt.Fprintf(&b, "- Agents on issues not yet in progress: %s\n", strings.Join(parts, ", "))
+		fmt.Fprintf(b, "- Agents on issues not yet in progress: %s\n", strings.Join(parts, ", "))
 	}
-	siblingAsksMarkdown(&b, m)
+	siblingAsksMarkdown(b, m)
+}
 
+// whereWeAreMarkdown is the current milestone, or the all-issues count
+// without one.
+func whereWeAreMarkdown(b *strings.Builder, m *StatusModel) {
 	if ms := m.Milestone; ms != nil {
-		fmt.Fprintf(&b, "\n## Current milestone %s: %d/%d done\n", ms.Version, ms.Progress.Done, ms.Progress.Total)
+		fmt.Fprintf(b, "\n## Current milestone %s: %d/%d done\n", ms.Version, ms.Progress.Done, ms.Progress.Total)
 		var parts []string
 		for _, sg := range ms.Legend {
 			parts = append(parts, fmt.Sprintf("%d %s", sg.Count, sg.Status))
 		}
 		if len(parts) > 0 {
-			fmt.Fprintf(&b, "- By status: %s\n", strings.Join(parts, ", "))
+			fmt.Fprintf(b, "- By status: %s\n", strings.Join(parts, ", "))
 		}
 		if len(ms.OpenAreas) > 0 {
-			fmt.Fprintf(&b, "- Open by area: %s\n", areaCountsLine(ms.OpenAreas, capMilestoneAreas))
+			fmt.Fprintf(b, "- Open by area: %s\n", areaCountsLine(ms.OpenAreas, capMilestoneAreas))
 		}
 	} else {
 		b.WriteString("\n## Where we are\n")
@@ -172,51 +205,49 @@ func statusMarkdown(m *StatusModel) string {
 		if len(m.Versions) == 0 {
 			note = " (no versions set)"
 		}
-		fmt.Fprintf(&b, "- All issues: %d/%d done%s\n", m.All.Done, m.All.Total, note)
+		fmt.Fprintf(b, "- All issues: %d/%d done%s\n", m.All.Done, m.All.Total, note)
 	}
-	ciMarkdown(&b, m.CI)
-	healthMarkdown(&b, m.Health)
-	behindMarkdown(&b, m.Behind)
-	if m.ReleaseWait != nil {
-		releaseWaitMarkdown(&b, m.ReleaseWait, m.AsOf)
-	}
+}
 
-	epicsMarkdown(&b, m.EpicsByArea)
-
+// nextMarkdown is the Next section: the handoff note, backlog and parked.
+func nextMarkdown(b *strings.Builder, m *StatusModel) {
 	b.WriteString("\n## Next\n")
 	if m.Next.Found {
-		fmt.Fprintf(&b, "From %s:\n%s\n", m.Next.File, m.Next.Text)
+		fmt.Fprintf(b, "From %s:\n%s\n", m.Next.File, m.Next.Text)
 	} else {
 		b.WriteString("No ## Next section in the CEO's handoff note.\n")
 	}
 	if len(m.Backlog) > 0 {
-		fmt.Fprintf(&b, "Backlog (%d):\n", len(m.Backlog))
+		fmt.Fprintf(b, "Backlog (%d):\n", len(m.Backlog))
 		for i, issue := range m.Backlog {
 			if i == capNext {
-				fmt.Fprintf(&b, "- +%d more: issue-cli list --status backlog\n", len(m.Backlog)-i)
+				fmt.Fprintf(b, "- +%d more: issue-cli list --status backlog\n", len(m.Backlog)-i)
 				break
 			}
 			prio := issue.Priority
 			if prio == "" {
 				prio = "no priority"
 			}
-			fmt.Fprintf(&b, "- %s (%s)\n", issue.Slug, prio)
+			fmt.Fprintf(b, "- %s (%s)\n", issue.Slug, prio)
 		}
 	}
 	if len(m.Parked) == 0 {
 		b.WriteString("Parked: none\n")
 	} else {
-		fmt.Fprintf(&b, "Parked (%d):\n", len(m.Parked))
+		fmt.Fprintf(b, "Parked (%d):\n", len(m.Parked))
 		for i, p := range m.Parked {
 			if i == capNext {
-				fmt.Fprintf(&b, "- +%d more: issue-cli list --status parked\n", len(m.Parked)-i)
+				fmt.Fprintf(b, "- +%d more: issue-cli list --status parked\n", len(m.Parked)-i)
 				break
 			}
-			fmt.Fprintf(&b, "- %s: %s\n", p.Issue.Slug, p.Reason)
+			fmt.Fprintf(b, "- %s: %s\n", p.Issue.Slug, p.Reason)
 		}
 	}
+}
 
-	fmt.Fprintf(&b, "\n## Recently shipped: %d in 7 days\n", len(m.DoneRecent))
+// shippedMarkdown is Recently shipped, grouped by area.
+func shippedMarkdown(b *strings.Builder, m *StatusModel) {
+	fmt.Fprintf(b, "\n## Recently shipped: %d in 7 days\n", len(m.DoneRecent))
 	for _, g := range m.Shipped {
 		var slugs []string
 		for i, d := range g.Rows {
@@ -230,12 +261,15 @@ func statusMarkdown(m *StatusModel) string {
 			}
 			slugs = append(slugs, d.Issue.Slug)
 		}
-		fmt.Fprintf(&b, "- %s %d: %s\n", g.Area, len(g.Rows), strings.Join(slugs, ", "))
+		fmt.Fprintf(b, "- %s %d: %s\n", g.Area, len(g.Rows), strings.Join(slugs, ", "))
 	}
 	if len(m.DoneRecent) == 0 {
 		b.WriteString("- Nothing\n")
 	}
+}
 
+// versionsMarkdown is the Versions line, when any are set.
+func versionsMarkdown(b *strings.Builder, m *StatusModel) {
 	if len(m.Versions) > 0 {
 		b.WriteString("\n## Versions\n")
 		var parts []string
@@ -250,21 +284,23 @@ func statusMarkdown(m *StatusModel) string {
 			}
 			parts = append(parts, fmt.Sprintf("%s %d/%d%s", v.Label, v.Done, v.Total, cur))
 		}
-		fmt.Fprintf(&b, "- %s\n", strings.Join(parts, " · "))
+		fmt.Fprintf(b, "- %s\n", strings.Join(parts, " · "))
 	}
+}
 
+// releasesMarkdown is Recently released.
+func releasesMarkdown(b *strings.Builder, m *StatusModel) {
 	b.WriteString("\n## Recently released\n")
 	for _, r := range m.Releases {
 		date := ""
 		if r.Date != "" {
 			date = " (" + r.Date + ")"
 		}
-		fmt.Fprintf(&b, "- %s%s: %s\n", r.Version, date, r.SummaryText())
+		fmt.Fprintf(b, "- %s%s: %s\n", r.Version, date, r.SummaryText())
 	}
 	if len(m.Releases) == 0 {
 		b.WriteString("- None yet\n")
 	}
-	return b.String()
 }
 
 // ciMarkdown is the Local CI line, with what landed and the log tail when

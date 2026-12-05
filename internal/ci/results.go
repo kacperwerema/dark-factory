@@ -47,7 +47,7 @@ func prepareResultsDir(root, sha, tier string) (string, error) {
 func collectResults(root string, run *Run, c tracker.CICommand, dir string, load Load, out io.Writer) {
 	for _, r := range c.Results {
 		sum := parseResult(root, dir, r)
-		sum.Load, sum.Cores = load.Avg, load.Cores
+		sum.Load, sum.Load5, sum.Cores = load.Avg, load.Avg5, load.Cores
 		if run.Results == nil {
 			run.Results = map[string]testresults.Summary{}
 		}
@@ -60,22 +60,23 @@ func collectResults(root string, run *Run, c tracker.CICommand, dir string, load
 	}
 }
 
-// Load is the 1-minute load average around a command (the higher of the
-// readings before and after it) and the core count. Cores is 0 without a
-// reading.
+// Load is the reading around a command whose 1-minute load average is the
+// higher (before or after it): Avg its 1-minute and Avg5 its 5-minute load
+// average, and the core count. Cores is 0 without a reading.
 type Load struct {
 	Avg   float64
+	Avg5  float64
 	Cores int
 }
 
 // readLoad takes one reading; a var so tests never depend on the
 // machine's real load.
 var readLoad = func() Load {
-	avg1, _, ok := loadavg.Read()
+	avg1, avg5, ok := loadavg.Read()
 	if !ok {
 		return Load{}
 	}
-	return Load{Avg: avg1, Cores: runtime.NumCPU()}
+	return Load{Avg: avg1, Avg5: avg5, Cores: runtime.NumCPU()}
 }
 
 // loadAround reads the load before a command with results; finish reads

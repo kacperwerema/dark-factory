@@ -1,0 +1,51 @@
+{
+  "branch": "s1",
+  "last_sha": "s2",
+  "state": "s3",
+  "green_sha": "s4",
+  "green_at": "2026-11-01T12:00:05Z",
+  "red_since": "s6",
+  "red_at": "2026-11-01T12:00:07Z",
+  "failed": "s8",
+  "failures": [
+    "s9"
+  ],
+  "red": "s10",
+  "leftover": "s11",
+  "error": "s12",
+  "merged": [
+    {
+      "branch": "s13",
+      "slug": "s14",
+      "sha": "s15",
+      "subject": "s16"
+    }
+  ],
+  "blamed": [
+    "s17"
+  ],
+  "red_issue": "s18",
+  "log": "s19",
+  "log_tail": [
+    "s20"
+  ],
+  "updated": "2026-11-01T12:00:21Z",
+  "last_red_log": "s22",
+  "last_red_sha": "s23",
+  "last_red_tier": "s24",
+  "last_red_at": "2026-11-01T12:00:25Z",
+  "tiers": {
+    "*": {
+      "sha": "s26",
+      "state": "s27",
+      "failed": "s28",
+      "failures": [
+        "s29"
+      ],
+      "red": "s30",
+      "leftover": "s31",
+      "finished": "2026-11-01T12:00:32Z",
+      "log": "s33"
+    }
+  }
+}

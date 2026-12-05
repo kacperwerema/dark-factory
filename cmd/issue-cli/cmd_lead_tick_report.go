@@ -250,9 +250,8 @@ func followUpCount(text string) int {
 	return n
 }
 
-// leadTickQuestions says each open issue whose newest comment is a
-// worker's question:, in the lead's scope. The owner's and leads' own
-// questions are not the lead's to answer here.
+// leadTickQuestions says each worker's question: still open
+// (openWorkerQuestions) on an open issue in the lead's scope.
 func leadTickQuestions(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 	proj := ctx.Project
 	me := whoAmI(proj, issues)
@@ -261,18 +260,50 @@ func leadTickQuestions(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 			continue
 		}
 		comments := issue.Comments()
-		if len(comments) == 0 {
-			continue
+		for _, c := range openWorkerQuestions(comments) {
+			text, _ := commentAfter(c, "question:")
+			waits := ""
+			if c.ID == comments[len(comments)-1].ID {
+				waits = "; the worker holds a slot until then"
+			}
+			t.say(fmt.Sprintf("question:%s:%d", issue.Slug, c.ID),
+				fmt.Sprintf("question: %s: %s: answer it (%s) or relay it to the owner%s",
+					issue.Slug, text, tracker.InjectProject(proj, `issue-cli comment `+issue.Slug+` "answer: …"`), waits))
 		}
-		c := comments[len(comments)-1]
-		text, ok := commentAfter(c, "question:")
-		if !ok || askedByALead(tracker.CommentAuthor(c)) {
-			continue
+		for _, c := range agedQuestions(comments, t.now) {
+			text, _ := commentAfter(c, "question:")
+			at, _ := tracker.CommentTime(c.Date)
+			t.say(fmt.Sprintf("question-aged:%s:%d", issue.Slug, c.ID),
+				fmt.Sprintf("⚠ question open %d d: %s #%d: %s: still unanswered; answer it (%s) or put it to the owner again (Needs you)",
+					int(t.now.Sub(at).Hours()/24), issue.Slug, c.ID, text, tracker.InjectProject(proj, `issue-cli comment `+issue.Slug+` "answer: …"`)))
 		}
-		t.say(fmt.Sprintf("question:%s:%d", issue.Slug, c.ID),
-			fmt.Sprintf("question: %s: %s: answer it (%s) or relay it to the owner; the worker holds a slot until then",
-				issue.Slug, text, tracker.InjectProject(proj, `issue-cli comment `+issue.Slug+` "answer: …"`)))
 	}
+}
+
+// agedQuestionAfter is how long a question waits before the tick names it
+// again: an experiment waited 17 days on one question: comment (report
+// o-20261129-20a1) after the tick said it once, the day it was asked.
+const agedQuestionAfter = 3 * 24 * time.Hour
+
+// agedQuestions are the issue's open questions asked more than
+// agedQuestionAfter before now: a worker's (openWorkerQuestions), and a
+// lead's question: that is the newest comment (the one Needs you shows the
+// owner). The owner's own question is not one the owner must answer.
+func agedQuestions(comments []tracker.Comment, now time.Time) []tracker.Comment {
+	open := openWorkerQuestions(comments)
+	if n := len(comments); n > 0 {
+		last := comments[n-1]
+		if _, asks := commentAfter(last, "question:"); asks && strings.HasPrefix(tracker.CommentAuthor(last), "lead-") {
+			open = append(open, last)
+		}
+	}
+	var aged []tracker.Comment
+	for _, c := range open {
+		if at, ok := tracker.CommentTime(c.Date); ok && now.Sub(at) > agedQuestionAfter {
+			aged = append(aged, c)
+		}
+	}
+	return aged
 }
 
 // commentAfter is c's text after prefix (case-insensitive), on one line

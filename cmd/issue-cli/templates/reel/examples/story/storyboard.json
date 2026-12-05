@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "shape": "hook-list",
+  "title": "Three plants that didn't make it (example)",
+  "language": "en",
+  "label": "Acted scene, AI voice and video",
+  "brand": {
+    "name": "Brand",
+    "colors": {
+      "primary": "#1F5F3F",
+      "accent": "#F2B33D",
+      "text": "#FFFFFF",
+      "background": "#1F5F3F"
+    }
+  },
+  "scenes": [
+    {
+      "id": "hook",
+      "role": "hook",
+      "duration": 4,
+      "text": "Basil, gone. Mint, gone. Lavender, gone.",
+      "narration": {
+        "text": "Basil? Gone. Mint? Gone. Lavender? Gone.",
+        "voice": "narrator",
+        "audio": "audio/hook.mp3",
+        "alignment": "audio/hook.words.json"
+      },
+      "stamp": {
+        "text": "GONE"
+      },
+      "clips": [
+        {
+          "source": "ai",
+          "path": "media/hook-basil.mp4",
+          "ai_generated": true,
+          "tool": "kling",
+          "prompt": "Close-up of a wilted basil plant in a small pot on a kitchen windowsill, its leaves drooping over the rim. Full-frame handheld home-video footage, vertical, natural window light, a slight natural hand shake, an ordinary home, realistic. No faces, no text, no logos, no brand names, no camera app interface, no phone frame or screen overlay, no on-screen text or icons. Normal gravity: every object rests on a surface.",
+          "start": 0,
+          "end": 1.3
+        },
+        {
+          "source": "ai",
+          "path": "media/hook-mint.mp4",
+          "ai_generated": true,
+          "tool": "kling",
+          "prompt": "A pot of mint with dry brown leaves on a wooden shelf, a hand lifts one dry leaf and lets it fall. Full-frame handheld home-video footage, vertical, natural window light, a slight natural hand shake, an ordinary home, realistic. No faces, no text, no logos, no brand names, no camera app interface, no phone frame or screen overlay, no on-screen text or icons. Normal gravity: every object rests on a surface.",
+          "start": 0,
+          "end": 1.3
+        },
+        {
+          "source": "ai",
+          "path": "media/hook-lavender.mp4",
+          "ai_generated": true,
+          "tool": "kling",
+          "prompt": "A pot of lavender on a balcony table, its stems grey and brittle, a few dry flowers fallen on the table. Full-frame handheld home-video footage, vertical, natural window light, a slight natural hand shake, an ordinary home, realistic. No faces, no text, no logos, no brand names, no camera app interface, no phone frame or screen overlay, no on-screen text or icons. Normal gravity: every object rests on a surface.",
+          "start": 0,
+          "end": 1.4
+        }
+      ]
+    },
+    {
+      "id": "snap",
+      "role": "item",
+      "duration": 4,
+      "text": "Snap each plant once",
+      "narration": {
+        "text": "Snap a photo of each plant, once.",
+        "voice": "narrator",
+        "audio": "audio/snap.mp3",
+        "alignment": "audio/snap.words.json"
+      },
+      "clips": [
+        {
+          "source": "app-recording",
+          "path": "media/app-snap.mp4"
+        },
+        {
+          "source": "ai",
+          "path": "media/app-windowsill.mp4",
+          "ai_generated": true,
+          "tool": "kling",
+          "prompt": "Over the shoulder of a person standing at a windowsill with three green potted plants, holding a phone up towards them; the phone's screen is not visible. Full-frame handheld home-video footage, vertical, natural window light, a slight natural hand shake, an ordinary home, realistic. No faces, no text, no logos, no brand names, no camera app interface, no phone frame or screen overlay, no on-screen text or icons. Normal gravity: every object rests on a surface."
+        }
+      ]
+    },
+    {
+      "id": "nudge",
+      "role": "item",
+      "duration": 4,
+      "text": "A nudge the day before it wilts",
+      "narration": {
+        "text": "Get a nudge the day before it wilts.",
+        "voice": "narrator",
+        "audio": "audio/nudge.mp3",
+        "alignment": "audio/nudge.words.json"
+      },
+      "clips": [
+        {
+          "source": "owner",
+          "path": "media/watering.mp4"
+        }
+      ]
+    },
+    {
+      "id": "cta",
+      "role": "cta",
+      "duration": 4.5,
+      "narration": {
+        "text": "Try it free. Link in bio.",
+        "voice": "narrator",
+        "audio": "audio/cta.mp3",
+        "alignment": "audio/cta.words.json"
+      }
+    }
+  ],
+  "captions": {
+    "style": "words",
+    "position": "lower"
+  },
+  "music": {
+    "path": "media/music.mp3",
+    "licence": {
+      "source": "library",
+      "ref": "the-track-id-in-your-library"
+    },
+    "duck": true,
+    "volume_db": -20
+  },
+  "cta": {
+    "text": "Link in bio",
+    "handle": "@brand",
+    "url": "example.com"
+  }
+}

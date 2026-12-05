@@ -1,0 +1,32 @@
+{
+  "command": "postmortem list --grouped",
+  "keys": {
+    ".": "object",
+    "fixed": "array",
+    "fixed[]": "object",
+    "fixed[].file": "string",
+    "fixed[].fix": "string",
+    "fixed[].id": "string",
+    "fixed[].issue": "string",
+    "fixed[].place": "string",
+    "fixed[].title": "string",
+    "groups": "array",
+    "groups[]": "object",
+    "groups[].alone": "bool",
+    "groups[].count": "number",
+    "groups[].items": "array",
+    "groups[].items[]": "object",
+    "groups[].items[].file": "string",
+    "groups[].items[].id": "string",
+    "groups[].items[].issue": "string",
+    "groups[].items[].place": "string",
+    "groups[].items[].title": "string",
+    "groups[].key": "string",
+    "groups[].place": "string",
+    "groups[].title": "string",
+    "open": "number",
+    "posts": "number",
+    "rows": "number",
+    "url": "string"
+  }
+}

@@ -94,6 +94,10 @@ type Criterion struct {
 	// can (owner.go).
 	Owner string        `json:"owner,omitempty"`
 	Links []CheckedLink `json:"links"`
+	// Hold says why a proven criterion's box stays open: an after-install
+	// check the lead hasn't passed yet, or a step that claims it and hasn't
+	// passed (hold.go). "" when its proof may tick it.
+	Hold string `json:"hold,omitempty"`
 }
 
 // Proven reports whether any link passes its check.
@@ -307,6 +311,7 @@ func CollectWith(cache *timeline.Cache, root string, issue *tracker.Issue, comme
 			}
 		}
 	}
+	r.markHolds(comments)
 	r.markOwner(issue, judgementSteps(runs, current), ownerPassedSteps(runs), guidedOwnerBoxes(root, worktree, issue.Slug))
 	return r
 }

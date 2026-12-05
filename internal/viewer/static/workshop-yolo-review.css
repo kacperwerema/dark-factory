@@ -39,6 +39,7 @@
 /* Agree all: the owner's one act over the whole queue (yolo_review.go agreeAllYOLO) */
 .wb-yr-sum [data-yr-all-open] { font: inherit; font-weight: 800; cursor: pointer; }
 .wb-yr-all { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 2px solid var(--ink); border-radius: 12px; background: var(--you-bg); }
+.wb-yr-all[hidden] { display: none; }
 .wb-yr-all-h { margin: 0; font-family: var(--display); font-size: 18px; text-wrap: balance; }
 .wb-yr-all-counts { margin: 0; font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .wb-yr-all-text { margin: 0; font-size: 14px; line-height: 1.45; max-width: 70ch; }

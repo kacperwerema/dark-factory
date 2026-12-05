@@ -41,8 +41,10 @@ func queueVerdict(ctx *Context, issues []*tracker.Issue, q *queue.Queue, b *auto
 // on the project's main branch. In order: the newest merge_sha its stats
 // recorded; work/<slug>'s tip once main contains it; an earlier recorded
 // branch head main contains (the branch took commits after its merge). A
-// commit that is the dispatch's recorded base is never the work: a branch
-// cut with no commits of its own is trivially on main. Answers are cached
+// commit that is the branch's base is never the work: a branch cut with no
+// commits of its own is trivially on main. The base is the dispatch's
+// recorded one, else where work/<slug>'s reflog says it was cut; with
+// neither, only a merge_sha answers (the blocker waits for done). Answers are cached
 // for the one verdict.
 func queueOnMain(proj *tracker.Project, issues []*tracker.Issue) func(string) (string, bool) {
 	type answer struct {
@@ -50,7 +52,7 @@ func queueOnMain(proj *tracker.Project, issues []*tracker.Issue) func(string) (s
 		ok  bool
 	}
 	cache := map[string]answer{}
-	root, configured := "", ""
+	var refs *workRefs
 	return func(slug string) (string, bool) {
 		key := strings.ToLower(slug)
 		if a, seen := cache[key]; seen {
@@ -61,10 +63,10 @@ func queueOnMain(proj *tracker.Project, issues []*tracker.Issue) func(string) (s
 			cache[key] = answer{}
 			return "", false
 		}
-		if root == "" {
-			root, configured = projectRoot(proj), queueCIBranch(proj)
+		if refs == nil {
+			refs = queueWorkRefs(proj)
 		}
-		sha, ok := issueWorkOnMain(root, configured, issue)
+		sha, ok := issueWorkOnMain(refs, issue)
 		cache[key] = answer{sha, ok}
 		return sha, ok
 	}
@@ -88,25 +90,27 @@ func queueBaseOf(issues []*tracker.Issue, slug string) string {
 	return ""
 }
 
-func issueWorkOnMain(root, configured string, issue *tracker.Issue) (string, bool) {
+func issueWorkOnMain(refs *workRefs, issue *tracker.Issue) (string, bool) {
 	store, _ := tracker.StatsOf(issue.FilePath)
 	for i := len(store.Transitions) - 1; i >= 0; i-- {
 		if m := store.Transitions[i].MergeSHA; m != "" {
 			return m, true
 		}
 	}
+	if _, err := refs.branch(); err != nil {
+		return "", false
+	}
 	base := ""
 	if d, ok := tracker.DispatchBase(store); ok {
 		base = d.BaseSHA
-	}
-	main := gitmain.Root(root)
-	branch, err := gitmain.Branch(main, configured)
-	if err != nil {
+	} else if base = gitmain.CutFrom(refs.root(), "work/"+issue.Slug); base == "" {
+		// Nothing says where the branch was cut: main's head then (the
+		// first recorded head, or a branch still at main) would pass for
+		// the work. Wait for the blocker's last status instead.
 		return "", false
 	}
-	contains := gitmain.Contains(main, branch)
-	onMain := func(sha string) bool { return gitmain.OnMain(sha, base, contains) }
-	if tip, err := gitmain.Git(main, "rev-parse", "--verify", "-q", "refs/heads/work/"+issue.Slug+"^{commit}"); err == nil && onMain(tip) {
+	onMain := func(sha string) bool { return gitmain.OnMain(sha, base, refs.contains) }
+	if tip := refs.tips()[issue.Slug]; onMain(tip) {
 		return tip, true
 	}
 	seen := map[string]bool{}
@@ -208,7 +212,7 @@ func printQueueNext(w io.Writer, ctx *Context, v agentrun.QueueVerdict) {
 // queueOnlyIdeasOrStarted: nothing open is an issue to start.
 func queueOnlyIdeasOrStarted(v agentrun.QueueVerdict) bool {
 	for _, it := range v.Items {
-		if it.State == queue.Open && it.Slug != "" {
+		if it.Stands == agentrun.StandsOpen && it.Slug != "" {
 			return false
 		}
 	}
@@ -306,11 +310,9 @@ func queueStart(ctx *Context, issues []*tracker.Issue, agentType string) error {
 	}
 	fmt.Fprintf(ctx.Stdout, "✓ Started queue item %d: %s (marked [>])\n", started.ID, started.Slug)
 	if q, lerr := loadQueue(ctx, issues); lerr == nil {
-		for _, it := range q.ActiveItems() {
-			if it.State == queue.Open {
-				fmt.Fprintf(ctx.Stdout, "  next in the queue: %d. %s\n", it.ID, it.Label())
-				return nil
-			}
+		if open := openQueueItems(proj, q, issues); len(open) > 0 {
+			fmt.Fprintf(ctx.Stdout, "  next in the queue: %d. %s\n", open[0].ID, open[0].Label())
+			return nil
 		}
 		fmt.Fprintln(ctx.Stdout, "  the queue has nothing else open: ∞ think up more and add items")
 		if look := goalGaps(ctx, issues).LookFirst(ctx.Project, lookFirstMax); look != "" {

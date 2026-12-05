@@ -92,6 +92,40 @@ func TestLeadTickSaysAWorkersQuestion(t *testing.T) {
 	}
 }
 
+// ui/classic-page-gaps, 2026-10-31: a worker asked for seven child issues,
+// YOLO's approvals landed within 3 minutes and the question was never
+// answered. A question stays open until the owner or a lead answers it.
+func TestLeadTickSaysAQuestionUnderLaterRecords(t *testing.T) {
+	proj, _, _ := tickProject(t)
+	writeIssue(t, proj, "buried", "in progress")
+	writeIssue(t, proj, "replied", "in progress")
+	writeIssue(t, proj, "resolved", "in progress")
+	tick(t, proj)
+
+	for _, slug := range []string{"buried", "replied", "resolved"} {
+		signedComment(t, proj, slug, "question: can the lead file seven child issues?", "agent-"+slug)
+		signedComment(t, proj, slug, `approval: "YOLO" (yolo · agent-x · from in design, 2026-10-31) → backlog`, "agent-"+slug)
+		signedComment(t, proj, slug, "progress: design done", "agent-"+slug)
+		signedComment(t, proj, slug, "tests: make validate passed", "agent-"+slug)
+		signedComment(t, proj, slug, `yolo-owner-check: AC4: owner check, not done`, "agent-"+slug)
+	}
+	signedComment(t, proj, "buried", `yolo-review: agreed "ok" (in the CEO chat, 2026-11-02) → backlog`, "lead-proj")
+	signedComment(t, proj, "buried", `approval: "go" (viewer, 2026-11-02) → testing`, tracker.OwnerAuthor)
+	signedComment(t, proj, "replied", "lead: filed as 12 to 18", "lead-proj")
+	signedComment(t, proj, "replied", "progress: thanks", "agent-replied")
+	if err := tracker.MarkCommentsDone(filepath.Join(proj.IssueDir, "resolved.md"), []int{1}); err != nil {
+		t.Fatal(err)
+	}
+
+	out := tick(t, proj)
+	assertContains(t, out, "question: buried: can the lead file seven child issues?")
+	assertNotContains(t, out, "question: replied")
+	assertNotContains(t, out, "question: resolved")
+	if again := tick(t, proj); strings.Contains(again, "question: buried") {
+		t.Fatalf("the question was said twice:\n%s", again)
+	}
+}
+
 // The lead's guide lists both lines under what counts as news, and the
 // shape of the lead's follow-ups-filed comment the tick reads.
 func TestLeadTickReportAndQuestionAreNewsInTheDocs(t *testing.T) {
@@ -159,4 +193,45 @@ func TestLeadTickSkipsReportsWhoseFollowUpsAreFiled(t *testing.T) {
 	signedComment(t, proj, "payments", "report: revised. Follow-ups: one more", tracker.AgentSessionName("payments"))
 	out, _ = watchTickNews(t, proj, time.Now())
 	assertContains(t, out, "report: payments's report has 1 follow-up to file: revised.")
+}
+
+// datedQuestion writes slug's comments as one question asked ago before now.
+func datedQuestion(t *testing.T, proj *tracker.Project, slug, text, author string, ago time.Duration) {
+	t.Helper()
+	c := tracker.Comment{ID: 1, Date: time.Now().Add(-ago).Format(time.RFC3339), Text: text, Status: "open", Source: "cli", Author: author}
+	if err := tracker.SaveComments(filepath.Join(proj.IssueDir, slug+".md"), []tracker.Comment{c}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Report o-20261129-20a1: an experiment waited 17 days on one question:
+// comment; the tick said it the day it was asked and never again. A
+// question open more than 3 days is named once more, once.
+func TestLeadTickNamesAgedQuestionsOnce(t *testing.T) {
+	proj, _, _ := tickProject(t)
+	for _, s := range []string{"stale", "fresh", "leadask", "ownerask"} {
+		writeIssue(t, proj, s, "in progress")
+	}
+	day := 24 * time.Hour
+	datedQuestion(t, proj, "stale", "question: keep the experiment running?", "agent-stale", 5*day+time.Hour)
+	datedQuestion(t, proj, "fresh", "question: which name?", "agent-fresh", 2*day)
+	datedQuestion(t, proj, "leadask", "question: ship the beta to the list?", "lead-proj", 4*day)
+	datedQuestion(t, proj, "ownerask", "question: why is this slow?", tracker.OwnerAuthor, 9*day)
+
+	out := tick(t, proj)
+	assertContains(t, out, "⚠ question open 5 d: stale #1: keep the experiment running?: still unanswered")
+	assertContains(t, out, "⚠ question open 4 d: leadask #1: ship the beta to the list?")
+	assertNotContains(t, out, "question open 2 d")
+	assertNotContains(t, out, "ownerask #1")
+	if again := tick(t, proj); strings.Contains(again, "question open") {
+		t.Fatalf("an aged question was named twice:\n%s", again)
+	}
+
+	// Answered, it drops out; a new question that ages is named again.
+	signedComment(t, proj, "stale", "answer: yes, keep it", "lead-proj")
+	if out := tick(t, proj); strings.Contains(out, "stale #") {
+		t.Fatalf("an answered question was named:\n%s", out)
+	}
+	datedQuestion(t, proj, "stale", "question: and next week?", "agent-stale", 4*day)
+	assertContains(t, tick(t, proj), "⚠ question open 4 d: stale #1: and next week?")
 }

@@ -37,7 +37,6 @@ func TestUpdatesWbPage(t *testing.T) {
 	for _, want := range []string{
 		"Workflow features the engine ships that this hall's workflow.yaml does not use yet.",
 		"issue-cli workflow upgrade",
-		`href="/p/test-project/updates?classic=1" data-testid="upd.classic"`,
 		"development@v0.36.0 → " + latest,
 		`data-testid="chip.upd_state">behind`,
 		`<a href="#upd-installed" data-testid="upd.tree.installed"><b>1</b> installed</a> · <a href="#upd-declined" data-testid="upd.tree.declined">1 declined</a>`,
@@ -66,7 +65,7 @@ func TestUpdatesWbPage(t *testing.T) {
 	if strings.Contains(body, "hall tabs") {
 		t.Error("the merge placeholder comment leaked into the page")
 	}
-	if strings.Contains(body, `data-testid="upd.card.scoring"`) || strings.Contains(body, `data-testid="updates.page"`) {
+	if strings.Contains(body, `data-testid="upd.card.scoring"`) {
 		t.Error("declined cards and the classic page stay off")
 	}
 	// Folded: features without anything to unlock wait behind "N more".
@@ -159,22 +158,6 @@ func TestUpdatesWbShowsARunningInstall(t *testing.T) {
 	}
 	if strings.Contains(body, `data-testid="upd.card.status-changelog.decline"`) || strings.Contains(body, `data-testid="upd.card.status-changelog.install"`) {
 		t.Error("a running install hides Install and Decline")
-	}
-}
-
-func TestUpdatesWbClassicView(t *testing.T) {
-	proj := updatesProject(t)
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-	_, body := getBody(t, ts.URL+"/p/test-project/updates?classic=1")
-	if !strings.Contains(body, `data-testid="updates.page"`) || strings.Contains(body, `data-testid="upd.page"`) {
-		t.Fatal("?classic=1 renders the classic tab")
-	}
-	if !strings.Contains(body, `href="/p/test-project/updates?category=workbench&amp;classic=1"`) {
-		t.Error("classic filters stay on the classic tab")
-	}
-	if !strings.Contains(body, `<input type="hidden" name="classic" value="1">`) {
-		t.Error("classic forms ask to come back to the classic tab")
 	}
 }
 
@@ -372,12 +355,21 @@ func TestUpdatesWbOffersNewDepartmentText(t *testing.T) {
 		`<span class="upd-mono-sm">role in projects.yaml</span>, <span class="upd-mono-sm">goal pages name in projects.yaml</span>`,
 		`Keeps (changed since the template): <span class="upd-mono-sm">departments/marketing/role.md</span>`,
 		`data-testid="upd.dept_update.marketing.command">issue-cli --project test-project department update marketing</code>`,
-		"issue-cli --project test-project department update marketing --dry-run")
+		"issue-cli --project test-project department update marketing --dry-run",
+		`<span class="upd-mono-sm">departments/marketing/subreddits.md (new starter)</span>`)
 	if b, _ := os.ReadFile(role); string(b) != "# Our own role\n" {
 		t.Fatalf("the page wrote role.md: %q", b)
 	}
+	if _, err := os.Stat(filepath.Join(root, "departments", "marketing", "subreddits.md")); !os.IsNotExist(err) {
+		t.Fatalf("the page wrote a starter: %v", err)
+	}
 
-	// Up to date: no section.
+	// Up to date (the starters there, with any text): no section.
+	for _, f := range []string{"subreddits.md", "cms-ghost.sh"} {
+		if err := os.WriteFile(filepath.Join(root, "departments", "marketing", f), []byte("ours\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	proj.Departments[0].Role, proj.Departments[0].Goals[0].Name = "SEO and content for your site(s)", "Pages refreshed"
 	ts2 := newTestServer(t, []tracker.Project{proj})
 	defer ts2.Close()

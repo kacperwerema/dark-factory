@@ -1,7 +1,6 @@
 package agentrun
 
 import (
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,7 +12,7 @@ import (
 var CapturePaneStyled = defaultCapturePaneStyled
 
 func defaultCapturePaneStyled(target string) (string, error) {
-	out, err := exec.Command("tmux", "capture-pane", "-p", "-J", "-e", "-t", target).Output()
+	out, err := ReadOutput("tmux", "capture-pane", "-p", "-J", "-e", "-t", target)
 	return string(out), err
 }
 

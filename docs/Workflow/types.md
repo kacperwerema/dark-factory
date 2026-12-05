@@ -58,7 +58,7 @@ types:
   it doesn't reorder them (the lint warns when `path` is listed out of base order).
 - A type's `statuses` overrides and `transitions` that leave its `path` are ignored, and the lint reports them.
 - A status only one type uses (say `repro`) still goes in the base `statuses:` list. The other types leave it out of
-  their `path`. The base list is the **vocabulary and the board's column order**.
+  their `path`. The base list is the **vocabulary and the order of the hall's stations**.
 - `replace: true` is also accepted on `systems.<X>.transitions`, but only types need it.
 
 ## Resolution: `ForIssue`
@@ -119,7 +119,7 @@ Every change is a hint in CLI output, so agents in any project find types withou
 | Command | Change |
 |:--|:--|
 | `create --type <t>` | New flag. The issue starts at the type's first status. Omitted: `default_type`, and the output says `type: feature (default; also: tweak, bugfix, epic — issue-cli set-type <slug> <type> while at idea)`. Unknown type: an error listing the types. |
-| `set-type <slug> <type>` | New command. Allowed while the issue is at its current type's first status. The new type must contain that status; otherwise it sets the new type's first status. Later: refused with `type changes after "idea" are the human's call: ask them to change Type in the issue viewer (detail sidebar)`. |
+| `set-type <slug> <type>` | New command. Allowed while the issue is at its current type's first status. The new type must contain that status; otherwise it sets the new type's first status. Later: refused with `type changes after "idea" are the human's call: ask them to change Type in the issue viewer (detail sidebar)`, except `set-type <parent> epic` on an issue other issues name in `parent:`, at any status (onto the epic's in progress when off its path); `transition <parent> --to done` does that retype itself when every child is done or parked ([CLI](../CLI/overview.md#types-of-work)). |
 | `set-meta --key type` | Refused in projects with `types:`, with a hint pointing to `set-type`. Projects without `types:` keep `type` as a plain custom field. |
 | `process workflow [--type t]` | No `--type`: the base lifecycle, then `== Types ==` with one line per type: name, description and path (`idea → in progress → playtest → shipping → done`). With `--type`: that type's lifecycle. Lint warnings at the end. |
 | `process transitions [--type t] [<slug>]` | Scoped with `ForType`, then the system. The header names both: `== Transition Rules — type "tweak", system "UI" (issue ui/x) ==`. |
@@ -183,7 +183,7 @@ write from its worktree. The `report` type in the bundled `development` template
   column and feature's path is unchanged. The type's prompts give the reused statuses their meaning: `in progress` is
   research and writing, `human-testing` is the owner's review.
 - `idea → in progress`: body not empty, the owner's approval, an assignee; appends `## Research` (the questions listed
-  in the body, the report on the shelf, code fixes filed as their own issues).
+  in the body, the report on the shelf, code fixes listed under Follow-ups for the lead to file).
 - At `idea` the type's own prompt tells the worker to move to `in progress` before it researches or writes, and
   `output add` refuses a report still at the first status of a path whose first move waits on an approval, with that
   `transition` as the fix. On a memory hold the lead's tick names an idle worker whose issue sits before its gate with a
@@ -203,14 +203,20 @@ write from its worktree. The `report` type in the bundled `development` template
   issue whose path gates on it. Lint check `reports` warns on an issue past the gate whose report is gone (never added,
   file deleted, or rejected and not replaced), and on a done report whose Follow-ups list no issue or queue item quotes:
   a follow-up with no home ([what counts as quoting](../workbench-files.md)), once per issue however many outputs it
-  has. A follow-up that is the owner's call ends `(owner)`, or sits under a sub-heading or lead-in line naming the owner
+  has. An issue whose body names the report's output id (`o-YYYYMMDD-xxxx`) counts as coverage, in any status, done ones
+  too; one such issue or queue item covers the whole report, so name in each issue which follow-up it takes. A follow-up that is the owner's call ends `(owner)`, or sits under a sub-heading or lead-in line naming the owner
   ("Owner actions:"); the check leaves those out and counts only the engine and docs work.
 - Vendor facts come from the vendor's own page: the `in progress` prompt tells the worker to read prices, plans, limits
   and API fields with the web-fetch agent, put the page's URL beside each, and end the report with an `## UNVERIFIED`
   list (what no first-party page confirmed, or none). Lint check `reports` warns on a report past the gate whose newest
   output cites a price (a currency sign or code beside a number) or an API field (a line naming an API, endpoint,
   parameter or field with a name in backticks) and has no http(s) URL and no UNVERIFIED heading or lead-in line
-  (`outputs.UnsourcedVendorFact`, internal/outputs/sources.go).
+  (`outputs.UnsourcedVendorFact`, internal/outputs/sources.go). What our own agents' tokens cost is no vendor price
+  ("4,983 turns, 138M tokens, about $70"): a line that names tokens, turns, sessions, workers or leads and counts
+  tokens or turns, or stands in a report measured from the Claude Code transcripts or `issue-cli spend`. A line with a
+  rate ($5 per million), a plan or a one-time price still needs its source. GitHub star counts are no price; a price in
+  a star table is.
+- A score or health target a report sets names the arithmetic it rests on (current value, inputs, formula); the `in progress` prompt says so.
 - Catalog entry `report-type` (requires `types-of-work`). When the lead files an issue it picks the type
   ([which type to file](../patterns/lead-session.md#which-type-to-file)).
 

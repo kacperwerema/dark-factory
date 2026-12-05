@@ -1,0 +1,15 @@
+{
+  "command": "POST issue/<slug>/check-script",
+  "keys": {
+    ".": "object",
+    "attach_cmd": "string",
+    "prompt": "string",
+    "session": "string",
+    "status": "string",
+    "steps": "array",
+    "steps[]": "object",
+    "steps[].name": "string",
+    "steps[].status": "string",
+    "switch_cmd": "string"
+  }
+}

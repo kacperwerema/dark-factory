@@ -20,7 +20,7 @@ import (
 // change something for good. The view models of its components live here,
 // their templates in templates/_workshop_retro.html and their styles in the
 // "L2: retro" block of static/workshop-retro.css; templates/retro_wb.html composes
-// them. The classic retros page stays at ?classic=1.
+// them.
 //
 // Findings are derived, not stored: the retrospective an agent writes
 // (issue-cli retrospective, briefed in internal/tracker/dispatch.go) has four
@@ -35,14 +35,13 @@ import (
 
 // RetroWbPage is the page.
 type RetroWbPage struct {
-	Header     WbHeader
-	Project    string
-	Prefix     string
-	ClassicURL string
-	Presort    WbRetroPresort
-	Loop       WbRetroLoop
-	ToSort     WbRetroList
-	Processed  WbRetroList
+	Header    WbHeader
+	Project   string
+	Prefix    string
+	Presort   WbRetroPresort
+	Loop      WbRetroLoop
+	ToSort    WbRetroList
+	Processed WbRetroList
 	// Selected is the retro in the middle; nil when the project has none.
 	Selected *WbRetroView
 	Bins     []WbRetroBin
@@ -57,7 +56,7 @@ type RetroWbPage struct {
 }
 
 // WbRetroBugs is the Bugs view: counts, a status filter, one card per bug
-// report (what the classic page's #bugs section showed).
+// report.
 type WbRetroBugs struct {
 	Open, Closed int
 	Filters      []WbFilterPill
@@ -368,7 +367,7 @@ type retroWbIn struct {
 	Presort    WbRetroPresort
 	StatusStop []string
 	// View is "bugs" for the Bugs view; BugStatus its filter (open by
-	// default, as on the classic page; "all" shows every report).
+	// default; "all" shows every report).
 	View, BugStatus string
 }
 
@@ -376,129 +375,22 @@ type retroWbIn struct {
 // related bug reports.
 func buildRetroWb(in retroWbIn) *RetroWbPage {
 	prefix := in.Prefix
-	base := prefix + "/retros"
-	// pageOf is a list's page in the show-all view, clamped to 1..pages.
-	pageOf := func(key string, n int) int {
-		last := max(1, (n+retroPageSize-1)/retroPageSize)
-		p, err := strconv.Atoi(in.Pages[key])
-		if err != nil || p < 1 {
-			return 1
-		}
-		return min(p, last)
-	}
-	// query is the show-all view's state: all=1 and each list's page, with
-	// the page of key set to page (0 leaves them as they are).
-	query := func(retroFile, key string, page int) url.Values {
-		q := url.Values{}
-		if retroFile != "" {
-			q.Set("retro", retroFile)
-		}
-		if !in.All && page == 0 {
-			return q
-		}
-		q.Set("all", "1")
-		for k, v := range in.Pages {
-			if v != "" && v != "1" {
-				q.Set(k+"_page", v)
-			}
-		}
-		if key != "" {
-			if page > 1 {
-				q.Set(key+"_page", strconv.Itoa(page))
-			} else {
-				q.Del(key + "_page")
-			}
-		}
-		return q
-	}
-	link := func(r *RetroEntry) string {
-		return base + "?" + query(r.FileName, "", 0).Encode()
-	}
-	p := &RetroWbPage{Header: in.Header, Project: in.Proj.Name, Prefix: prefix, ClassicURL: base + "?classic=1", Presort: in.Presort}
+	nav := retroWbNav{in: &in, base: prefix + "/retros"}
+	p := &RetroWbPage{Header: in.Header, Project: in.Proj.Name, Prefix: prefix, Presort: in.Presort}
 
-	var open, done []*RetroEntry
-	for _, r := range in.Retros {
-		if normalizeRetroReviewStatus(r.ReviewStatus) == "processed" {
-			done = append(done, r)
-		} else {
-			open = append(open, r)
-		}
-	}
+	open, done := splitRetrosByReview(in.Retros)
 	bugFor := map[string]string{}
 	for _, b := range in.Bugs {
 		if _, ok := bugFor[b.IssueSlug]; !ok && b.IssueSlug != "" {
 			bugFor[b.IssueSlug] = b.FileName
 		}
 	}
+	retroWbChrome(p, in, nav.base, len(open), len(done))
 
-	p.Loop = WbRetroLoop{DoneURL: prefix + "/hall", LineURL: prefix + "/hall", Open: len(open), Processed: len(done), LinkedBugs: len(in.Bugs),
-		Steps: []WbRetroLoopStep{{"Docs", prefix + "/docs"}, {"Decisions", prefix + "/decisions"}, {"Workflow", prefix + "/updates"}, {"Bugs", base + "?view=bugs"}}}
-	p.View = WbSegLinks{Label: "View", Name: "retro_view", Items: []statsOption{
-		{Key: "room", Label: "Sorting room", Href: base, On: in.View != "bugs"},
-		{Key: "bugs", Label: fmt.Sprintf("Bugs · %d", len(in.Bugs)), Href: base + "?view=bugs", On: in.View == "bugs"}}}
-	if in.View == "bugs" {
-		p.Bugs = retroBugs(in.Bugs, prefix, in.BugStatus)
-	}
-
-	// The selected retro: the one asked for, else the newest to sort, else
-	// the newest processed.
-	var sel *RetroEntry
-	for _, r := range in.Retros {
-		if r.FileName == in.Selected {
-			sel = r
-		}
-	}
-	if sel == nil && len(open) > 0 {
-		sel = open[0]
-	}
-	if sel == nil && len(done) > 0 {
-		sel = done[0]
-	}
-
-	findings := map[string]int{}
-	countOf := func(r *RetroEntry) int {
-		n, ok := findings[r.FileName]
-		if !ok {
-			n = len(retroFindings(r, "", in.CEO))
-			findings[r.FileName] = n
-		}
-		return n
-	}
-	list := func(key, title string, rs []*RetroEntry, empty string) WbRetroList {
-		l := WbRetroList{Key: key, Title: title, Count: len(rs), Empty: empty}
-		shown := rs
-		selFile := ""
-		if sel != nil {
-			selFile = sel.FileName
-		}
-		switch {
-		case !in.All && len(shown) > retroListMax:
-			shown = shown[:retroListMax]
-			l.More = len(rs) - retroListMax
-			l.MoreURL = base + "?" + url.Values{"all": {"1"}, "retro": {selFile}}.Encode()
-			if selFile == "" {
-				l.MoreURL = base + "?all=1"
-			}
-		case in.All && len(rs) > retroPageSize:
-			page := pageOf(key, len(rs))
-			from, to := (page-1)*retroPageSize, min(page*retroPageSize, len(rs))
-			shown = rs[from:to]
-			l.Range = fmt.Sprintf("%d–%d of %d", from+1, to, len(rs))
-			if page > 1 {
-				l.NewerURL = base + "?" + query(selFile, key, page-1).Encode()
-			}
-			if to < len(rs) {
-				l.OlderURL = base + "?" + query(selFile, key, page+1).Encode()
-			}
-		}
-		for _, r := range shown {
-			l.Items = append(l.Items, WbRetroItem{Title: retroTitle(r), System: r.System, Date: retroTime(r).Format("2 Jan"),
-				URL: link(r), Findings: countOf(r), Selected: r == sel})
-		}
-		return l
-	}
-	p.ToSort = list("to_sort", "To sort", open, "Nothing to sort: every retro is processed.")
-	p.Processed = list("processed", "Processed", done, "")
+	sel := selectedRetro(in.Retros, in.Selected, open, done)
+	lists := retroWbLists{nav: nav, sel: sel, ceo: in.CEO, findings: map[string]int{}}
+	p.ToSort = lists.list("to_sort", "To sort", open, "Nothing to sort: every retro is processed.")
+	p.Processed = lists.list("processed", "Processed", done, "")
 
 	if sel == nil {
 		p.Empty = "No retros yet. After every issue the agent writes one with issue-cli retrospective <slug> --body \"…\"; it lands in retros/ and shows up here."
@@ -508,15 +400,174 @@ func buildRetroWb(in retroWbIn) *RetroWbPage {
 		return p
 	}
 
+	p.Selected = retroSelectedView(sel, prefix, nav.base, bugFor[sel.IssueSlug], in.CEO)
+	p.Bins = retroSelectedBins(sel, p.Selected.Findings, p.Loop)
+
+	stop := map[string]bool{"issue-cli": true}
+	for _, s := range in.StatusStop {
+		stop[strings.ToLower(strings.ReplaceAll(s, " ", "-"))] = true
+	}
+	p.Pattern = retroPattern(sel, in.Retros, stop, nav.link)
+	return p
+}
+
+// retroWbNav builds the sorting room's links: base is the page's path.
+type retroWbNav struct {
+	in   *retroWbIn
+	base string
+}
+
+// pageOf is a list's page in the show-all view, clamped to 1..pages.
+func (n retroWbNav) pageOf(key string, count int) int {
+	last := max(1, (count+retroPageSize-1)/retroPageSize)
+	p, err := strconv.Atoi(n.in.Pages[key])
+	if err != nil || p < 1 {
+		return 1
+	}
+	return min(p, last)
+}
+
+// query is the show-all view's state: all=1 and each list's page, with
+// the page of key set to page (0 leaves them as they are).
+func (n retroWbNav) query(retroFile, key string, page int) url.Values {
+	q := url.Values{}
+	if retroFile != "" {
+		q.Set("retro", retroFile)
+	}
+	if !n.in.All && page == 0 {
+		return q
+	}
+	q.Set("all", "1")
+	for k, v := range n.in.Pages {
+		if v != "" && v != "1" {
+			q.Set(k+"_page", v)
+		}
+	}
+	if key != "" {
+		if page > 1 {
+			q.Set(key+"_page", strconv.Itoa(page))
+		} else {
+			q.Del(key + "_page")
+		}
+	}
+	return q
+}
+
+// link is a retro's link, keeping the show-all view's state.
+func (n retroWbNav) link(r *RetroEntry) string {
+	return n.base + "?" + n.query(r.FileName, "", 0).Encode()
+}
+
+// splitRetrosByReview splits the retros into those still to sort and the
+// processed ones, keeping their order.
+func splitRetrosByReview(retros []*RetroEntry) (open, done []*RetroEntry) {
+	for _, r := range retros {
+		if normalizeRetroReviewStatus(r.ReviewStatus) == "processed" {
+			done = append(done, r)
+		} else {
+			open = append(open, r)
+		}
+	}
+	return open, done
+}
+
+// retroWbChrome fills the page's loop strip, its view switch and, in the
+// Bugs view, the bug list.
+func retroWbChrome(p *RetroWbPage, in retroWbIn, base string, open, done int) {
+	prefix := in.Prefix
+	p.Loop = WbRetroLoop{DoneURL: prefix + "/hall", LineURL: prefix + "/hall", Open: open, Processed: done, LinkedBugs: len(in.Bugs),
+		Steps: []WbRetroLoopStep{{"Docs", prefix + "/docs"}, {"Decisions", prefix + "/decisions"}, {"Workflow", prefix + "/updates"}, {"Bugs", base + "?view=bugs"}}}
+	p.View = WbSegLinks{Label: "View", Name: "retro_view", Items: []statsOption{
+		{Key: "room", Label: "Sorting room", Href: base, On: in.View != "bugs"},
+		{Key: "bugs", Label: fmt.Sprintf("Bugs · %d", len(in.Bugs)), Href: base + "?view=bugs", On: in.View == "bugs"}}}
+	if in.View == "bugs" {
+		p.Bugs = retroBugs(in.Bugs, prefix, in.BugStatus)
+	}
+}
+
+// selectedRetro is the selected retro: the one asked for, else the newest
+// to sort, else the newest processed.
+func selectedRetro(retros []*RetroEntry, want string, open, done []*RetroEntry) *RetroEntry {
+	var sel *RetroEntry
+	for _, r := range retros {
+		if r.FileName == want {
+			sel = r
+		}
+	}
+	if sel == nil && len(open) > 0 {
+		sel = open[0]
+	}
+	if sel == nil && len(done) > 0 {
+		sel = done[0]
+	}
+	return sel
+}
+
+// retroWbLists builds the To sort and Processed lists; findings caches
+// each retro's finding count.
+type retroWbLists struct {
+	nav      retroWbNav
+	sel      *RetroEntry
+	ceo      WbMessageBox
+	findings map[string]int
+}
+
+func (ls retroWbLists) countOf(r *RetroEntry) int {
+	n, ok := ls.findings[r.FileName]
+	if !ok {
+		n = len(retroFindings(r, "", ls.ceo))
+		ls.findings[r.FileName] = n
+	}
+	return n
+}
+
+func (ls retroWbLists) list(key, title string, rs []*RetroEntry, empty string) WbRetroList {
+	in, base := ls.nav.in, ls.nav.base
+	l := WbRetroList{Key: key, Title: title, Count: len(rs), Empty: empty}
+	shown := rs
+	selFile := ""
+	if ls.sel != nil {
+		selFile = ls.sel.FileName
+	}
+	switch {
+	case !in.All && len(shown) > retroListMax:
+		shown = shown[:retroListMax]
+		l.More = len(rs) - retroListMax
+		l.MoreURL = base + "?" + url.Values{"all": {"1"}, "retro": {selFile}}.Encode()
+		if selFile == "" {
+			l.MoreURL = base + "?all=1"
+		}
+	case in.All && len(rs) > retroPageSize:
+		page := ls.nav.pageOf(key, len(rs))
+		from, to := (page-1)*retroPageSize, min(page*retroPageSize, len(rs))
+		shown = rs[from:to]
+		l.Range = fmt.Sprintf("%d–%d of %d", from+1, to, len(rs))
+		if page > 1 {
+			l.NewerURL = base + "?" + ls.nav.query(selFile, key, page-1).Encode()
+		}
+		if to < len(rs) {
+			l.OlderURL = base + "?" + ls.nav.query(selFile, key, page+1).Encode()
+		}
+	}
+	for _, r := range shown {
+		l.Items = append(l.Items, WbRetroItem{Title: retroTitle(r), System: r.System, Date: retroTime(r).Format("2 Jan"),
+			URL: ls.nav.link(r), Findings: ls.countOf(r), Selected: r == ls.sel})
+	}
+	return l
+}
+
+// retroSelectedView is the selected retro's reading pane with its
+// findings and progress; bug is the bug report filed for its issue.
+func retroSelectedView(sel *RetroEntry, prefix, base, bug string, ceo WbMessageBox) *WbRetroView {
 	v := &WbRetroView{FileName: sel.FileName, Path: "retros/" + sel.FileName, Title: retroTitle(sel), System: sel.System,
 		IssueStatus: sel.Status, When: retroTime(sel).Format("Mon 2 Jan, 15:04"), BodyHTML: sel.BodyHTML,
 		Processed: normalizeRetroReviewStatus(sel.ReviewStatus) == "processed",
 		StatusURL: base + "/retro/" + url.PathEscape(sel.FileName) + "/status",
-		CEOLive:   in.CEO.Live, CEOSession: in.CEO.Session, CEOSpawn: in.CEO.SpawnURL}
+		CEOLive:   ceo.Live, CEOSession: ceo.Session, CEOSpawn: ceo.SpawnURL}
 	if sel.IssueSlug != "" {
 		v.IssueURL = prefix + "/issue/" + sel.IssueSlug
 	}
-	v.Findings = retroFindings(sel, bugFor[sel.IssueSlug], in.CEO)
+	v.Findings = retroFindings(sel, bug, ceo)
 	v.Unsorted = len(v.Findings) == 0
 	v.Progress = WbRetroProgress{Total: len(v.Findings), Processed: v.Processed, StatusURL: v.StatusURL, Key: sel.FileName}
 	for _, f := range v.Findings {
@@ -525,11 +576,16 @@ func buildRetroWb(in retroWbIn) *RetroWbPage {
 			v.Progress.Done++
 		}
 	}
-	p.Selected = v
+	return v
+}
 
+// retroSelectedBins are the bins with the selected retro's findings
+// counted into each.
+func retroSelectedBins(sel *RetroEntry, findings []WbRetroFinding, loop WbRetroLoop) []WbRetroBin {
+	var bins []WbRetroBin
 	for _, b := range retroBins {
-		bin := WbRetroBin{Key: b.Key, Title: b.Title, Sub: b.Sub, Color: b.Color, URL: binURL(b.Key, p.Loop)}
-		for _, f := range v.Findings {
+		bin := WbRetroBin{Key: b.Key, Title: b.Title, Sub: b.Sub, Color: b.Color, URL: binURL(b.Key, loop)}
+		for _, f := range findings {
 			if f.Send.Bin == b.Key {
 				bin.Total++
 				if f.Send.Done {
@@ -543,15 +599,9 @@ func buildRetroWb(in retroWbIn) *RetroWbPage {
 		if b.Key == "docs" && sel.System != "" {
 			bin.Sub = sel.System + " instructions"
 		}
-		p.Bins = append(p.Bins, bin)
+		bins = append(bins, bin)
 	}
-
-	stop := map[string]bool{"issue-cli": true}
-	for _, s := range in.StatusStop {
-		stop[strings.ToLower(strings.ReplaceAll(s, " ", "-"))] = true
-	}
-	p.Pattern = retroPattern(sel, in.Retros, stop, link)
-	return p
+	return bins
 }
 
 // retroBugs is the Bugs view over the related tool bug reports.

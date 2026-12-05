@@ -24,13 +24,14 @@ type NAForm struct {
 // NAForms is every named form, in the order the hints list them. The last
 // is the free form.
 var NAForms = []NAForm{
-	{"the repro is an automated test (<TestName>)", "a test-only fix, or a bug whose repro is a go test"},
+	{"the repro is an automated test (<TestName>)", "the guided-check box or a tweak's manual-check box, when a go test is the repro; never a bugfix's repro box"},
 	{"no page changes", "a CLI, tmux, runner or docs change: nothing a playtest session or ux-test can see"},
 	{"runner-internal, covered by <TestName>", "playtest runner, CI or check library internals"},
 	{"covered by playtest session <name>", "the guided-check box when a playtest session drives the manual check"},
 	{"cli flow covered by <TestName>", "a CLI-only change whose flow a go test walks: no page, no check script"},
 	{"page state a scenario can't build (<what>), shown by <evidence>", "a page change a scenario board can't reach (git state, live agents): say what, and what shows it instead"},
 	{NANoGitRemote, "a repo with no git remote: Shipping's push and PR boxes (the move into shipping ticks them itself)"},
+	{NABoardDataOnly, "a tweak whose branch changes no file: the code-only Testing and Shipping boxes (the move into testing and shipping ticks them itself)"},
 	{"<why, in a few words>", "anything else"},
 }
 
@@ -61,8 +62,11 @@ const NAMinWords = 3
 
 // NANoFormSections are sections whose boxes have no N/A form: they are
 // the shipping steps, ticked plainly when done (a box that says "or none"
-// is ticked as it is). The one exception is NANoGitRemote on a push or PR
-// box (IsRemoteStepBox) when the project's repo has no remote.
+// is ticked as it is). The exceptions are NANoGitRemote on a push or PR box
+// (IsRemoteStepBox) when the project's repo has no remote, and
+// NABoardDataOnly on the changelog box of a tweak that changes no file;
+// issue-cli also lets the changelog box take a reason of its own, as a
+// branch can rightly have no entry (ship --no-changelog ticks it).
 var NANoFormSections = []string{"Shipping"}
 
 // NANoForm reports whether a box in section takes no N/A.

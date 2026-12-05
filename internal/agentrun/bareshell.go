@@ -1,7 +1,6 @@
 package agentrun
 
 import (
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -79,7 +78,7 @@ func paneTail(target string) string {
 var BareShell = defaultBareShell
 
 func defaultBareShell(target string) bool {
-	out, err := exec.Command("tmux", "display-message", "-p", "-t", target, Format("pane_pid", "pane_current_command")).Output()
+	out, err := ReadOutput("tmux", "display-message", "-p", "-t", target, Format("pane_pid", "pane_current_command"))
 	if err != nil {
 		return false
 	}
@@ -118,7 +117,7 @@ func bareShellPane(pid int, command string, hasChild bool) bool {
 
 // PaneArgs reads a process's command line; a var so tests can stub it.
 var PaneArgs = func(pid int) (string, error) {
-	out, err := exec.Command("ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
+	out, err := ReadOutput("ps", "-o", "args=", "-p", strconv.Itoa(pid))
 	return string(out), err
 }
 

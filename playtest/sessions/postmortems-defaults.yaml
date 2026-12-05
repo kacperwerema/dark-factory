@@ -1,0 +1,49 @@
+session: postmortems-defaults
+issue: ui/post-mortems-one-owner-only-button-applies-the-defaults-to-every-open-action-and-unanswered-ones-take-the-default-after-a-set-time
+title: The owner refuses every open action by default and takes it back
+scenario: postmortems
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP4
+    title: The confirm says what happens before the click
+    setup:
+      - open: /p/{project}/postmortems
+    act:
+      - check: { absent: [postmortems.defaults.confirm] }
+      - click: postmortems.defaults
+      - wait_for: { visible: postmortems.defaults.confirm, ms: 4000 }
+    checks:
+      - text_contains: { target: postmortems.defaults.counts, text: "6 refused" }
+      - text_contains: { target: postmortems.defaults.confirm, text: "Nothing is agreed." }
+      - text_contains: { target: postmortems.defaults.go, text: "Refuse 6 by default" }
+
+  - id: TP5
+    title: The click empties the queue and Marked lately offers one Undo for the run
+    setup:
+      - open: /p/{project}/postmortems
+    act:
+      - click: postmortems.defaults
+      - click: postmortems.defaults.go
+      - wait_for: { visible: postmortems.defaults.done, ms: 8000 }
+    checks:
+      - text_contains: { target: postmortems.defaults.done, text: "Refused 6 actions by default on 3 post-mortems" }
+      - visible: [postmortems.empty, postmortems.marked]
+      - text_contains: { target: postmortems.marked, text: "Undo all 6" }
+      - issue: { slug: ui/till, comment_contains: "refused by default on the actions page" }
+
+  - id: TP6
+    title: The timed default is off until the owner turns it on
+    setup:
+      - open: /p/{project}/postmortems
+    act:
+      - check: { text_contains: { target: postmortems.after.state, text: "off" } }
+      - click: postmortems.after.state
+      - click: postmortems.after.save
+      - wait_for: { text_contains: { target: postmortems.after.state, text: "on: 7 days" }, ms: 8000 }
+    checks:
+      - text_contains: { target: postmortems.after.state, text: "on: 7 days" }

@@ -1,0 +1,33 @@
+{
+  "command": "GET status.json",
+  "keys": {
+    ".": "object",
+    "active": "array",
+    "active[]": "object",
+    "active[].agent": "string",
+    "active[].slug": "string",
+    "active[].status": "string",
+    "active[].title": "string",
+    "all": "object",
+    "all.done": "number",
+    "all.total": "number",
+    "as_of": "string",
+    "epics": "array",
+    "epics[]": "object",
+    "epics[].done": "number",
+    "epics[].slug": "string",
+    "epics[].status": "string",
+    "epics[].title": "string",
+    "epics[].total": "number",
+    "open": "number",
+    "project": "string",
+    "shipped": "array",
+    "versions": "array",
+    "waiting": "array",
+    "waiting[]": "object",
+    "waiting[].kind": "string",
+    "waiting[].slug": "string",
+    "waiting[].title": "string",
+    "waiting[].to": "string"
+  }
+}

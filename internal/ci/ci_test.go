@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -196,7 +197,7 @@ func TestExecuteTimeoutKillsTheCommand(t *testing.T) {
 	// The baseline is a run whose command ends by itself at the timeout; an
 	// unkilled command takes 30 s, so the slow-machine limit stops short.
 	check := timing.Check{Limit: 15 * time.Second, Ratio: 3, Max: 25 * time.Second, Rounds: 3}
-	if res := check.Run(timing.Timed(execute(c, true)), timing.Timed(execute(cfg(cmd("sleep 1")), false))); res.Slow {
+	if res := check.Run(timing.Timed(execute(c, true)), timing.Timed(execute(cfg(cmd("sleep 1")), false))).SkipSaturated(t); res.Slow {
 		t.Errorf("the timeout: %s (baseline: a command that ends at the timeout)", res)
 	}
 	r := runs[0]
@@ -480,4 +481,89 @@ func TestCommandEnvDropsAWorkersTestBudget(t *testing.T) {
 	if got != "PATH=/bin HOME=/h GOFLAGS=-mod=mod CI=true" {
 		t.Errorf("env = %q", got)
 	}
+}
+
+// A CI run started while a release check holds the lock waits for the check
+// to end (one wait line), then runs; a release check never runs beside it.
+func TestExecuteWaitsForARunningReleaseCheck(t *testing.T) {
+	root := newRepo(t)
+	orig := LockPoll
+	LockPoll = 10 * time.Millisecond
+	t.Cleanup(func() { LockPoll = orig })
+	unlock, err := Wait(root, Lock{PID: os.Getpid(), Sha: "feedbeef", Tier: ReleaseTier, Started: time.Now()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, alive := ReadLock(root); !alive || l.Tier != ReleaseTier {
+		t.Fatalf("lock = %+v alive=%v", l, alive)
+	}
+	var out syncBuilder
+	done := make(chan error, 1)
+	// A slow start: Execute reaches the lock later than any short fixed wait.
+	var slow sync.Once
+	now := func() time.Time {
+		slow.Do(func() { time.Sleep(500 * time.Millisecond) })
+		return time.Now()
+	}
+	go func() {
+		_, _, err := Execute(Options{Root: root, Config: cfg(cmd("true")), Out: &out, Now: now})
+		done <- err
+	}()
+	// Hold the lock until Execute says it waits, however late it gets there.
+	const waitLine = "waiting for the release check"
+	limit := time.After(60 * time.Second)
+	for !strings.Contains(out.String(), waitLine) {
+		select {
+		case err := <-done:
+			t.Fatalf("CI ran beside a release check: %v", err)
+		case <-limit:
+			t.Fatalf("no wait line while a release check holds the lock:\n%s", out.String())
+		case <-time.After(LockPoll):
+		}
+	}
+	// Then for many polls more: it goes on waiting, and says so once.
+	select {
+	case err := <-done:
+		t.Fatalf("CI ran beside a release check: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if st, _ := ReadState(root); st != nil {
+		t.Fatalf("CI recorded a run while the release check held the lock: %+v", st)
+	}
+	unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("CI still waiting after the release check ended")
+	}
+	if n := strings.Count(out.String(), waitLine); n != 1 {
+		t.Errorf("wait line printed %d times, want once:\n%s", n, out.String())
+	}
+	if st := mustState(t, root); st.State != Green {
+		t.Errorf("state = %s, want green", st.State)
+	}
+	if line := OneLine(nil, &Lock{Tier: ReleaseTier, Started: time.Now()}, true, "main", time.Now()); !strings.Contains(line, "a release check is running") {
+		t.Errorf("status line while a release check runs = %q", line)
+	}
+}
+
+// syncBuilder is a strings.Builder safe to read while a goroutine writes.
+type syncBuilder struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuilder) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuilder) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

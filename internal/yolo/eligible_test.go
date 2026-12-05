@@ -227,6 +227,7 @@ func TestYOLOOwnerTextsReadOneSource(t *testing.T) {
 		{tracker.YOLONeverOwnerOnly, "owner_only gates"},
 		{tracker.YOLONeverOptional, "a gate into an optional status"},
 		{tracker.YOLONeverExperiment, "experiments"},
+		{tracker.YOLONeverTrialAdoption, "a trial's adoption gate"},
 		{tracker.YOLONeverDesignFirst, "the design gate of an issue labelled design-first"},
 		{tracker.YOLONeverOwnerBoxFirst, "an (owner) box due before the build"},
 		{tracker.YOLONeverRelease, "release publish"},

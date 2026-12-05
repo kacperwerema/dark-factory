@@ -1,0 +1,14 @@
+{
+  "command": "deploy --dry-run",
+  "keys": {
+    ".": "object",
+    "dry_run": "bool",
+    "owner_step": "bool",
+    "steps": "array",
+    "steps[]": "object",
+    "steps[].name": "string",
+    "steps[].probe": "string",
+    "steps[].run": "string",
+    "steps[].timeout": "string"
+  }
+}

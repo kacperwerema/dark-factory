@@ -21,6 +21,8 @@ is a different section: "## X" on an issue with only "### X" starts a new one.
 A sub-heading of the body that the section already has ("### Automated" into
 a Test Plan with one) is not written twice: its lines go under it, and the
 success line names it. An append that still leaves a heading twice warns.
+A box line (- [ ] or - [x]) whose text the section already has as a box
+is skipped and named, with the check call that ticks it.
 
 Use --body-file <path> (or --body-file - for stdin) to supply the body as raw
 bytes, which avoids shell mangling of backticks and parentheses in inline code.
@@ -31,7 +33,8 @@ trailing spaces aside) becomes --body. No match, or several, is refused with
 the section's numbered lines. (Same as issue-cli replace --match.) To replace
 a whole section, use issue-cli replace <slug> --section "<name>" --body-file <file>;
 a bare --replace is refused with both commands named. --replace can't delete
-a line: an empty --body is refused with the replace --section call that can.
+a line, and it swaps one line for one line: an empty --body, or several lines
+on either side, is refused with the replace --section call that can.
 
 For screenshots use issue-cli attach <slug> <file> --section "<name>": it saves
 the image where the viewer serves it and appends its link.
@@ -78,6 +81,10 @@ func runAppend(ctx *Context, args []string) error {
 	}
 	section := *sectionFlag
 	force := *forceFlag
+	if flagWasSet(fs, "replace") {
+		// A one-line body file ends in a newline; the swapped line doesn't.
+		text = strings.TrimRight(text, "\r\n")
+	}
 	if text == "" && flagWasSet(fs, "replace") && strings.TrimSpace(*replaceFlag) != "" {
 		return emptyReplaceError(ctx, slug, section, *replaceFlag)
 	}
@@ -96,7 +103,14 @@ func runAppend(ctx *Context, args []string) error {
 
 	guard := ownerTickGuard(ctx, issue)
 	var before, after string
+	var repeated []tracker.CheckboxItem
+	onlyRepeats := false
 	_, _, err = tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
+		text, repeated = skipRepeatedBoxes(body, section, text)
+		if len(repeated) > 0 && !hasContent(text) {
+			onlyRepeats = true
+			return body, false, nil
+		}
 		next, ok, err := tracker.AppendIssueBody(body, text)
 		if strings.TrimSpace(section) != "" {
 			next, ok, err = tracker.AppendIssueBodyToSection(body, section, text, force)
@@ -110,7 +124,13 @@ func runAppend(ctx *Context, args []string) error {
 	if err != nil {
 		return writeErr("failed to append", err)
 	}
+	if onlyRepeats {
+		fmt.Fprintf(ctx.Stdout, "Nothing appended to %s: %s already has every box in the body.\n", issue.Slug, repeated[0].Section)
+		printSkippedBoxes(ctx, issue.Slug, repeated)
+		return nil
+	}
 	fmt.Fprintf(ctx.Stdout, "✓ Appended to %s\n", issue.Slug)
+	printSkippedBoxes(ctx, issue.Slug, repeated)
 	printSubheadingNotes(ctx, issue.Slug, section, text, before, after)
 	hintSection := section
 	if strings.TrimSpace(hintSection) == "" {
@@ -119,6 +139,52 @@ func runAppend(ctx *Context, args []string) error {
 	fmt.Fprintf(ctx.Stdout, "Wrong line? issue-cli append %s --section %s --replace '<old line>' --body '<new line>' swaps it.\n", issue.Slug, shell.Quote(hintSection))
 	printDesignEditPreview(ctx.Stdout, ctx, issue, before, after)
 	return nil
+}
+
+// skipRepeatedBoxes drops the body's box lines that the target section
+// already has (tracker.SkipRepeatedBoxes): the section is --section, or,
+// without it, the "## " heading the body opens with.
+func skipRepeatedBoxes(body, section, text string) (string, []tracker.CheckboxItem) {
+	if strings.TrimSpace(section) == "" {
+		first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+		title, ok := strings.CutPrefix(strings.TrimSpace(first), "## ")
+		if !ok {
+			return text, nil
+		}
+		section = title
+	}
+	return tracker.SkipRepeatedBoxes(body, section, text)
+}
+
+// hasContent reports whether text holds a line other than blanks and
+// headings: an append of only headings and skipped boxes writes nothing.
+func hasContent(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(line)
+		if t != "" && !strings.HasPrefix(t, "#") {
+			return true
+		}
+	}
+	return false
+}
+
+// printSkippedBoxes names the box lines append left out because the
+// section already has them, and the call that ticks them.
+func printSkippedBoxes(ctx *Context, slug string, repeated []tracker.CheckboxItem) {
+	if len(repeated) == 0 {
+		return
+	}
+	var names, ids []string
+	for _, it := range repeated {
+		names = append(names, it.ID+" "+it.Label())
+		ids = append(ids, it.ID)
+	}
+	noun, them := "box lines", "them"
+	if len(repeated) == 1 {
+		noun, them = "box line", "it"
+	}
+	fmt.Fprintf(ctx.Stdout, "Skipped %d %s %s already has: %s (tick %s with issue-cli check %s %s)\n",
+		len(repeated), noun, repeated[0].Section, strings.Join(names, ", "), them, slug, strings.Join(ids, " "))
 }
 
 // printSubheadingNotes says which of the body's sub-headings the append put
@@ -138,7 +204,7 @@ func printSubheadingNotes(ctx *Context, slug, section, text, before, after strin
 		fmt.Fprintf(ctx.Stdout, "Merged under the existing %s: no second heading written.\n", strings.Join(merged, ", "))
 	}
 	if dups := tracker.NewDuplicateHeadings(before, after); len(dups) > 0 {
-		fmt.Fprintf(ctx.Stderr, "warning: the issue now has %s twice in one place; see it with issue-cli show %s and fold the copy back with issue-cli replace %s --section <name> --body-file <file>\n", strings.Join(dups, ", "), slug, slug)
+		fmt.Fprintf(ctx.Stderr, "warning: the issue now has %s twice in one place; see it with issue-cli show %s and keep the first with issue-cli replace %s --section %s --drop-copies (add --body-file <file> to give it new text)\n", strings.Join(dups, ", "), slug, slug, shell.Quote(dups[0]))
 	}
 }
 
@@ -149,18 +215,24 @@ func printSubheadingNotes(ctx *Context, slug, section, text, before, after strin
 func appendReplace(ctx *Context, slug, section, old, text string, force bool) error {
 	example := "\n\nExample:\n  issue-cli append " + slug + " --section \"Design\" --replace \"- Risk: tbd\" --body \"- Risk: none\""
 	switch {
+	case strings.Contains(strings.TrimSpace(old), "\n"), strings.TrimSpace(old) != "" && strings.Contains(text, "\n"):
+		return multiLineReplaceError(ctx, slug, section, old)
+	case strings.TrimSpace(section) == "" && strings.Contains(normalizeEscapedText(strings.TrimSpace(old)), "\n") && sectionHoldingLine(ctx, slug, old) == "":
+		return multiLineReplaceError(ctx, slug, section, normalizeEscapedText(old))
 	case strings.TrimSpace(section) == "":
 		return &usageError{msg: "append --replace needs --section: the line is looked up in one section" + example}
 	case force:
 		return &usageError{msg: "append --replace takes no --force: the line must already be in the section" + example}
 	case strings.TrimSpace(old) == "":
 		return bareReplaceError(slug, section, nil)
-	case strings.Contains(strings.TrimSpace(old), "\n"):
-		return &usageError{msg: "append --replace takes one old line; for a whole section use issue-cli replace " + slug + " --section \"" + section + "\" --body-file <file>"}
 	}
 	re := regexp.MustCompile(`^[ \t]*` + regexp.QuoteMeta(strings.TrimSpace(old)) + `[ \t]*$`)
 	err := replaceLine(ctx, slug, section, text, 0, re.String(), false, true)
 	if err != nil {
+		if strings.Contains(err.Error(), "matches no line") && strings.Contains(normalizeEscapedText(strings.TrimSpace(old)), "\n") {
+			// --body reads \n as a line break; --replace takes the line literally.
+			return multiLineReplaceError(ctx, slug, section, normalizeEscapedText(old))
+		}
 		// Name the line the caller gave, not the regexp built from it.
 		msg := strings.Replace(err.Error(), "--match "+strconv.Quote(re.String()), "--replace "+shell.Quote(strings.TrimSpace(old)), 1)
 		msg = strings.Replace(msg, "narrow it or pass --line", "give the whole line, or pick one by number: issue-cli replace "+slug+" --section "+shell.Quote(section)+" --line <n> --text '<new line>'", 1)
@@ -180,7 +252,7 @@ func bareReplaceError(slug, section string, err error) error {
 	if strings.TrimSpace(section) != "" {
 		name = shell.Quote(section)
 	}
-	return &usageError{err: err, msg: "append --replace takes the old line's text: it swaps one line of the section.\n\n" +
+	return &usageError{err: err, parse: true, msg: "append --replace takes the old line's text: it swaps one line of the section.\n\n" +
 		"Whole section:\n  issue-cli replace " + slug + " --section " + name + " --body-file <file>\n" +
 		"One line:\n  issue-cli append " + slug + " --section " + name + " --replace '<old line>' --body '<new line>'"}
 }
@@ -198,6 +270,22 @@ func emptyReplaceError(ctx *Context, slug, section, old string) error {
 	}
 	return &usageError{msg: "append --replace with an empty --body can't delete a line: it swaps one line for another.\n\n" +
 		"To drop the line, write the section without it:\n  issue-cli replace " + slug + " --section " + name + " --body-file <file>"}
+}
+
+// multiLineReplaceError refuses append --replace when the old or the new text
+// has several lines: it names replace --section, filled in with --section or
+// else the one section holding the old text's first line ("<name>" when none
+// or several do). Nothing is written.
+func multiLineReplaceError(ctx *Context, slug, section, old string) error {
+	first, _, _ := strings.Cut(strings.TrimSpace(old), "\n")
+	name := "<name>"
+	if strings.TrimSpace(section) != "" {
+		name = shell.Quote(section)
+	} else if found := sectionHoldingLine(ctx, slug, first); found != "" {
+		name = shell.Quote(found)
+	}
+	return &usageError{msg: "append --replace swaps one line for one line: the old and the new text must each be a single line.\n\n" +
+		"For more lines, write the whole section (the file holds every line it keeps):\n  issue-cli replace " + slug + " --section " + name + " --body-file <file>"}
 }
 
 // sectionHoldingLine is the title of the one "## " section of slug's issue

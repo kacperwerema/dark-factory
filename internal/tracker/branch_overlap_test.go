@@ -82,22 +82,42 @@ func TestOverlapsNameBranchesOnAResumedBranchsFiles(t *testing.T) {
 	}
 }
 
-func TestAResumedBranchBehindMainIsToldToMergeFirst(t *testing.T) {
+// A branch with work of its own that main moved past (held at a gate, then
+// resumed) is compared with main before more work, not only merged.
+func TestAResumedBranchBehindMainIsComparedWithMainFirst(t *testing.T) {
 	r := newGitRepo(t)
-	r.branchWith("work/ui/mine", "main", "page.go")
+	r.git("checkout", "-q", "-b", "work/ui/mine", "main")
+	r.write("page.go", "mine\n")
+	r.commitAt("2026-11-08", "the held work")
+	r.git("checkout", "-q", "main")
+	r.git("branch", "work/ui/fresh") // cut, nothing of its own yet
 	r.write("moved.go", "m\n")
-	r.commit("main moves")
+	r.commitAt("2026-11-20", "main moves")
 	r.write("moved2.go", "m\n")
-	r.commit("main moves again")
+	r.commitAt("2026-11-24", "main moves again")
 
 	mine := &Issue{Slug: "ui/mine", System: "UI", Status: "in progress"}
-	o := IssueBranchOverlaps(overlapProject(t, r), r.root, mine, []*Issue{mine})
-	if o == nil || o.Behind != 2 {
+	fresh := &Issue{Slug: "ui/fresh", System: "UI", Status: "in progress"}
+	issues := []*Issue{mine, fresh}
+	o := IssueBranchOverlaps(overlapProject(t, r), r.root, mine, issues)
+	if o == nil || o.Behind != 2 || o.Ahead != 1 || o.Last != "2026-11-08" {
 		t.Fatalf("overlaps = %+v", o)
 	}
-	want := `Your branch is 2 commits behind main. Merge it before editing anything: git merge main -m "chore(merge): main into ui/mine"`
-	if lines := o.Lines(mine.Slug); len(lines) != 1 || lines[0] != want {
+	want := []string{
+		"Your branch is 2 commits behind main and has 1 commit main lacks, the last on 2026-11-08. Compare it with main before more work, as main may already hold some of it or have moved what it builds on: issue-cli affected ui/mine, git diff --stat main...work/ui/mine, git log --oneline work/ui/mine..main",
+		`Then merge main before editing anything: git merge main -m "chore(merge): main into ui/mine"`,
+	}
+	if lines := o.Lines(mine.Slug); strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("lines = %q", lines)
+	}
+
+	// A branch with nothing of its own only merges.
+	o = IssueBranchOverlaps(overlapProject(t, r), r.root, fresh, issues)
+	if o == nil || o.Behind != 2 || o.Ahead != 0 {
+		t.Fatalf("fresh overlaps = %+v", o)
+	}
+	if lines := o.Lines(fresh.Slug); len(lines) != 1 || lines[0] != `Your branch is 2 commits behind main. Merge it before editing anything: git merge main -m "chore(merge): main into ui/fresh"` {
+		t.Errorf("fresh lines = %q", lines)
 	}
 }
 

@@ -1,0 +1,352 @@
+actions: list of object
+actions[].agent: string
+actions[].id: string
+actions[].label: string
+actions[].prompt: string
+allow_shell: bool
+board.card_fields: list of string
+board.columns: list of string
+board: object
+ci.branch: string
+ci.nice: int
+ci.nightly.at: string
+ci.nightly.tier: string
+ci.nightly.timeout: string
+ci.nightly: object
+ci.on_red: string
+ci.run: list of custom CICommand
+ci.run[].cmd: string
+ci.run[].failures: string
+ci.run[].rerun: string
+ci.run[].results: list of object
+ci.run[].results[].file: string
+ci.run[].results[].format: string
+ci.run[].results[].kind: string
+ci.run[].tier: string
+ci.timeout: string
+ci: object
+critique.agent: string
+critique.command: string
+critique.timeout: string
+critique: object
+decisions.brief_cap: int
+decisions: object
+default_type: string
+deploy: list of object
+deploy[].name: string
+deploy[].needs: custom DeployNeeds
+deploy[].probe: string
+deploy[].run: string
+deploy[].timeout: string
+evals: list of object
+evals[].assert: list of object
+evals[].assert[].type: string
+evals[].assert[].value: any
+evals[].checks: list of string
+evals[].description: string
+evals[].id: string
+evals[].pass: float
+evals[].rubric: list of string
+evals[].score: string
+evals[].stages: map of object
+evals[].stages[<name>].pass: float
+evals[].stages[<name>].rubric: list of string
+evals[].stages[<name>].status: string
+evals[].types: list of string
+features.declined: list of string
+features.installed: list of string
+features: object
+health.big_file_lines: int
+health.e2e_sessions: list of string
+health.exclude: list of string
+health.limits: map of float
+health.long_func_lines: int
+health.off: bool
+health.score: map of object
+health.score[<name>].bad: custom ScoreBound
+health.score[<name>].good: custom ScoreBound
+health.score[<name>].weight: float
+health.shrink_shots_after_days: int
+health.test_globs: list of string
+health.timeout: string
+health: object
+issue_actions: list of object
+issue_actions[].agent: string
+issue_actions[].id: string
+issue_actions[].label: string
+issue_actions[].prompt: string
+leads.epic: string
+leads.green_branch_minutes: int
+leads.idle_minutes: int
+leads.project: string
+leads.project_addendum: string
+leads.rotate_context_tokens: int
+leads.setup: string
+leads.tools: list of string
+leads: object
+max_red_rounds: int
+memory.embedder.command: list of string
+memory.embedder.min_similarity: float
+memory.embedder.model: string
+memory.embedder.timeout: string
+memory.embedder.url: string
+memory.embedder: object
+memory: object
+playtest: string
+playtest_command: string
+playtest_report: string
+postmortem.agent: string
+postmortem.at: string
+postmortem.auto_types: list of string
+postmortem.start: string
+postmortem: object
+privacy.code: string
+privacy.decided: string
+privacy.public_branch: string
+privacy.public_remote: string
+privacy.work_files: string
+privacy.work_paths: list of string
+privacy: object
+project_actions: list of object
+project_actions[].agent: string
+project_actions[].id: string
+project_actions[].label: string
+project_actions[].prompt: string
+routing.codex.approval: string
+routing.codex.writable: list of string
+routing.codex: object
+routing.default: string
+routing.fallback: list of string
+routing.rules: list of object
+routing.rules[].agent: string
+routing.rules[].department: string
+routing.rules[].label: string
+routing.rules[].lead: bool
+routing.rules[].model: string
+routing.rules[].status: string
+routing.rules[].type: string
+routing.stages.agent: string
+routing.stages.build_from: string
+routing.stages.build_model: string
+routing.stages.plan_model: string
+routing.stages.types: list of string
+routing.stages: object
+routing.stop_at: map of int
+routing: object
+rules: list of object
+rules[].id: string
+rules[].narrows: string
+rules[].text: string
+scoring.default_sort: string
+scoring.enabled: bool
+scoring.formula.age.staleness_weight: float
+scoring.formula.age: object
+scoring.formula.due_date.overdue_cap: float
+scoring.formula.due_date.urgency_weight: float
+scoring.formula.due_date: object
+scoring.formula.labels: map of float
+scoring.formula.priority: map of float
+scoring.formula: object
+scoring: object
+statuses: list of object
+statuses[].briefing_budget: int
+statuses[].description: string
+statuses[].global: bool
+statuses[].name: string
+statuses[].optional: bool
+statuses[].prompt: string
+statuses[].prompt_append: string
+statuses[].role: string
+statuses[].session: string
+statuses[].side_effects: list of string
+statuses[].template: string
+statuses[].validation: list of string
+systems: map of object
+systems[<name>].statuses: list of object
+systems[<name>].statuses[].briefing_budget: int
+systems[<name>].statuses[].description: string
+systems[<name>].statuses[].global: bool
+systems[<name>].statuses[].name: string
+systems[<name>].statuses[].optional: bool
+systems[<name>].statuses[].prompt: string
+systems[<name>].statuses[].prompt_append: string
+systems[<name>].statuses[].role: string
+systems[<name>].statuses[].session: string
+systems[<name>].statuses[].side_effects: list of string
+systems[<name>].statuses[].template: string
+systems[<name>].statuses[].validation: list of string
+systems[<name>].transitions: list of object
+systems[<name>].transitions[].actions: list of object
+systems[<name>].transitions[].actions[].body: string
+systems[<name>].transitions[].actions[].command: string
+systems[<name>].transitions[].actions[].field: string
+systems[<name>].transitions[].actions[].hint: string
+systems[<name>].transitions[].actions[].linked_status: string
+systems[<name>].transitions[].actions[].max: int
+systems[<name>].transitions[].actions[].min: int
+systems[<name>].transitions[].actions[].owner_only: bool
+systems[<name>].transitions[].actions[].path: string
+systems[<name>].transitions[].actions[].paths: list of string
+systems[<name>].transitions[].actions[].pattern: string
+systems[<name>].transitions[].actions[].prompt: string
+systems[<name>].transitions[].actions[].ref_key: string
+systems[<name>].transitions[].actions[].rule: string
+systems[<name>].transitions[].actions[].section: string
+systems[<name>].transitions[].actions[].status: string
+systems[<name>].transitions[].actions[].timeout_seconds: int
+systems[<name>].transitions[].actions[].title: string
+systems[<name>].transitions[].actions[].type: string
+systems[<name>].transitions[].actions[].value: string
+systems[<name>].transitions[].actions[].values: list of string
+systems[<name>].transitions[].cta_label: string
+systems[<name>].transitions[].fields: list of object
+systems[<name>].transitions[].fields[].name: string
+systems[<name>].transitions[].fields[].prompt: string
+systems[<name>].transitions[].fields[].required: bool
+systems[<name>].transitions[].fields[].target: string
+systems[<name>].transitions[].fields[].type: string
+systems[<name>].transitions[].from: string
+systems[<name>].transitions[].replace: bool
+systems[<name>].transitions[].to: string
+template: string
+transitions: list of object
+transitions[].actions: list of object
+transitions[].actions[].body: string
+transitions[].actions[].command: string
+transitions[].actions[].field: string
+transitions[].actions[].hint: string
+transitions[].actions[].linked_status: string
+transitions[].actions[].max: int
+transitions[].actions[].min: int
+transitions[].actions[].owner_only: bool
+transitions[].actions[].path: string
+transitions[].actions[].paths: list of string
+transitions[].actions[].pattern: string
+transitions[].actions[].prompt: string
+transitions[].actions[].ref_key: string
+transitions[].actions[].rule: string
+transitions[].actions[].section: string
+transitions[].actions[].status: string
+transitions[].actions[].timeout_seconds: int
+transitions[].actions[].title: string
+transitions[].actions[].type: string
+transitions[].actions[].value: string
+transitions[].actions[].values: list of string
+transitions[].cta_label: string
+transitions[].fields: list of object
+transitions[].fields[].name: string
+transitions[].fields[].prompt: string
+transitions[].fields[].required: bool
+transitions[].fields[].target: string
+transitions[].fields[].type: string
+transitions[].from: string
+transitions[].replace: bool
+transitions[].to: string
+types: map of object
+types[<name>].description: string
+types[<name>].path: list of string
+types[<name>].statuses: list of object
+types[<name>].statuses[].briefing_budget: int
+types[<name>].statuses[].description: string
+types[<name>].statuses[].global: bool
+types[<name>].statuses[].name: string
+types[<name>].statuses[].optional: bool
+types[<name>].statuses[].prompt: string
+types[<name>].statuses[].prompt_append: string
+types[<name>].statuses[].role: string
+types[<name>].statuses[].session: string
+types[<name>].statuses[].side_effects: list of string
+types[<name>].statuses[].template: string
+types[<name>].statuses[].validation: list of string
+types[<name>].transitions: list of object
+types[<name>].transitions[].actions: list of object
+types[<name>].transitions[].actions[].body: string
+types[<name>].transitions[].actions[].command: string
+types[<name>].transitions[].actions[].field: string
+types[<name>].transitions[].actions[].hint: string
+types[<name>].transitions[].actions[].linked_status: string
+types[<name>].transitions[].actions[].max: int
+types[<name>].transitions[].actions[].min: int
+types[<name>].transitions[].actions[].owner_only: bool
+types[<name>].transitions[].actions[].path: string
+types[<name>].transitions[].actions[].paths: list of string
+types[<name>].transitions[].actions[].pattern: string
+types[<name>].transitions[].actions[].prompt: string
+types[<name>].transitions[].actions[].ref_key: string
+types[<name>].transitions[].actions[].rule: string
+types[<name>].transitions[].actions[].section: string
+types[<name>].transitions[].actions[].status: string
+types[<name>].transitions[].actions[].timeout_seconds: int
+types[<name>].transitions[].actions[].title: string
+types[<name>].transitions[].actions[].type: string
+types[<name>].transitions[].actions[].value: string
+types[<name>].transitions[].actions[].values: list of string
+types[<name>].transitions[].cta_label: string
+types[<name>].transitions[].fields: list of object
+types[<name>].transitions[].fields[].name: string
+types[<name>].transitions[].fields[].prompt: string
+types[<name>].transitions[].fields[].required: bool
+types[<name>].transitions[].fields[].target: string
+types[<name>].transitions[].fields[].type: string
+types[<name>].transitions[].from: string
+types[<name>].transitions[].replace: bool
+types[<name>].transitions[].to: string
+workbench.balance.comment_prefix: string
+workbench.balance: object
+workbench.changelog: string
+workbench.codemap_exclude: list of string
+workbench.contexts: list of object
+workbench.contexts[].key: string
+workbench.contexts[].layer: string
+workbench.contexts[].leaks: list of string
+workbench.contexts[].name: string
+workbench.contexts[].packages: list of string
+workbench.contexts[].paths: list of string
+workbench.contexts[].summary: string
+workbench.layers: list of object
+workbench.layers[].name: string
+workbench.layers[].shared: bool
+workbench.metrics.probe_results: string
+workbench.metrics.targets: string
+workbench.metrics: object
+workbench.pages: list of object
+workbench.pages[].path: string
+workbench.pages[].title: string
+workbench.release_candidates: bool
+workbench.status_page: string
+workbench.systems: map of object
+workbench.systems[<name>].design_doc: string
+workbench.systems[<name>].families: map of object
+workbench.systems[<name>].families[<name>].design_doc: string
+workbench.systems[<name>].families[<name>].knobs: list of string
+workbench.systems[<name>].families[<name>].metrics: list of string
+workbench.systems[<name>].families[<name>].summary: string
+workbench.systems[<name>].families[<name>].umbrella: string
+workbench.systems[<name>].knobs: list of string
+workbench.systems[<name>].metrics: list of string
+workbench.systems[<name>].paths: list of string
+workbench.systems[<name>].summary: string
+workbench.systems[<name>].umbrella: string
+workbench.tuning: list of string
+workbench: object
+workers.mcp: list of object
+workers.mcp[].labels: list of string
+workers.mcp[].server: string
+workers.mcp[].systems: list of string
+workers.mcp[].types: list of string
+workers.nice: int
+workers.plugins: list of string
+workers.rotate_context: string
+workers.rotate_context_tokens: int
+workers.setup: string
+workers.skills: list of custom WorkerSkill
+workers.skills[].labels: list of string
+workers.skills[].skill: string
+workers.skills[].systems: list of string
+workers.skills[].types: list of string
+workers.tools: list of string
+workers: object
+worktree: bool
+worktree_deps: string
+worktree_setup: string
+worktree_sparse_exclude: list of string

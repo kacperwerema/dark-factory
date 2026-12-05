@@ -16,7 +16,7 @@ func init() {
 }
 
 func runDone(ctx *Context, args []string) error {
-	slug, rest, err := requireSlug(args, "done")
+	slug, rest, err := issueSlug(ctx, args, "done")
 	if err != nil {
 		return err
 	}
@@ -33,8 +33,12 @@ func runDone(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	from := issue.Status
 	updated, err := wf.MarkIssueDoneOnce(issue.FilePath, slug)
 	if err != nil {
+		return err
+	}
+	if err := recordGatePasser(ctx, wf, issue, from, updated.Status); err != nil {
 		return err
 	}
 

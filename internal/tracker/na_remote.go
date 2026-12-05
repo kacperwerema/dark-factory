@@ -34,28 +34,9 @@ func IsRemoteStepBox(text string) bool {
 // owner's boxes are left alone. It returns the new body and the boxes it
 // ticked, as they read now; the caller has checked the repo has no remote.
 func TickNoRemoteBoxes(body string) (string, []CheckboxItem) {
-	var ids []string
-	for _, it := range ListCheckboxes(body) {
-		if it.Checked || it.ID == "" || !NANoForm(it.Section) || IsOwnerMarked(it.Label()) || !IsRemoteStepBox(it.Label()) {
-			continue
-		}
-		ids = append(ids, it.ID)
-	}
-	var ticked []CheckboxItem
-	for _, id := range ids {
-		it, st := ResolveCheckboxRef(ListCheckboxes(body), id)
-		if st != RefFound {
-			continue
-		}
-		next, edited, err := EditCheckboxText(body, id, WithNA(it.Label(), NANoGitRemote))
-		if err != nil {
-			continue
-		}
-		body = CheckLines(next, []int{edited.Line})
-		edited.Checked = true
-		ticked = append(ticked, edited)
-	}
-	return body, ticked
+	return tickNABoxes(body, NANoGitRemote, func(it CheckboxItem) bool {
+		return NANoForm(it.Section) && !IsOwnerMarked(it.Label()) && IsRemoteStepBox(it.Label())
+	})
 }
 
 // TickedIDs lists the ids of boxes, for a one-line report.

@@ -1,0 +1,15 @@
+{
+  "command": "checklist cli/sample",
+  "keys": {
+    ".": "object",
+    "checked": "number",
+    "items": "array",
+    "items[]": "object",
+    "items[].checked": "bool",
+    "items[].id": "string",
+    "items[].index": "number",
+    "items[].section": "string",
+    "items[].text": "string",
+    "total": "number"
+  }
+}

@@ -33,7 +33,8 @@ steps:
           json: { block: 0, text: "question: ship the chips this week?" }
           status: 201
       - cli: [comment, engine/goal-chips-on-the-company-page, "ci: main red at abc123"]
-      - open: /p/{project}/company?classic=1
+      - open: /p/{project}/company
+      - click: floor.tab.radio
     checks:
       - visible: company.radio
       - count: { pattern: company.radio.issue, equals: 3 }
@@ -41,7 +42,7 @@ steps:
       - text_contains: { target: company.radio, text: "agent-seo-weekly-seo-pass on seo/weekly-seo-pass progress" }
       - text_contains: { target: company.radio, text: "lead-acme-marketing on seo/weekly-seo-pass question" }
       - text_contains: { target: company.radio, text: "owner on engine/goal-chips-on-the-company-page question" }
-    do: Look at the Radio in the company page's right panel.
+    do: On the company floor, open the rail's Radio tab.
     expect: >-
       Three lines, newest first: your question on engine/goal-chips-on-the-company-page with a "You"
       avatar, the Marketing lead's question (ML, green avatar) and the worker's progress (W), each

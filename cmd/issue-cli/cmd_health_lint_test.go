@@ -190,6 +190,53 @@ func TestLintShasFixPrintsEachSwap(t *testing.T) {
 	}
 }
 
+// TestLintShasFixPrintsThePatchIDMatch: a swap found by git patch-id says so,
+// and a ref two commits match is printed with why it was kept.
+func TestLintShasFixPrintsThePatchIDMatch(t *testing.T) {
+	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_AUTHOR_DATE": "2026-11-01T10:00:00Z", "GIT_COMMITTER_DATE": "2026-11-01T10:00:00Z"} {
+		t.Setenv(k, v)
+	}
+	ctx := lintTestProject(t, "")
+	root := ctx.Project.Root()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	reword := func(file, msg string) (before, landed string) {
+		t.Helper()
+		os.WriteFile(filepath.Join(root, file), []byte(file+"\n"), 0o644)
+		git("add", file)
+		git("commit", "-q", "-m", msg)
+		before = git("rev-parse", "--short=7", "HEAD")
+		git("commit", "-q", "--amend", "-m", msg+"\n\nreworded")
+		return before, git("rev-parse", "--short=7", "HEAD")
+	}
+	git("init", "-q", "-b", "main")
+	git("add", "-A")
+	git("commit", "-q", "-m", "first")
+	b1, l1 := reword("one.txt", "feat: one")
+	b2, l2 := reword("two.txt", "feat: two")
+	git("revert", "--no-edit", "HEAD")
+	git("cherry-pick", l2)
+
+	if err := os.WriteFile(filepath.Join(ctx.Project.IssueDir, "CLI", "done.md"), []byte("---\ntitle: \"done\"\nstatus: \"done\"\ncreated: \"2026-11-01\"\n---\n\n## Implementation\nCommits "+b1+" and "+b2+".\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, _, _ = newTestContext(ctx.Project, false)
+	if err := runHealth(ctx, []string{"lint", "--check", "shas", "--fix"}); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout(ctx)
+	assertContains(t, out, "✓ cli/done: "+b1+" → "+l1+"  feat: one  (same patch-id)\n")
+	assertContains(t, out, "· cli/done: "+b2+" kept: no commit on main names cli/done with this subject, and 2 commits on main have its patch-id (")
+	assertContains(t, out, "1 ref swapped in 1 issue, 1 ref kept")
+}
+
 // lintCandidateFiles writes a candidate projects.yaml for ctx's project
 // (Product runs one job naming brief) and a copy of its live workflow
 // file into dir; it returns their paths.

@@ -63,30 +63,57 @@ func Run(args []string) error {
 	return run(args)
 }
 
-func run(args []string) error {
+// runFlags are the viewer's command-line flags; fs is the parsed set, for
+// flagSet.
+type runFlags struct {
+	fs                                   *flag.FlagSet
+	configFile, dir, docsDir, host       *string
+	ownerCode                            *string
+	port                                 *int
+	versionFlag, debugFlag, recordViewer *bool
+}
+
+func newRunFlags() runFlags {
 	fs := flag.NewFlagSet("issue-viewer", flag.ContinueOnError)
-	configFile := fs.String("config", "", "Path to projects.yaml config file (multi-project mode)")
-	dir := fs.String("dir", "./issues", "Directory containing issue markdown files (single-project mode)")
-	docsDir := fs.String("docs", "./docs", "Directory containing documentation markdown files (single-project mode)")
-	host := fs.String("host", defaultHost, "Interface to listen on; anything but loopback exposes agent dispatch to the network")
-	port := fs.Int("port", 8080, "Port to listen on")
-	versionFlag := fs.Bool("version", false, "Print version and exit")
-	ownerCode := fs.String("owner-code", "auto", "Where the owner sign-in code is shown: dialog (macOS), terminal (this viewer's stderr), or auto (the dialog, else the terminal)")
-	debugFlag := fs.Bool("debug", false, "Trace every start and stop of an outside resource (Chrome, tmux, worktrees, agent CLIs, per_run tools) to the state dir's trace/resources.jsonl, as DF_TRACE=resources does")
-	recordViewer := fs.Bool("record-viewer", false, "Record this viewer in viewer.json even when it looks like a sandbox (default: a temp-folder config or another live viewer's record leaves the file alone)")
-	if err := fs.Parse(args); err != nil {
+	return runFlags{
+		fs:           fs,
+		configFile:   fs.String("config", "", "Path to projects.yaml config file (multi-project mode)"),
+		dir:          fs.String("dir", "./issues", "Directory containing issue markdown files (single-project mode)"),
+		docsDir:      fs.String("docs", "./docs", "Directory containing documentation markdown files (single-project mode)"),
+		host:         fs.String("host", defaultHost, "Interface to listen on; anything but loopback exposes agent dispatch to the network"),
+		port:         fs.Int("port", 8080, "Port to listen on"),
+		versionFlag:  fs.Bool("version", false, "Print version and exit"),
+		ownerCode:    fs.String("owner-code", "auto", "Where the owner sign-in code is shown: dialog (macOS), terminal (this viewer's stderr), or auto (the dialog, else the terminal)"),
+		debugFlag:    fs.Bool("debug", false, "Trace every start and stop of an outside resource (Chrome, tmux, worktrees, agent CLIs, per_run tools) to the state dir's trace/resources.jsonl, as DF_TRACE=resources does"),
+		recordViewer: fs.Bool("record-viewer", false, "Record this viewer in viewer.json even when it looks like a sandbox (default: a temp-folder config or another live viewer's record leaves the file alone)"),
+	}
+}
+
+// runConfig is what the viewer serves: its projects and what projects.yaml
+// adds (all empty in single-project mode). absConfig is the config's
+// absolute path.
+type runConfig struct {
+	projects                                             []tracker.Project
+	configuredHosts                                      []string
+	identityCfg                                          *tracker.IdentityConfig
+	absConfig, engine, telemetryData, githubTokenCommand string
+}
+
+func run(args []string) error {
+	f := newRunFlags()
+	if err := f.fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
 
-	if *versionFlag {
+	if *f.versionFlag {
 		fmt.Println("issue-viewer", Version)
 		return nil
 	}
 	restrace.SetOwner("issue-viewer")
-	if *debugFlag {
+	if *f.debugFlag {
 		restrace.SetDebug(true)
 	}
 	if restrace.On() {
@@ -94,65 +121,13 @@ func run(args []string) error {
 	}
 	tracker.BuildVersion = Version
 
-	var projects []tracker.Project
-	var configuredHosts []string
-	var identityCfg *tracker.IdentityConfig
-	absConfig, engine, telemetryData, githubTokenCommand := "", "", "", ""
-
-	if *configFile != "" {
-		cfg, err := tracker.LoadProjectsConfig(*configFile)
-		if err != nil {
-			return fmt.Errorf("load config: %w", err)
-		}
-		projects, configuredHosts, engine = cfg.Projects, configHosts(cfg), engineSlug(cfg)
-		identityCfg = cfg.Identity
-		telemetryData = cfg.TelemetryData
-		githubTokenCommand = cfg.GitHubTokenCommand
-		// Make the config path discoverable to dispatched bot sessions so the
-		// CLI doesn't fall back to its hard-coded "projects.yaml" default when
-		// the viewer was launched with a differently-named config.
-		absConfig = *configFile
-		if abs, absErr := filepath.Abs(*configFile); absErr == nil {
-			absConfig = abs
-		}
-		os.Setenv("ISSUE_VIEWER_CONFIG", absConfig)
-		fmt.Printf("Loaded %d projects from %s\n", len(projects), *configFile)
-	} else {
-		info, err := os.Stat(*dir)
-		if err != nil || !info.IsDir() {
-			return fmt.Errorf("%s is not a valid directory", *dir)
-		}
-		projects = []tracker.Project{{
-			Name:     "Issues",
-			Slug:     "default",
-			IssueDir: *dir,
-			DocsDir:  *docsDir,
-		}}
-	}
-
-	srv, err := NewServer(projects)
+	cfg, err := loadRunConfig(f)
 	if err != nil {
-		return fmt.Errorf("initialize server: %w", err)
-	}
-	srv.allowedHosts = allowedHostsFor(*host, configuredHosts)
-	if srv.identity, err = newIdentityChecker(identityCfg); err != nil {
 		return err
 	}
-	srv.telemetryData = telemetryData
-	srv.githubTokenCommand = githubTokenCommand
-	switch *ownerCode {
-	case "auto", "dialog", "terminal":
-		srv.owner.deliver = deliverOwnerCode(*ownerCode)
-	default:
-		return fmt.Errorf("-owner-code %q: want auto, dialog or terminal", *ownerCode)
-	}
-	if engine != "" {
-		srv.engine = engine
-	}
-	// The owner's sessions outlive a restart (owner_store.go); the state
-	// dir is per viewer in a sandbox (XDG_STATE_HOME).
-	if err := srv.owner.keepIn(ownerSessionsFile()); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	srv, err := newRunServer(f, cfg)
+	if err != nil {
+		return err
 	}
 
 	// The first signal starts a graceful shutdown; stop() then restores the
@@ -163,15 +138,94 @@ func run(args []string) error {
 	ctx = exitWithParent(ctx)
 	srv.bg = newBackground(ctx)
 
-	addr := listenAddr(*host, *port)
+	addr := listenAddr(*f.host, *f.port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 
+	startWatchers(ctx, srv, *f.configFile != "", cfg.absConfig)
+
+	url := "http://" + listenAddr(displayHost(*f.host), *f.port)
+	recordViewerState(f, cfg.absConfig, url)
+	printStartup(srv, f, cfg.projects, addr, url)
+
+	return serve(ctx, newHTTPServer(addr, srv.Routes()), ln, srv.bg)
+}
+
+// loadRunConfig reads projects.yaml when -config names one, else serves
+// -dir and -docs as one project.
+func loadRunConfig(f runFlags) (runConfig, error) {
+	var c runConfig
+	if *f.configFile != "" {
+		cfg, err := tracker.LoadProjectsConfig(*f.configFile)
+		if err != nil {
+			return c, fmt.Errorf("load config: %w", err)
+		}
+		c.projects, c.configuredHosts, c.engine = cfg.Projects, configHosts(cfg), engineSlug(cfg)
+		c.identityCfg = cfg.Identity
+		c.telemetryData = cfg.TelemetryData
+		c.githubTokenCommand = cfg.GitHubTokenCommand
+		// Make the config path discoverable to dispatched bot sessions so the
+		// CLI doesn't fall back to its hard-coded "projects.yaml" default when
+		// the viewer was launched with a differently-named config.
+		c.absConfig = *f.configFile
+		if abs, absErr := filepath.Abs(*f.configFile); absErr == nil {
+			c.absConfig = abs
+		}
+		os.Setenv("ISSUE_VIEWER_CONFIG", c.absConfig)
+		fmt.Printf("Loaded %d projects from %s\n", len(c.projects), *f.configFile)
+		return c, nil
+	}
+	info, err := os.Stat(*f.dir)
+	if err != nil || !info.IsDir() {
+		return c, fmt.Errorf("%s is not a valid directory", *f.dir)
+	}
+	c.projects = []tracker.Project{{
+		Name:     "Issues",
+		Slug:     "default",
+		IssueDir: *f.dir,
+		DocsDir:  *f.docsDir,
+	}}
+	return c, nil
+}
+
+// newRunServer builds the server for cfg: allowed hosts, identity, the
+// owner code's delivery and the owner's kept sessions.
+func newRunServer(f runFlags, cfg runConfig) (*Server, error) {
+	srv, err := NewServer(cfg.projects)
+	if err != nil {
+		return nil, fmt.Errorf("initialize server: %w", err)
+	}
+	srv.allowedHosts = allowedHostsFor(*f.host, cfg.configuredHosts)
+	if srv.identity, err = newIdentityChecker(cfg.identityCfg); err != nil {
+		return nil, err
+	}
+	srv.telemetryData = cfg.telemetryData
+	srv.githubTokenCommand = cfg.githubTokenCommand
+	switch *f.ownerCode {
+	case "auto", "dialog", "terminal":
+		srv.owner.deliver = deliverOwnerCode(*f.ownerCode)
+	default:
+		return nil, fmt.Errorf("-owner-code %q: want auto, dialog or terminal", *f.ownerCode)
+	}
+	if cfg.engine != "" {
+		srv.engine = cfg.engine
+	}
+	// The owner's sessions outlive a restart (owner_store.go); the state
+	// dir is per viewer in a sandbox (XDG_STATE_HOME).
+	if err := srv.owner.keepIn(ownerSessionsFile()); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
+	return srv, nil
+}
+
+// startWatchers starts the background work; hasConfig is whether -config
+// was given, absConfig its absolute path.
+func startWatchers(ctx context.Context, srv *Server, hasConfig bool, absConfig string) {
 	// Local CI: start runs when a project's CI branch moves (ci_watch.go).
 	// Needs the config, which the detached issue-cli runs read.
-	if *configFile != "" {
+	if hasConfig {
 		srv.bg.Go("ci watcher", func() { srv.watchCI(ctx.Done()) })
 	}
 	// Phone notifications: Web Push when something new waits on the owner
@@ -190,41 +244,56 @@ func run(args []string) error {
 	// Worker sessions of closed issues and dead panes: close them
 	// (session_sweep.go). Only the viewer holding viewer.json sweeps.
 	srv.bg.Go("session sweep", func() { srv.watchSessions(ctx.Done()) })
+	// A lead whose CLI exited (its pane a bare shell for 2 minutes): start
+	// a fresh one (lead_respawn.go). Only the viewer holding viewer.json.
+	srv.bg.Go("lead respawn", func() { srv.watchLeads(ctx.Done()) })
+	// Post-mortem actions nobody answered: the owner's timed default, off
+	// until set (postmortem_watch.go). Only the viewer holding viewer.json.
+	srv.bg.Go("post-mortem defaults", func() { srv.watchPostmortemDefaults(ctx.Done()) })
 	// Per-run connectors: stop what a killed run left up (connector_watch.go).
 	srv.bg.Go("connector sweep", func() { srv.watchConnectors(ctx.Done()) })
 	// The stats page's aggregate and CLI usage, built before the first
 	// visit (stats_cache.go).
 	srv.bg.Go("stats warm-up", func() { srv.warmStats(ctx.Done()) })
+}
 
-	url := "http://" + listenAddr(displayHost(*host), *port)
+// recordViewerState writes viewer.json for this viewer, unless it looks
+// like a sandbox and -record-viewer doesn't say otherwise.
+func recordViewerState(f runFlags, absConfig, url string) {
 	// Shells and leads the viewer did not start have no ISSUE_VIEWER_CONFIG;
 	// viewer.json is how issue-cli finds this config from any folder.
 	// A sandbox viewer must not take the file over: every issue-cli on the
 	// machine would follow it to the sandbox config.
-	if absConfig != "" {
-		record, why := viewerstate.Claim(absConfig, os.Getpid())
-		if flagSet(fs, "record-viewer") {
-			record = *recordViewer
-		}
-		if record {
-			state := viewerstate.State{Config: absConfig, URL: url, PID: os.Getpid(), Started: time.Now(), Version: Version}
-			if err := viewerstate.Write(state); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: could not record the viewer for issue-cli in %s: %v\n", viewerstate.Path(), err)
-			}
-		} else if why != "" {
-			fmt.Fprintf(os.Stderr, "Not recording this viewer in %s: %s. issue-cli elsewhere won't find this config; pass -record-viewer to take over, or set XDG_STATE_HOME to a folder of the sandbox\n", viewerstate.Path(), why)
-		}
+	if absConfig == "" {
+		return
 	}
+	record, why := viewerstate.Claim(absConfig, os.Getpid())
+	if flagSet(f.fs, "record-viewer") {
+		record = *f.recordViewer
+	}
+	if record {
+		state := viewerstate.State{Config: absConfig, URL: url, PID: os.Getpid(), Started: time.Now(), Version: Version}
+		if err := viewerstate.Write(state); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not record the viewer for issue-cli in %s: %v\n", viewerstate.Path(), err)
+		}
+	} else if why != "" {
+		fmt.Fprintf(os.Stderr, "Not recording this viewer in %s: %s. issue-cli elsewhere won't find this config; pass -record-viewer to take over, or set XDG_STATE_HOME to a folder of the sandbox\n", viewerstate.Path(), why)
+	}
+}
 
+// printStartup prints where the viewer runs, its projects and the warnings
+// a non-loopback host or a missing identity: block calls for.
+func printStartup(srv *Server, f runFlags, projects []tracker.Project, addr, url string) {
+	host := *f.host
 	fmt.Printf("Issue Viewer running at %s\n", url)
 	if len(projects) > 0 && projects[0].ViewerURL != "" {
 		fmt.Printf("Links and issue-cli use viewer_url %s\n", projects[0].ViewerURL)
 	}
-	if !isLoopbackHost(*host) {
+	if !isLoopbackHost(host) {
 		fmt.Fprintf(os.Stderr, "WARNING: listening on %s, not loopback: anyone who can reach it can dispatch agents and edit issues\n", addr)
 		fmt.Fprintf(os.Stderr, "WARNING: answering Host %s; other names get 421 (add them under allowed_hosts: in projects.yaml)\n", hostList(srv.allowedHosts))
 	}
-	if srv.identity == nil && (!isLoopbackHost(*host) || len(srv.allowedHosts) > 0) {
+	if srv.identity == nil && (!isLoopbackHost(host) || len(srv.allowedHosts) > 0) {
 		fmt.Fprintf(os.Stderr, "WARNING: no identity: in projects.yaml, so every request from a non-loopback name or through a proxy gets 403 (docs/API/security.md)\n")
 	}
 	for _, p := range projects {
@@ -235,8 +304,6 @@ func run(args []string) error {
 	}
 	fmt.Printf("Owner decisions (approvals, YOLO, reviews) need a browser signed in at %s/owner\n", url)
 	fmt.Printf("Ctrl-C to stop (waits up to %s for in-flight work; Ctrl-C again to force)\n", shutdownGrace)
-
-	return serve(ctx, newHTTPServer(addr, srv.Routes()), ln, srv.bg)
 }
 
 func newHTTPServer(addr string, h http.Handler) *http.Server {

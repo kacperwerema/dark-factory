@@ -2,26 +2,21 @@ package viewer
 
 import (
 	"fmt"
-	"html"
 	"html/template"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/agentrun"
 	"github.com/kacperwerema/dark-factory/internal/routing"
-	"github.com/kacperwerema/dark-factory/internal/testids"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// What the station took over from the classic issue page
+// The station's edits and panels
 // (ui/classic-page-gaps-move-what-still-lives-only-on-classic1-pages-into-the-workshop-board):
 // editing the title and the fields, delete, dispatch and the workflow's
 // custom actions, the brief, what you're approving since the last gate,
 // mockups, relations, an epic's children and the body itself, folded by
-// section, with its checkboxes and an editor. Every write goes to an
-// endpoint the classic page already posts to.
+// section, with its checkboxes and an editor.
 
 // WbFieldEdit is what the Fields card edits in place: the frontmatter
 // fields, each saved on change through POST <issue> (status through the
@@ -121,15 +116,20 @@ type WbBody struct {
 	Raw, Hash   string
 	URL         string
 	CheckboxURL string
-	Empty       bool
+	// CommentsURL is where the comments on the body's blocks are read and
+	// saved (static/station-body.js).
+	CommentsURL string
 }
 
 // WbBodyPart is one section: the text before the first "## " (Intro) or a
 // "## " section with its rendered HTML.
 type WbBodyPart struct {
 	ID, Title, Count, Tone string
-	HTML                   template.HTML
-	Intro                  bool
+	// Block is the number of the part's first block, counted through the
+	// whole body (a "## " heading is one).
+	Block int
+	HTML  template.HTML
+	Intro bool
 }
 
 // WbDispatch is the agent card's dispatch: Claude or Codex, the workflow's
@@ -143,7 +143,7 @@ type WbDispatch struct {
 	Routed, Why string
 }
 
-// stationPriorities is the priority select, as on the classic page.
+// stationPriorities is the priority select.
 var stationPriorities = []string{"", "low", "medium", "high", "critical"}
 
 // stationFieldEdit is the Fields card's inputs.
@@ -344,75 +344,6 @@ func stationDispatch(p *tracker.Project, wf *tracker.WorkflowConfig, issue *trac
 		}
 	}
 	return d
-}
-
-// h2Re finds a rendered "## " heading; the renderer writes each on its own
-// line.
-var h2Re = regexp.MustCompile(`(?m)^<h2[^>]*>(.*?)</h2>`)
-
-var tagRe = regexp.MustCompile(`<[^>]+>`)
-
-// stationBodyParts renders the body and cuts it at each "## " heading. The
-// counts come from the fold (the same as the body index). The data table
-// (<!-- data -->) stays on the classic page: its rows need the classic
-// page's controls, so the station shows a line that links there.
-func stationBodyParts(issue *tracker.Issue, prefix, root string, slugMap map[string]string, fold []foldSection, classic string) []WbBodyPart {
-	body := issue.BodyHTML()
-	store, _ := tracker.LoadData(issue.FilePath)
-	note := `<p class="wb-note">The data table` + func() string {
-		if n := len(store.Entries); n > 0 {
-			return fmt.Sprintf(" (%d rows)", n)
-		}
-		return ""
-	}() + ` is on the <a href="` + template.HTMLEscapeString(classic) + `">classic page</a>.</p>`
-	if m := tracker.ParseDataMarker(body); m.Found {
-		body = body[:m.Start] + note + body[m.Start+len(m.Raw):]
-	} else if len(store.Entries) > 0 {
-		body += note
-	}
-	body = rewriteRelativeImages(body, prefix, filepath.Dir(issue.FilePath), root)
-	body = linkIssueRefs(body, prefix, slugMap)
-
-	byKey := map[string]foldSection{}
-	for _, f := range fold {
-		byKey[f.Key] = f
-	}
-	var parts []WbBodyPart
-	locs := h2Re.FindAllStringSubmatchIndex(body, -1)
-	start := 0
-	if len(locs) > 0 {
-		start = locs[0][0]
-	}
-	if intro := strings.TrimSpace(body[:start]); intro != "" && len(locs) > 0 || len(locs) == 0 && strings.TrimSpace(body) != "" {
-		if len(locs) == 0 {
-			intro = strings.TrimSpace(body)
-		}
-		parts = append(parts, WbBodyPart{ID: "intro", Title: "Intro", Intro: true, HTML: template.HTML(intro), Tone: "idle"})
-	}
-	for i, loc := range locs {
-		end := len(body)
-		if i+1 < len(locs) {
-			end = locs[i+1][0]
-		}
-		title := strings.TrimSpace(html.UnescapeString(tagRe.ReplaceAllString(body[loc[2]:loc[3]], "")))
-		key := headingKey(title)
-		f, ok := byKey[key]
-		if !ok {
-			f = foldSection{ID: testids.Segment(key)}
-		}
-		p := WbBodyPart{ID: f.ID, Title: title, Tone: "idle", HTML: template.HTML(body[loc[1]:end])}
-		if f.Total > 0 {
-			p.Count = fmt.Sprintf("%d/%d", f.Done, f.Total)
-			switch {
-			case f.Done == f.Total:
-				p.Tone = "green"
-			case ownerSection(title):
-				p.Tone = "you"
-			}
-		}
-		parts = append(parts, p)
-	}
-	return parts
 }
 
 // stationMissing lists the sources the page could not read, one line each.

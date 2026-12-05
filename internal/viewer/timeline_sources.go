@@ -16,7 +16,7 @@ import (
 
 // timelineSources is everything the Timeline tab reads for one issue,
 // gathered by loadTimelineSources and turned into a page by buildTimeline.
-// The fields up to Runs are timeline.Sources, what the split reads; the rest
+// The fields up to Critiques are timeline.Sources, what the split reads; the rest
 // only the tab shows. Missing lists the sources that could not be read; Read
 // describes the ones that were.
 type timelineSources struct {
@@ -26,6 +26,7 @@ type timelineSources struct {
 	Calls       []cliCall
 	Commits     []gitCommit
 	Runs        []playtestRun
+	Critiques   []timeline.CritiqueRun
 	Comments    []tracker.Comment
 	Decisions   []tracker.Decision
 	CI          []ciRun
@@ -37,7 +38,7 @@ type timelineSources struct {
 
 // core is what timeline.Split reads.
 func (s timelineSources) core() timeline.Sources {
-	return timeline.Sources{Transitions: s.Transitions, Dispatches: s.Dispatches, MergeSHA: s.MergeSHA, Calls: s.Calls, Commits: s.Commits, Runs: s.Runs}
+	return timeline.Sources{Transitions: s.Transitions, Dispatches: s.Dispatches, MergeSHA: s.MergeSHA, Calls: s.Calls, Commits: s.Commits, Runs: s.Runs, Critiques: s.Critiques}
 }
 
 type missingSource = timeline.Missing
@@ -84,6 +85,7 @@ func loadTimelineSources(cache *timeline.Cache, proj *tracker.Project, issue *tr
 		Calls:       core.Calls,
 		Commits:     core.Commits,
 		Runs:        core.Runs,
+		Critiques:   core.Critiques,
 		Missing:     core.Missing,
 	}
 	root := projectRoot(proj)

@@ -109,8 +109,10 @@ func writeLeadTranscript(t *testing.T, dir, root, lead string, context int64) {
 	}
 }
 
-// Above 300k the tick says rotate once a local day; under it, nothing.
-func TestLeadTickContextNudgeOnceADay(t *testing.T) {
+// Over leads.rotate_context_tokens (150k by default) the tick says rotate
+// once per crossing, from the stand-in transcript's last usage record: not
+// again while the lead stays over, again after a reading under the bound.
+func TestLeadTickContextNudgeOncePerCrossing(t *testing.T) {
 	proj, _, _ := tickProject(t)
 	stubStart(t)
 	dir := t.TempDir()
@@ -118,36 +120,74 @@ func TestLeadTickContextNudgeOnceADay(t *testing.T) {
 	leadContextDir = func() string { return dir }
 	t.Cleanup(func() { leadContextDir = orig })
 	root := projectRoot(proj)
-	clock := time.Now()
 	tickAt := func(args ...string) string {
 		ctx, stdout, _ := newTestContext(proj, false)
-		ctx.Now = func() time.Time { return clock }
 		if err := runLead(ctx, append([]string{"tick"}, args...)); err != nil {
 			t.Fatal(err)
 		}
 		return stdout.String()
 	}
-
-	writeLeadTranscript(t, dir, root, tracker.LeadSessionName(proj), 250_000)
-	tickAt()
-	if out := tickAt(); strings.Contains(out, "lead context") {
-		t.Fatalf("under the line:\n%s", out)
+	lead := tracker.LeadSessionName(proj)
+	quiet := func(why string) {
+		t.Helper()
+		if out := tickAt(); strings.Contains(out, "lead context") {
+			t.Fatalf("%s:\n%s", why, out)
+		}
 	}
-	writeLeadTranscript(t, dir, root, tracker.LeadSessionName(proj), 412_000)
-	assertContains(t, tickAt(), "lead context 412k: rotate ("+tracker.LeadSessionName(proj)+"): issue-cli --project "+proj.Slug+" lead rotate")
-	if _, err := os.Stat(leadstate.Path(tracker.LeadSessionName(proj))); err != nil {
+
+	writeLeadTranscript(t, dir, root, lead, 140_000)
+	tickAt()
+	quiet("under the bound")
+	writeLeadTranscript(t, dir, root, lead, 160_000)
+	assertContains(t, tickAt(), "lead context 160k: rotate ("+lead+"): issue-cli --project "+proj.Slug+" lead rotate")
+	if _, err := os.Stat(leadstate.Path(lead)); err != nil {
 		t.Fatalf("the tick didn't render the state file: %v", err)
 	}
-	if out := tickAt(); strings.Contains(out, "lead context") {
-		t.Fatalf("said twice in a day:\n%s", out)
-	}
-	clock = clock.AddDate(0, 0, 1)
-	assertContains(t, tickAt(), "lead context 412k")
+	quiet("said twice in one crossing")
+	writeLeadTranscript(t, dir, root, lead, 170_000)
+	quiet("still over: said again")
+	writeLeadTranscript(t, dir, root, lead, 60_000)
+	quiet("a fresh session under the bound")
+	writeLeadTranscript(t, dir, root, lead, 155_000)
+	assertContains(t, tickAt(), "lead context 155k: rotate")
 
-	// A department lead's observe tick reads its own transcript.
-	writeLeadTranscript(t, dir, root, tracker.DepartmentLeadName(proj, "marketing"), 333_000)
+	// The project's leads.rotate_context_tokens moves the bound; a
+	// negative one turns the line off.
+	base, err := os.ReadFile(proj.WorkflowFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setBound := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(proj.WorkflowFile, append(append([]byte{}, base...), []byte("\nleads:\n  rotate_context_tokens: "+v+"\n")...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setBound("200000")
+	writeLeadTranscript(t, dir, root, lead, 100_000)
+	tickAt()
+	writeLeadTranscript(t, dir, root, lead, 190_000)
+	quiet("under a 200k bound")
+	writeLeadTranscript(t, dir, root, lead, 210_000)
+	assertContains(t, tickAt(), "lead context 210k: rotate")
+	setBound("-1")
+	writeLeadTranscript(t, dir, root, lead, 100_000)
+	tickAt()
+	writeLeadTranscript(t, dir, root, lead, 900_000)
+	quiet("the line turned off")
+
+	// A department lead's observe tick reads its own transcript and keeps
+	// its own crossing.
+	if err := os.WriteFile(proj.WorkflowFile, base, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dlead := tracker.DepartmentLeadName(proj, "marketing")
+	writeLeadTranscript(t, dir, root, dlead, 333_000)
 	proj.Departments = []tracker.Department{{Name: "Marketing"}}
-	assertContains(t, tickAt("--observe", "--department", "marketing"), "lead context 333k: rotate ("+tracker.DepartmentLeadName(proj, "marketing"))
+	assertContains(t, tickAt("--observe", "--department", "marketing"), "lead context 333k: rotate ("+dlead)
+	if out := tickAt("--observe", "--department", "marketing"); strings.Contains(out, "lead context") {
+		t.Fatalf("observe said twice in one crossing:\n%s", out)
+	}
 }
 
 // With --exit-on-news a status move nobody waits on and an ended worker are

@@ -119,3 +119,151 @@ func TestWorktreeAddWorkspaceDeps(t *testing.T) {
 		assertContains(t, msg, "npm ci")
 	})
 }
+
+// cacheOnly turns d's node_modules in the tree into a real folder that holds
+// only vitest's cache, as a test run in a tree without packages leaves it.
+func cacheOnly(t *testing.T, tree, d string) string {
+	t.Helper()
+	nm := filepath.Join(tree, d, "node_modules")
+	if err := os.RemoveAll(nm); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(nm, ".vite", "vitest", "results.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return nm
+}
+
+// TestWorktreeDepsSharedReplacesCacheOnly: a node_modules that holds only a
+// cache (.vite) is no install: deps names it, deps --shared replaces it and
+// says so (a link under shared, the tree's own copy under worktree_deps: own,
+// never a link into the main checkout). A folder with packages stays, and
+// --shared says it kept it. A lock file that differs replaces nothing.
+func TestWorktreeDepsSharedReplacesCacheOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, deps string
+		link       bool
+	}{
+		{"shared", "", true},
+		{"own", "worktree_deps: own\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proj, dir := workspaceProject(t, tc.deps+wsWorkflow)
+			ctx, stdout, _ := newTestContext(proj, false)
+			if err := runWorktrees(ctx, []string{"add", "cli/sample"}); err != nil {
+				t.Fatalf("worktree add: %v\n%s", err, stdout)
+			}
+			tree := filepath.Join(dir, ".worktrees", "cli", "sample")
+			nm := cacheOnly(t, tree, ".")
+			core := cacheOnly(t, tree, "packages/core")
+
+			stdout.Reset()
+			if err := runWorktrees(ctx, []string{"deps", "--dir", tree}); err != nil {
+				t.Fatal(err)
+			}
+			assertContains(t, stdout.String(), "only a cache (.vite)")
+
+			stdout.Reset()
+			if err := runWorktrees(ctx, []string{"deps", "--shared", "--dir", tree}); err != nil {
+				t.Fatalf("deps --shared: %v\n%s", err, stdout)
+			}
+			assertContains(t, stdout.String(), "replaced node_modules (held only .vite)")
+			assertContains(t, stdout.String(), "replaced packages/core/node_modules (held only .vite)")
+			if _, err := os.Stat(filepath.Join(nm, ".bin", "tsx")); err != nil {
+				t.Fatalf("node_modules/.bin/tsx still missing: %v\n%s", err, stdout)
+			}
+			for _, p := range []string{nm, core} {
+				fi, err := os.Lstat(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := fi.Mode()&os.ModeSymlink != 0; got != tc.link {
+					t.Errorf("%s: symlink=%v, want %v\n%s", p, got, tc.link, stdout)
+				}
+			}
+			if left, _ := filepath.Glob(nm + ".*"); len(left) > 0 {
+				t.Errorf("the replaced folder was left behind: %v", left)
+			}
+		})
+	}
+
+	t.Run("packages are kept", func(t *testing.T) {
+		proj, dir := workspaceProject(t, wsWorkflow)
+		ctx, stdout, _ := newTestContext(proj, false)
+		if err := runWorktrees(ctx, []string{"add", "cli/sample"}); err != nil {
+			t.Fatalf("worktree add: %v\n%s", err, stdout)
+		}
+		tree := filepath.Join(dir, ".worktrees", "cli", "sample")
+		nm := cacheOnly(t, tree, ".")
+		mine := filepath.Join(nm, "mine", "index.js")
+		if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mine, []byte("1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		if err := runWorktrees(ctx, []string{"deps", "--shared", "--dir", tree}); err != nil {
+			t.Fatal(err)
+		}
+		assertContains(t, stdout.String(), "kept node_modules: this worktree's own folder")
+		if _, err := os.Stat(mine); err != nil {
+			t.Fatalf("--shared removed the worktree's own packages: %v", err)
+		}
+	})
+
+	t.Run("lock file differs", func(t *testing.T) {
+		proj, dir := workspaceProject(t, wsWorkflow)
+		ctx, stdout, _ := newTestContext(proj, false)
+		if err := runWorktrees(ctx, []string{"add", "cli/sample"}); err != nil {
+			t.Fatalf("worktree add: %v\n%s", err, stdout)
+		}
+		tree := filepath.Join(dir, ".worktrees", "cli", "sample")
+		nm := cacheOnly(t, tree, ".")
+		if err := os.WriteFile(filepath.Join(tree, "package-lock.json"), []byte(`{"lockfileVersion":3,"x":1}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		if err := runWorktrees(ctx, []string{"deps", "--shared", "--dir", tree}); err != nil {
+			t.Fatal(err)
+		}
+		assertContains(t, stdout.String(), "package-lock.json differs")
+		if _, err := os.Stat(filepath.Join(nm, ".vite", "vitest", "results.json")); err != nil {
+			t.Errorf("the folder was replaced though the lock file differs: %v", err)
+		}
+	})
+}
+
+// TestWorktreeAddChecksBin: a worktree_setup that leaves only a cache in
+// node_modules, or packages with no .bin, is not a finished tree: worktree
+// add exits non-zero naming it. A package folder that is only a cache in the
+// main checkout is no dependency folder: nothing asks the tree for one.
+func TestWorktreeAddChecksBin(t *testing.T) {
+	for _, tc := range []struct{ name, setup string }{
+		{"cache only", "mkdir -p node_modules/.vite/vitest packages/core/node_modules/x"},
+		{"no .bin", "mkdir -p node_modules/left-pad packages/core/node_modules/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proj, _ := workspaceProject(t, "worktree_deps: own\nworktree_setup: \""+tc.setup+"\"\n"+wsWorkflow)
+			ctx, stdout, _ := newTestContext(proj, false)
+			err := runWorktrees(ctx, []string{"add", "cli/sample"})
+			if err == nil {
+				t.Fatalf("worktree add printed success with no node_modules/.bin:\n%s", stdout)
+			}
+			assertContains(t, err.Error(), "node_modules/.bin")
+			assertContains(t, err.Error(), "npm ci")
+		})
+	}
+	t.Run("main's package cache", func(t *testing.T) {
+		proj, dir := workspaceProject(t, "worktree_deps: own\nworktree_setup: \"mkdir -p node_modules/.bin\"\n"+wsWorkflow)
+		cacheOnly(t, dir, "packages/core")
+		ctx, stdout, _ := newTestContext(proj, false)
+		if err := runWorktrees(ctx, []string{"add", "cli/sample"}); err != nil {
+			t.Fatalf("worktree add asked for a package folder that is only a cache in the main checkout: %v\n%s", err, stdout)
+		}
+	})
+}

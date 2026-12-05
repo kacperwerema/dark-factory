@@ -21,11 +21,15 @@
 # TEST_CACHE=0 runs everything with -count=1; local CI's slow tier does.
 
 cached ./cmd/issue-cli
+fresh-test ./cmd/issue-cli TestUsesListsEverySessionAndTestOnThisRepo lists this checkout with git ls-files
 cached ./cmd/payments-kit
 cached ./cmd/playtest
+cached ./cmd/viewer-memory
+fresh-test ./cmd/viewer-memory TestReplayEndToEnd builds the viewer from this checkout's files (slow tier)
 cached ./internal/agentrun
 cached ./internal/autostart
 cached ./internal/bench
+cached ./internal/brandprofile
 cached ./internal/briefing
 cached ./internal/buildversion
 cached ./internal/chart
@@ -37,7 +41,10 @@ cached ./internal/clilog
 cached ./internal/codemap
 cached ./internal/connections
 cached ./internal/connectors
+fresh ./internal/cpuload reads this machine's process table (ps) in its 200 ms sampling check
 cached ./internal/critique
+cached ./internal/decisionstats
+cached ./internal/deploy
 cached ./internal/deptfamily
 cached ./internal/depttemplate
 cached ./internal/directpost
@@ -54,9 +61,11 @@ cached ./internal/goals
 cached ./internal/goalwork
 cached ./internal/guidesync
 cached ./internal/health
+cached ./internal/heapdump
 cached ./internal/issuetrace
 cached ./internal/jobs
 cached ./internal/jsonfile
+cached ./internal/jsonshape
 cached ./internal/leadchat
 cached ./internal/leadstate
 cached ./internal/leaks
@@ -71,6 +80,7 @@ cached ./internal/ownerstep
 cached ./internal/pagecheck
 fresh ./internal/partner reads the checkout's tracked files and blob ids through git ls-files
 cached ./internal/payments
+cached ./internal/payments/przelewy24
 cached ./internal/payments/standin
 cached ./internal/period
 cached ./internal/playtestruns
@@ -84,6 +94,7 @@ cached ./internal/queue
 cached ./internal/recent
 cached ./internal/redrounds
 cached ./internal/reel
+cached ./internal/reellegal
 cached ./internal/restrace
 cached ./internal/retro
 cached ./internal/routing
@@ -101,6 +112,7 @@ cached ./internal/testbin
 cached ./internal/testbudget
 cached ./internal/testids
 cached ./internal/testresults
+cached ./internal/testskip
 cached ./internal/testshard
 cached ./internal/timeline
 cached ./internal/timing
@@ -108,6 +120,7 @@ cached ./internal/tmuxguard
 cached ./internal/tokens
 cached ./internal/trace
 cached ./internal/tracker
+cached ./internal/uses
 cached ./internal/tracker/validations
 cached ./internal/viewer
 cached ./internal/viewerstate
@@ -121,6 +134,7 @@ cached ./tools/test-shards
 fresh-test ./internal/tracker TestSettledRulesTableMatchesDoc reads the live board
 fresh-test ./internal/tracker TestSettledRulesScoped reads the live board
 fresh-test ./internal/tracker TestSettledRulesForAFactoryIssue reads the live board
+fresh-test ./internal/tracker TestRoadmapSlugsResolve reads the live board
 fresh-test ./internal/viewer TestNoDeadIssueRefsInScore reads the live board
 fresh-test ./cmd/issue-cli TestChangelogBranchEntriesUnreleased compares with the merge base git names
 fresh-test ./internal/viewer TestCompanyFloorNoMockupCommitted lists the checkout's files through git ls-files

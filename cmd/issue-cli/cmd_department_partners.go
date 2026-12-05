@@ -17,11 +17,8 @@ import (
 func runDepartmentPartners(ctx *Context, args []string) error {
 	fs := newFlagSet("department partners", ctx)
 	slot := fs.String("slot", "", "only this slot ("+strings.Join(partner.Slots, ", ")+")")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(0, &usageError{msg: "usage: issue-cli department partners [--slot <slot>] [--json]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 0 {
-		return &usageError{msg: "usage: issue-cli department partners [--slot <slot>] [--json]"}
 	}
 	if *slot != "" && !slices.Contains(partner.Slots, *slot) {
 		return fmt.Errorf("no slot %q in the partners catalog; slots: %s", *slot, strings.Join(partner.Slots, ", "))

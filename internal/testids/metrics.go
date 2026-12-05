@@ -29,11 +29,5 @@ func init() {
 		"branches.filter.hot2",
 		"branches.hide_shared",
 		"branches.hot.*",
-
-		// System-page panels (templates/_metrics_panels.html).
-		"panel.guard_metrics",
-		"panel.guard_metrics.row.*",
-		"panel.knobs",
-		"panel.knobs.row.*",
 	)
 }

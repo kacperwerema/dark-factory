@@ -1,0 +1,15 @@
+{
+  "command": "dispatch ui/child --quote 'start child' (refused at a ready gate)",
+  "keys": {
+    ".": "object",
+    "gate": "string",
+    "prompt": "string",
+    "session": "string",
+    "status": "string",
+    "steps": "array",
+    "steps[]": "object",
+    "steps[].detail": "string",
+    "steps[].name": "string",
+    "steps[].status": "string"
+  }
+}

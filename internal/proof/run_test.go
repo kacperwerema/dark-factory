@@ -136,8 +136,28 @@ func TestDirtyCodeIgnoresNonCodeFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\n// changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if dirty, _ := DirtyCode(dir); !reflect.DeepEqual(dirty, []string{"main.go"}) {
-		t.Errorf("DirtyCode = %v, want [main.go]", dirty)
+	if err := os.WriteFile(filepath.Join(dir, "new_test.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := []DirtyFile{{Path: "main.go"}, {Path: "new_test.go", Untracked: true}}
+	if dirty, _ := DirtyCode(dir); !reflect.DeepEqual(dirty, want) {
+		t.Errorf("DirtyCode = %+v, want %+v", dirty, want)
+	}
+}
+
+func TestSplitScratchTestsKeepsWhatTheRunBuilds(t *testing.T) {
+	dirty := []DirtyFile{
+		{Path: "a/a.go"},
+		{Path: "a/scratch_test.go", Untracked: true},
+		{Path: "b/scratch_test.go", Untracked: true},
+		{Path: "b/new.go", Untracked: true},
+		{Path: "c/changed_test.go"},
+		{Path: "top_test.go", Untracked: true},
+	}
+	kept, ignored := SplitScratchTests(dirty, []string{".", "./a"})
+	wantKept := []DirtyFile{{Path: "a/a.go"}, {Path: "a/scratch_test.go", Untracked: true}, {Path: "b/new.go", Untracked: true}, {Path: "c/changed_test.go"}, {Path: "top_test.go", Untracked: true}}
+	if !reflect.DeepEqual(kept, wantKept) || !reflect.DeepEqual(ignored, []string{"b/scratch_test.go"}) {
+		t.Errorf("SplitScratchTests = %+v, %v; want %+v, [b/scratch_test.go]", kept, ignored, wantKept)
 	}
 }
 

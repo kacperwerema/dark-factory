@@ -25,7 +25,9 @@ func init() {
 		"station.critique.finding",
 		"station.critique.same",
 		"station.title",
-		"station.classic",
+		// The tab strip (wb/station-tabs): Station, Timeline, Evidence.
+		"station.tabs",
+		"station.tab.*",
 		"station.belt",
 		"station.time",
 		"station.move",
@@ -43,12 +45,21 @@ func init() {
 		"station.clarify.msg",
 		"station.clarify.send",
 		"station.move.task.*",
+		"station.move.answer",
+		"station.move.answer.send",
+		"station.move.run_checks",
 		"station.move.run_playtest",
 		"station.move.playtest_result",
 		"station.move.playtest_tick",
 		"station.stamp",
 		"station.stamp.go",
 		"station.stamp.back",
+		// The stamp's choices (station_approve.go): a required approval, its
+		// approve-then, an optional approval's fold and its pick.
+		"station.stamp.option.*",
+		"station.stamp.then.*",
+		"station.stamp.optional.*",
+		"station.stamp.optional_pick.*",
 		"station.quality",
 		"station.quality.*",
 		"station.decisions",
@@ -64,7 +75,7 @@ func init() {
 		"station.body",
 		"station.body.nvim",
 		"station.fields",
-		// Taken over from the classic page: rename, delete, the fields
+		// Edits and panels: rename, delete, the fields
 		// edited in place with the status move's preview, dispatch, the
 		// brief, what you're approving, mockups, relations, an epic's
 		// children, the body with its boxes and editor.
@@ -83,6 +94,7 @@ func init() {
 		"station.menu",
 		"station.agent.menu",
 		"station.dispatch.claude",
+		"station.dispatch.force", // drawn by static/station.js
 		"station.dispatch.codex",
 		"station.dispatch.routed",
 		"station.dispatch.why",
@@ -115,6 +127,24 @@ func init() {
 		"station.fullbody.box.#",
 		"station.fullbody.textarea",
 		"station.fullbody.save",
+		// Comments on a block and the data table (station_body.go,
+		// static/station-body.js).
+		"station.block.#",
+		"station.comment.open.#",
+		"station.comment.thread.#",
+		"station.comment.input.#",
+		"station.comment.send.#",
+		"station.comment.item",
+		"station.comment.toggle",
+		"station.comment.delete",
+		"station.data",
+		"station.data.filter",
+		"station.data.tier_filter",
+		"station.data.row.#",
+		"station.data.status.#",
+		"station.data.tier.#",
+		"station.data.comment.#",
+		"station.data.remove.#",
 		"station.missing",
 	)
 }

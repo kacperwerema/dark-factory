@@ -23,17 +23,14 @@
     dirty = false;
     fill();
     if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
-    window.__createModalOpen = true;
     title.focus();
   }
   function close() {
     if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open');
-    window.__createModalOpen = false;
   }
 
   body.addEventListener('input', function () { dirty = true; });
   if (status) status.addEventListener('change', fill);
-  dlg.addEventListener('close', function () { window.__createModalOpen = false; });
   dlg.querySelector('[data-create-cancel]').addEventListener('click', close);
   document.querySelectorAll('[data-create-open]').forEach(function (a) {
     a.addEventListener('click', function (e) { e.preventDefault(); open(); });
@@ -56,7 +53,6 @@
     }).then(function (res) {
       if (res.ok) {
         return res.json().then(function (d) {
-          window.__createModalOpen = false;
           location.href = dlg.getAttribute('data-post').replace(/\/issues\/create$/, '/issue/') + d.slug;
         });
       }

@@ -1,0 +1,6 @@
+go test fuzz v1
+string("crlf\r\ntext")
+string("lead\r")
+string("q\r")
+string("N-1\r")
+string("## Decisions\r\n\r\n- **D-3** · 2026-11-29 · owner: c\r\n")

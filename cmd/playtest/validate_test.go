@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,17 +57,17 @@ steps:
   - id: TP1
     title: unknown things
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/
       - teleport: somewhere
     checks:
-      - visible: board.colum.backlog
-      - glows: board.search
+      - visible: issues.shelv.backlog
+      - glows: issues.page
   - id: TP1
     title: duplicate id, and checks nothing
   - id: not-an-id
     title: bad id
     checks:
-      - count: { pattern: board.card.* }
+      - count: { pattern: issues.crate.* }
   - id: TP3
     title: judgement without do
     from: TP9
@@ -89,8 +88,8 @@ steps:
 		`viewport "tiny"`,
 		`unknown rule "no_wobble"`,
 		`bad.yaml:12: unknown action "teleport"`,
-		`unknown target "board.colum.backlog"`,
-		`did you mean "board.column.*"`,
+		`unknown target "issues.shelv.backlog"`,
+		`did you mean "issues.shelf.*"`,
 		`unknown check "glows"`,
 		`duplicate step id "TP1"`,
 		`step TP1 checks nothing`,
@@ -112,10 +111,10 @@ scenario: basic
 steps:
   - id: TP2
     title: real box
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
   - id: TP7
     title: not in the issue
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
 `)
 	s, _ := LoadSession(p)
 	v := &Validator{
@@ -130,29 +129,50 @@ steps:
 		t.Errorf("got %v", errs[1])
 	}
 
-	v.Checklist = func(string) (map[string]string, bool) { return nil, false }
-	v.Notes = nil
+	v.Checklist = nil
 	if errs := v.Validate(s); len(errs) != 0 {
-		t.Errorf("an unresolvable issue should only check shape, got %v", errs)
-	}
-	if len(v.Unresolved) != 1 || !strings.Contains(UnresolvedNote(v.Unresolved), "issue some/issue not resolvable here") {
-		t.Errorf("want the unresolvable issue noted, got %v", v.Unresolved)
+		t.Errorf("with no board read the step ids are checked for shape only, got %v", errs)
 	}
 }
 
-// TestUnresolvedNoteIsOneLine: with no board every session's issue is
-// unresolvable; check prints one line for them all, not one per session.
-func TestUnresolvedNoteIsOneLine(t *testing.T) {
-	if UnresolvedNote(nil) != "" {
-		t.Error("no unresolved sessions: no note")
+// TestEverySessionNamesAnExistingIssue: with the board read, a session whose
+// issue: is not on it fails and names the board's nearest slug; one
+// repointed to a live issue with its old slug in issue_was: passes, its step
+// ids (the old issue's boxes) checked for shape only. make playtest-check
+// runs this over every session against the live board.
+func TestEverySessionNamesAnExistingIssue(t *testing.T) {
+	const steps = `scenario: basic
+steps:
+  - id: TP7
+    title: a box of the issue the session was written for
+    checks: [{ visible: issues.page }]
+`
+	board := map[string]map[string]string{"ui/the-evidence-tab-says-what-is-proven": {"AC1": "Acceptance criteria"}, "cli/other": {}}
+	v := &Validator{
+		ScenarioDir: filepath.Join(repoDir(t), "playtest", "scenarios"),
+		Checklist: func(slug string) (map[string]string, bool) {
+			ids, ok := board[slug]
+			return ids, ok
+		},
+		Nearest: func(slug string) string {
+			return nearestSlug(slug, []string{"cli/other", "ui/the-evidence-tab-says-what-is-proven"})
+		},
 	}
-	var many []string
-	for i := 0; i < 144; i++ {
-		many = append(many, fmt.Sprintf("s%d.yaml: issue ui/x%d", i, i))
+	dead, _ := LoadSession(writeSession(t, "session: bad\nissue: ui/evidence-tab-proof-shots-and-criteria\n"+steps))
+	errs := v.Validate(dead)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), `issue "ui/evidence-tab-proof-shots-and-criteria" is not on the board (nearest: ui/the-evidence-tab-says-what-is-proven)`) {
+		t.Fatalf("a dead issue: want one error naming the nearest slug, got %v", errs)
 	}
-	n := UnresolvedNote(many)
-	if strings.Contains(n, "\n") || !strings.HasPrefix(n, "144 sessions' issues not resolvable here") || !strings.Contains(n, "s0.yaml: issue ui/x0") {
-		t.Errorf("note = %q", n)
+	repointed, _ := LoadSession(writeSession(t, "session: bad\nissue: ui/the-evidence-tab-says-what-is-proven\nissue_was: ui/evidence-tab-proof-shots-and-criteria\n"+steps))
+	if errs := v.Validate(repointed); len(errs) != 0 {
+		t.Errorf("repointed with issue_was: want no error, got %v", errs)
+	}
+	live, _ := LoadSession(writeSession(t, "session: bad\nissue: ui/the-evidence-tab-says-what-is-proven\n"+steps))
+	if errs := v.Validate(live); len(errs) != 1 || !strings.Contains(errs[0].Error(), `step id "TP7" is not a checkbox`) {
+		t.Errorf("without issue_was: the step ids are still the issue's boxes, got %v", errs)
+	}
+	if got := nearestSlug("api/nothing-alike", []string{"cli/other"}); got != "" {
+		t.Errorf("no shared word: want no hint, got %q", got)
 	}
 }
 
@@ -164,7 +184,7 @@ steps:
   - id: TP2
     title: real box
     proves: [AC1, TP2, AC5, "first one"]
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
 `)
 	s, _ := LoadSession(p)
 	if strings.Join(s.Steps[0].Proves, ",") != "AC1,TP2,AC5,first one" {
@@ -203,10 +223,10 @@ steps:
   - id: A1
     title: waits
     act:
-      - wait_for: board.search
-      - wait_for: { hidden: board.transition_modal, ms: 8000 }
+      - wait_for: issues.page
+      - wait_for: { hidden: issues.create, ms: 8000 }
       - wait_for: { url: { contains: status=backlog } }
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
 `)
 	s, errs := LoadSession(p)
 	if len(errs) > 0 {
@@ -214,7 +234,7 @@ steps:
 	}
 	acts := s.Steps[0].act
 	c, ms, err := waitForCheck(acts[0])
-	if err != nil || c.Kind != "visible" || c.Arg["target"] != "board.search" || ms != 5000 {
+	if err != nil || c.Kind != "visible" || c.Arg["target"] != "issues.page" || ms != 5000 {
 		t.Errorf("shorthand: %v %v %v", c, ms, err)
 	}
 	c, ms, err = waitForCheck(acts[1])
@@ -235,20 +255,20 @@ steps:
   - id: A1
     title: first
     setup: [{ open: /a }]
-    act: [{ click: board.search }]
-    checks: [{ visible: board.search }]
+    act: [{ click: issues.page }]
+    checks: [{ visible: issues.page }]
   - id: A2
     title: second
     from: A1
     setup: [{ open: /b }]
-    checks: [{ visible: board.search }]
+    checks: [{ visible: issues.page }]
 `)
 	s, _ := LoadSession(p)
 	var kinds []string
 	for _, a := range chain(s, s.Steps[1]) {
 		kinds = append(kinds, a.Kind+" "+argString(a.Arg))
 	}
-	want := "open /a|click board.search|open /b"
+	want := "open /a|click issues.page|open /b"
 	if got := strings.Join(kinds, "|"); got != want {
 		t.Errorf("chain = %q, want %q", got, want)
 	}
@@ -266,16 +286,16 @@ steps:
   - id: A1
     title: shapes
     act:
-      - wait_for: { beside: [board.search, board.column.backlog] }
+      - wait_for: { beside: [issues.page, issues.shelf.backlog] }
     checks:
-      - beside: [board.column.backlog, board.column.done]
-      - beside: { a: board.column.backlog, b: board.column.done, gap_max: 24 }
-      - below: [board.search, board.column.backlog]
-      - css: { target: board.column.backlog, property: display, equals: flex }
-      - css: { target: board.column.backlog, property: display, in: [flex, grid] }
-      - css: { target: board.column.backlog, property: display, not: none }
-      - size: { target: board.column.backlog, min_width: 200, max_width: 400.5 }
-      - size: { target: board.column.backlog, min_height: 1 }
+      - beside: [issues.shelf.backlog, issues.shelf.done]
+      - beside: { a: issues.shelf.backlog, b: issues.shelf.done, gap_max: 24 }
+      - below: [issues.page, issues.shelf.backlog]
+      - css: { target: issues.shelf.backlog, property: display, equals: flex }
+      - css: { target: issues.shelf.backlog, property: display, in: [flex, grid] }
+      - css: { target: issues.shelf.backlog, property: display, not: none }
+      - size: { target: issues.shelf.backlog, min_width: 200, max_width: 400.5 }
+      - size: { target: issues.shelf.backlog, min_height: 1 }
 `)
 	s, errs := LoadSession(good)
 	if len(errs) > 0 {
@@ -285,7 +305,7 @@ steps:
 	if errs := v.Validate(s); len(errs) != 0 {
 		t.Errorf("good shapes: %v", errs)
 	}
-	if got := s.Steps[0].checks[0].Label(); got != "beside [board.column.backlog, board.column.done]" {
+	if got := s.Steps[0].checks[0].Label(); got != "beside [issues.shelf.backlog, issues.shelf.done]" {
 		t.Errorf("label = %q", got)
 	}
 
@@ -296,18 +316,18 @@ steps:
   - id: A1
     title: shapes
     checks:
-      - beside: [board.search]
-      - below: { a: board.search }
-      - beside: [board.search, board.colum.backlog]
-      - below: { a: board.search, b: board.column.backlog, gap_max: 3 }
-      - beside: { a: board.search, b: board.column.backlog, gap_max: wide }
-      - css: { target: board.search, property: display }
-      - css: { target: board.search, property: display, equals: flex, not: none }
-      - css: { target: board.search, equals: flex }
-      - css: { target: board.search, property: display, in: flex }
-      - size: { target: board.search }
-      - size: { target: board.search, min_width: wide }
-      - size: { target: board.search, min_height: 50, max_height: 10 }
+      - beside: [issues.page]
+      - below: { a: issues.page }
+      - beside: [issues.page, issues.shelv.backlog]
+      - below: { a: issues.page, b: issues.shelf.backlog, gap_max: 3 }
+      - beside: { a: issues.page, b: issues.shelf.backlog, gap_max: wide }
+      - css: { target: issues.page, property: display }
+      - css: { target: issues.page, property: display, equals: flex, not: none }
+      - css: { target: issues.page, equals: flex }
+      - css: { target: issues.page, property: display, in: flex }
+      - size: { target: issues.page }
+      - size: { target: issues.page, min_width: wide }
+      - size: { target: issues.page, min_height: 50, max_height: 10 }
 `)
 	s, errs = LoadSession(bad)
 	var all []string
@@ -321,7 +341,7 @@ steps:
 	for _, want := range []string{
 		`bad.yaml:8: beside: want two target ids, [a, b]`,
 		`bad.yaml:9: below: want [a, b] or {a, b}`,
-		`bad.yaml:10: unknown target "board.colum.backlog"`,
+		`bad.yaml:10: unknown target "issues.shelv.backlog"`,
 		`bad.yaml:11: below: want gap_max: a number of px (beside only)`,
 		`bad.yaml:12: beside: want gap_max: a number of px (beside only)`,
 		`bad.yaml:13: css: want {target, property, equals | in: [..] | not}`,
@@ -364,13 +384,13 @@ steps:
 
 // A `*` is one whole segment: `status-*` is a literal that matches nothing.
 func TestValidateWildcardIsAWholeSegment(t *testing.T) {
-	for _, id := range []string{"status-*", "board.column.back*"} {
+	for _, id := range []string{"status-*", "issues.shelf.back*"} {
 		text := validateBody(t, pitfallHead+"    checks:\n      - count: { pattern: "+id+", min: 1 }\n")
 		if !strings.Contains(text, "match one whole segment") {
 			t.Errorf("%s: want the whole-segment rule, got:\n%s", id, text)
 		}
 	}
-	if text := validateBody(t, pitfallHead+"    checks:\n      - count: { pattern: board.column.*, min: 1 }\n"); text != "" {
+	if text := validateBody(t, pitfallHead+"    checks:\n      - count: { pattern: issues.shelf.*, min: 1 }\n"); text != "" {
 		t.Errorf("a whole-segment pattern should pass, got:\n%s", text)
 	}
 }

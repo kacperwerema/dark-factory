@@ -37,7 +37,7 @@ func (s *Server) handleGitHubFetch(w http.ResponseWriter, r *http.Request, proj 
 		http.Error(w, "project has no `repo` configured", http.StatusBadRequest)
 		return
 	}
-	remote, err := FetchGitHubIssues(proj.Repo)
+	remote, err := fetchGitHubIssues(proj.Repo)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -78,7 +78,7 @@ func (s *Server) handleGitHubImport(w http.ResponseWriter, r *http.Request, proj
 		return
 	}
 
-	remote, err := FetchGitHubIssues(proj.Repo)
+	remote, err := fetchGitHubIssues(proj.Repo)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

@@ -271,7 +271,7 @@ func encode(ctx context.Context, o RenderOptions, p *Plan, raw, stem string) err
 	// 2. Music under it.
 	if m := p.Music; m != nil {
 		vol := strconv.FormatFloat(m.VolumeDB, 'f', 1, 64)
-		f := "[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=" + vol + "dB,atrim=0:" + total + "[m];"
+		f := "[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=" + vol + "dB,atrim=0:" + total + musicFade(p) + "[m];"
 		if m.Duck {
 			f += "[0:a]asplit=2[s1][s2];[m][s1]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[md];[s2][md]amix=inputs=2:normalize=0:duration=first[mix]"
 		} else {
@@ -298,4 +298,19 @@ func encode(ctx context.Context, o RenderOptions, p *Plan, raw, stem string) err
 		"-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-crf", "20",
 		"-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", total, "-movflags", "+faststart", o.Out)
 	return err
+}
+
+// musicFade fades the music bed out over the reel's last second (the last
+// scene, when it is shorter), so the reel ends instead of being cut: QA's
+// ending check listens for it.
+func musicFade(p *Plan) string {
+	d := 1.0
+	if n := len(p.Scenes); n > 0 {
+		d = math.Min(d, p.Scenes[n-1].Duration)
+	}
+	d = math.Min(d, p.Duration)
+	if d <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(",afade=t=out:st=%.3f:d=%.3f", p.Duration-d, d)
 }

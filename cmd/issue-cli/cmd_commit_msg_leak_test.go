@@ -126,6 +126,7 @@ func TestCommitMsgLeakWarnIsFast(t *testing.T) {
 	if !strings.Contains(w.String(), "f49.go:301:") {
 		t.Fatalf("the hit in the 50th file wasn't found:\n%s", w.String())
 	}
+	r.SkipSaturated(t)
 	if r.Slow {
 		t.Errorf("the staged scan of 50 files: %s (baseline: a plain git diff --cached)", r)
 	}

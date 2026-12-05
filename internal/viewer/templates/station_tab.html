@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "wb/head" (printf "%s · %s" .Title.Slug .TabLabel)}}</head>
+<body class="wb">
+<div class="wb-app wb-app--page" data-issue-url="{{.IssueURL}}">
+{{template "wb/header" .Header}}
+<section class="wb-ground wb-shead" aria-label="The issue">
+    {{template "wb/issue-title" .Title}}
+    <div class="wb-shead-row">
+        {{template "wb/belt" .Belt}}
+        {{template "wb/time-split" .Time}}
+    </div>
+</section>
+{{template "wb/station-tabs" .Tabs}}
+<main class="wb-stt-page">
+    {{if .Timeline}}{{template "wb/station-timeline" .}}{{else}}{{template "wb/station-evidence" .}}{{end}}
+</main>
+</div>
+<script src="/static/workshop.js"></script>
+<script src="/static/station.js"></script>
+<script src="/static/playtest-run.js"></script>
+</body>
+</html>

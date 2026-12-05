@@ -69,7 +69,7 @@ func TestStatsSpecFlowCLI(t *testing.T) {
 		"Clarify rounds: 1 designs (0 with nothing to ask) · 2 questions, 2.0 per design: 1 owner-answered, 1 assumed, 0 open",
 		"Red-round questions: 1 raised on 1 issues · 1 open, 0 resolved",
 		"make validate",
-		"Post-mortem actions: 2 proposed in 1 post-mortems · 1 applied, 0 refused, 0 overtaken, 1 waiting",
+		"Post-mortem actions: 2 proposed in 1 post-mortems · 1 applied, 0 refused (0 by default), 0 overtaken, 1 waiting",
 	} {
 		assertContains(t, got, want)
 	}

@@ -1,0 +1,9 @@
+  - AC1 to AC3 are ticked; the Research boxes are still open.
+  - The health review's numbers are in the issue's Findings section.
+
+✻ Brewed for 4m 12s · done 6:36 AM
+
+──────────────────────────────── agent-factory-a-health-review-of-the-board ─
+❯ transition to the next status
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

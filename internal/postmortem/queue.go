@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -237,10 +238,10 @@ func (a Action) Mark() string {
 }
 
 // Marked is what the owner can undo: the actions of the post-mortems Queue
-// reads that owner refused or marked overtaken in the last MarkedDays
-// calendar days, newest mark first. An older post-mortem isn't here:
+// reads that one of authors (the owner, DefaultAuthor) refused or marked
+// overtaken in the last MarkedDays calendar days, newest mark first. An older post-mortem isn't here:
 // reopening its action would put it nowhere the owner looks.
-func Marked(dir, owner string, now time.Time) []Item {
+func Marked(dir string, now time.Time, authors ...string) []Item {
 	since := now.AddDate(0, 0, -MarkedDays).Format("2006-01-02")
 	type dated struct {
 		item Item
@@ -252,7 +253,7 @@ func Marked(dir, owner string, now time.Time) []Item {
 		for _, a := range Actions(f.body) {
 			_, line := a.mark()
 			m := markRe.FindStringSubmatch(line)
-			if a.ID == "" || m == nil || m[2] != owner || m[1] < since {
+			if a.ID == "" || m == nil || !slices.Contains(authors, m[2]) || m[1] < since {
 				continue
 			}
 			marks = append(marks, dated{Item{Action: a, Issue: w.Issue, IssueTitle: w.Title, File: filepath.Base(f.path), Path: f.path, Since: w.Since}, m[1]})

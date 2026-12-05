@@ -37,6 +37,17 @@ func TestFreshPending(t *testing.T) {
 	}
 }
 
+func TestStageMarksListsEveryMarkAnsweredOrNot(t *testing.T) {
+	started := Comment{Text: DispatchComment("start it", FreshDispatchHow("testing"), "2026-11-07")}
+	cs := []Comment{{Text: StageMarkComment("testing")}, started, {Text: "progress: done"}, {Text: StageMarkComment("documentation") + " — recorded by lead-x"}}
+	if got := strings.Join(StageMarks(cs), ","); got != "testing,documentation" {
+		t.Fatalf("marks = %q", got)
+	}
+	if StageMarks(nil) != nil {
+		t.Fatal("marks with no comments")
+	}
+}
+
 func TestHandoffWithoutRouting(t *testing.T) {
 	wf := DefaultWorkflow()
 	wf.Routing = nil
@@ -71,5 +82,34 @@ func TestLintSessions(t *testing.T) {
 	}
 	if got := DefaultWorkflow().lintSessions(); len(got) != 0 {
 		t.Fatalf("the bundled workflow: %v", got)
+	}
+}
+
+// A context mark names its status before " (context": it is pending like a
+// fresh status's mark, and says it is a context one.
+func TestContextMarkPending(t *testing.T) {
+	mark := Comment{Text: ContextMarkComment("in progress", 163_400, 150_000) + " — recorded by agent-x"}
+	if mark.Text != "stage: fresh session at in progress (context 163k over 150k) — recorded by agent-x" {
+		t.Fatalf("mark = %q", mark.Text)
+	}
+	s, byContext, ok := PendingStageMark([]Comment{mark})
+	if !ok || !byContext || s != "in progress" {
+		t.Fatalf("pending = %q %v %v", s, byContext, ok)
+	}
+	if s, ok := FreshPending([]Comment{mark}); !ok || s != "in progress" {
+		t.Fatalf("FreshPending = %q %v", s, ok)
+	}
+	if !ContextRotatePending([]Comment{mark}, "in progress") || ContextRotatePending([]Comment{mark}, "testing") {
+		t.Fatal("ContextRotatePending status")
+	}
+	if _, byContext, _ := PendingStageMark([]Comment{{Text: StageMarkComment("testing")}}); byContext {
+		t.Fatal("a status mark read as a context one")
+	}
+	started := Comment{Text: DispatchComment("start it", FreshDispatchHow("in progress"), "2026-11-29")}
+	if ContextRotatePending([]Comment{mark, started}, "in progress") {
+		t.Fatal("a fresh dispatch didn't answer the context mark")
+	}
+	if got := StageMarks([]Comment{mark}); len(got) != 1 || got[0] != "in progress" {
+		t.Fatalf("StageMarks = %v", got)
 	}
 }

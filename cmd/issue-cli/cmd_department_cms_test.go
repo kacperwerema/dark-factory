@@ -417,6 +417,7 @@ func TestCmsGhostPublishSendsTheFileByteForByte(t *testing.T) {
 // is looked up as a page. A stale updated_at (Ghost's 409) is an error
 // with Ghost's message and nothing on stdout.
 func TestCmsGhostUpdateReadsUpdatedAtFirst(t *testing.T) {
+	t.Parallel()
 	e := newCmsEnv(t)
 	first := e.file("v1.md", "first version\n")
 	second := e.file("v2.md", cmsMarkdown)
@@ -475,6 +476,7 @@ func TestCmsGhostUpdateReadsUpdatedAtFirst(t *testing.T) {
 // TestCmsGhostGetBySlug: get reads a post, else a page, by slug and
 // prints {id, status, url}; no such slug is exit 1 naming the 404.
 func TestCmsGhostGetBySlug(t *testing.T) {
+	t.Parallel()
 	e := newCmsEnv(t)
 	md := e.file("p.md", "text\n")
 	post := e.run("publish", "--file", md, "--title", "A post", "--kind", "post", "--slug", "a-post").line(t)

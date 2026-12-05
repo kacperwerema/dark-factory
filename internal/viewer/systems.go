@@ -2,7 +2,6 @@ package viewer
 
 import (
 	"fmt"
-	"html/template"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -175,44 +174,6 @@ func pct(done, total int) int {
 	return done * 100 / total
 }
 
-// SystemCard is one card on the /systems index.
-type SystemCard struct {
-	Name      string
-	Href      string
-	Summary   string
-	DesignDoc string
-	Open      int
-	Done      int
-	Side      string
-	Waiting   int
-	Bar       []SystemSeg
-	Families  []FamilyChip
-}
-
-// FamilyChip links a family from its system's card.
-type FamilyChip struct {
-	Name     string
-	Href     string
-	Progress string // "2 of 10 done"
-}
-
-// SystemsIndexData renders templates/systems.html.
-type SystemsIndexData struct {
-	Prefix      string
-	ProjectName string
-	Hash        string
-	NavActive   string // sidebar key: "systems"
-
-	Cards         []SystemCard
-	Configured    int // systems with a workbench.systems entry
-	OpenInSystems int
-	Waiting       int
-	NoSystemOpen  int
-	NoSystemDone  int
-
-	NotFound string // the system or family a 404 asked for
-}
-
 func systemHref(prefix, system string) string {
 	return prefix + "/systems/" + url.PathEscape(system)
 }
@@ -230,50 +191,6 @@ func openIssues(st *statusTones, items []*tracker.Issue) []*tracker.Issue {
 		}
 	}
 	return out
-}
-
-func buildSystemsIndex(proj *tracker.Project, issues []*tracker.Issue, prefix string) SystemsIndexData {
-	wf := proj.LoadWorkflow()
-	st := newStatusTones(wf)
-	groups, none := groupSystems(issues, wf.Workbench)
-	data := SystemsIndexData{Prefix: prefix, ProjectName: proj.Name, NavActive: "systems"}
-	_, data.NoSystemDone, _ = st.counts(none)
-	data.NoSystemOpen = len(openIssues(st, none))
-
-	waitingBy := map[string]int{}
-	var open []*tracker.Issue
-	for _, g := range groups {
-		open = append(open, openIssues(st, g.Members)...)
-	}
-	for _, w := range waitingOnOwner(proj, open) {
-		waitingBy[strings.ToLower(strings.TrimSpace(w.Issue.System))]++
-	}
-
-	bySlug := issuesBySlug(issues)
-	for _, g := range groups {
-		card := SystemCard{Name: g.Name, Href: systemHref(prefix, g.Name), Summary: g.Config.Summary, DesignDoc: g.Config.DesignDoc}
-		card.Open, card.Done, card.Side = st.counts(g.Members)
-		card.Bar = st.segments(g.Members)
-		card.Waiting = waitingBy[strings.ToLower(g.Name)]
-		for _, fname := range g.Config.FamilyNames() {
-			fam := g.Config.Families[fname]
-			kids := childrenOf(g.Members, fam.Umbrella)
-			chip := FamilyChip{Name: fname, Href: familyHref(prefix, g.Name, fname)}
-			if bySlug[strings.ToLower(fam.Umbrella)] != nil {
-				d, t := doneTotal(st, kids)
-				chip.Progress = fmt.Sprintf("%d of %d done", d, t)
-			}
-			card.Families = append(card.Families, chip)
-		}
-		if g.Has {
-			data.Configured++
-		}
-		data.OpenInSystems += card.Open
-		data.Waiting += card.Waiting
-		data.Cards = append(data.Cards, card)
-	}
-	sort.SliceStable(data.Cards, func(i, j int) bool { return data.Cards[i].Open > data.Cards[j].Open })
-	return data
 }
 
 func issuesBySlug(issues []*tracker.Issue) map[string]*tracker.Issue {
@@ -307,7 +224,7 @@ type SystemRow struct {
 	Agent  bool   // a tmux session works the issue
 	Epic   string // "2/10" when the issue is an epic with children
 	Closed bool
-	// Markers are the workboard's card markers (markers.go): waiting on you,
+	// Markers are the card markers (markers.go): waiting on you,
 	// blocked on, needs revision, parked.
 	Markers []Marker
 }
@@ -349,17 +266,6 @@ type EpicCard struct {
 	Whole string // "The epic has 66 children in 9 systems (27 of 64 done)"
 }
 
-// DecisionItem is one recent decision.
-type DecisionItem struct {
-	ID       string
-	Date     string
-	How      string
-	Text     template.HTML // **bold** kept, the rest escaped
-	Replaces string
-	Slug     string
-	Href     string
-}
-
 // BalanceItem is one open or unsorted balance note.
 type BalanceItem struct {
 	Metric   string
@@ -378,20 +284,14 @@ type WaitingChip struct {
 	Title string
 }
 
-// SystemPageData renders templates/system.html, for a system or a family.
+// SystemPageData is a system's or family's model, which system_wb.go turns
+// into the Workshop page.
 type SystemPageData struct {
-	Prefix      string
-	ProjectName string
-	Hash        string
-	NavActive   string // sidebar key: "systems/<System>[/<Family>]"
-
-	System     string
 	SystemHref string
 	Family     string // empty on a system page
 	Title      string
 	Summary    string
 	Configured bool
-	ConfigKey  string // "workbench.systems.UI" / "...families.Workbench"
 
 	Open, Done int
 	Side       string
@@ -402,8 +302,8 @@ type SystemPageData struct {
 	DesignDocHref string
 	DocInherited  bool // a family page using the system's doc
 
-	BoardHref, ListHref, DecisionsHref string
-	DecisionsTotal                     int
+	ListHref, DecisionsHref string
+	DecisionsTotal          int
 
 	Bar        []SystemSeg
 	Rows       []SystemRow
@@ -416,14 +316,13 @@ type SystemPageData struct {
 
 	Doc *DocPanel
 
-	Decisions     []DecisionItem
 	DecisionsHint int // members with a free-form ## Decisions section and none indexed
 
 	Balance     []BalanceItem
 	BalanceHref string
 
 	// Metrics and Knobs feed the system-guard-metrics / system-knobs partials
-	// (templates/_metrics_panels.html, built by systemMetricsPanels). Nil when
+	// (_workshop_systems.html, built by systemMetricsPanels). Nil when
 	// the project has no such source or the system lists none.
 	Metrics any
 	Knobs   any
@@ -434,32 +333,21 @@ func (s *Server) buildSystemPage(proj *tracker.Project, issues []*tracker.Issue,
 	wb := wf.Workbench
 	st := newStatusTones(wf)
 	bySlug := issuesBySlug(issues)
-	sessionMap, activeBots := sessionsByIssueSlug(proj, issues)
+	sessionMap, _ := sessionsByIssueSlug(proj, issues)
 
 	d := SystemPageData{
-		Prefix:      prefix,
-		ProjectName: proj.Name,
-		Hash:        issuesHash(issues, sessionMap, activeBots),
-		System:      g.Name,
-		SystemHref:  systemHref(prefix, g.Name),
-		Title:       g.Name,
-		Summary:     g.Config.Summary,
-		Configured:  g.Has,
-		DesignDoc:   g.Config.DesignDoc,
-		BoardHref:   prefix + "/hall", // the hall is the board now (factory/retire-board-canvas-graph)
-		ListHref:    prefix + "/?system=" + url.QueryEscape(g.Name),
+		SystemHref: systemHref(prefix, g.Name),
+		Title:      g.Name,
+		Summary:    g.Config.Summary,
+		Configured: g.Has,
+		DesignDoc:  g.Config.DesignDoc,
+		ListHref:   prefix + "/?system=" + url.QueryEscape(g.Name),
 	}
 	d.DecisionsHref = prefix + "/decisions?system=" + url.QueryEscape(g.Name)
-	d.NavActive = "systems/" + g.Name
-	if g.Has {
-		d.ConfigKey = "workbench.systems." + g.Name
-	}
 	members := g.Members
 	umbrella := g.Config.Umbrella
 	if fam != nil {
 		d.Family, d.Title, d.Summary = familyKey, familyKey, fam.Summary
-		d.NavActive += "/" + familyKey
-		d.ConfigKey += ".families." + familyKey
 		umbrella = fam.Umbrella
 		members = childrenOf(g.Members, fam.Umbrella)
 		if fam.DesignDoc != "" {
@@ -496,7 +384,7 @@ func (s *Server) buildSystemPage(proj *tracker.Project, issues []*tracker.Issue,
 	}
 
 	index := tracker.BuildDecisionIndex(issues, tracker.ClosedIssueFunc(proj))
-	d.Decisions, d.DecisionsTotal, d.DecisionsHint = recentDecisions(index, members, prefix)
+	d.DecisionsTotal, d.DecisionsHint = decisionCounts(index, members)
 
 	if d.DesignDoc != "" {
 		d.DesignDocHref = designDocHref(proj, prefix, d.DesignDoc)
@@ -702,40 +590,28 @@ func familiesAndEpics(proj *tracker.Project, st *statusTones, prefix string, g *
 	return fams, epics, rest
 }
 
-func recentDecisions(index *tracker.DecisionIndex, members []*tracker.Issue, prefix string) ([]DecisionItem, int, int) {
+// decisionCounts is how many decisions members record, and when there are
+// none, how many members keep a free-form ## Decisions section.
+func decisionCounts(index *tracker.DecisionIndex, members []*tracker.Issue) (int, int) {
 	in := map[*tracker.Issue]bool{}
 	for _, it := range members {
 		in[it] = true
 	}
-	now := time.Now()
-	var items []DecisionItem
 	total := 0
-	indexed := map[*tracker.Issue]bool{}
-	for _, e := range index.Entries { // newest first
-		if !in[e.Issue] {
-			continue
+	for _, e := range index.Entries {
+		if in[e.Issue] {
+			total++
 		}
-		total++
-		indexed[e.Issue] = true
-		if len(items) >= recentCap {
-			continue
-		}
-		item := DecisionItem{ID: e.ID, Date: decisionDateLabel(e.Date, now), How: e.How, Text: boldOnly(e.Text), Slug: e.Issue.Slug, Href: prefix + "/issue/" + e.Issue.Slug}
-		if len(e.Replaces) > 0 {
-			_, id, _ := strings.Cut(e.Replaces[0], "#")
-			item.Replaces = "replaces " + id
-		}
-		items = append(items, item)
 	}
 	hint := 0
 	if total == 0 {
 		for _, it := range members {
-			if _, ok := tracker.SectionText(it.BodyRaw, "Decisions"); ok && !indexed[it] {
+			if _, ok := tracker.SectionText(it.BodyRaw, "Decisions"); ok {
 				hint++
 			}
 		}
 	}
-	return items, total, hint
+	return total, hint
 }
 
 func recentBalance(members []*tracker.Issue, wb tracker.WorkbenchConfig, prefix string) []BalanceItem {

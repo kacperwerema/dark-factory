@@ -61,6 +61,7 @@
 .wb-pmq-msg { grid-column: 2; }
 .wb-pmq-msg:empty { display: none; }
 .wb-pmq-row--done .wb-pmq-title { color: var(--muted); text-decoration: line-through; }
+.wb-pmd-days { flex: 0 0 auto; width: 76px; }
 .wb-pmq-sha { flex: 0 1 150px; font-family: var(--mono); }
 .wb-pmq-all { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
 .wb-pm-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border-top: 1.5px solid #E3E6EC; }

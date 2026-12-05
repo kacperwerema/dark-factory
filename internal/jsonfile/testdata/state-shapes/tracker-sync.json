@@ -1,0 +1,12 @@
+{
+  "file": "<tracker git folder>/issue-cli-sync.json",
+  "type": "privacy.SyncState",
+  "keys": {
+    ".": "object",
+    "at": "string",
+    "committed": "number",
+    "error": "string",
+    "last_ok": "string",
+    "ok": "bool"
+  }
+}

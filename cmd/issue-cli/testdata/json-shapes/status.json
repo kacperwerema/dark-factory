@@ -1,0 +1,26 @@
+{
+  "command": "status (the viewer's status.json)",
+  "keys": {
+    ".": "object",
+    "active": "array",
+    "active[]": "object",
+    "active[].agent": "string",
+    "active[].slug": "string",
+    "active[].status": "string",
+    "active[].title": "string",
+    "all": "object",
+    "all.done": "number",
+    "all.total": "number",
+    "as_of": "string",
+    "epics": "array",
+    "open": "number",
+    "project": "string",
+    "shipped": "array",
+    "versions": "array",
+    "versions[]": "object",
+    "versions[].done": "number",
+    "versions[].label": "string",
+    "versions[].total": "number",
+    "waiting": "array"
+  }
+}

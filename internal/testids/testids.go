@@ -1,5 +1,5 @@
-// Package testids is the list of data-testid ids the board's templates
-// carry, one file per page (sidebar.go, workboard.go, status.go, ...), each
+// Package testids is the list of data-testid ids the board's templates and
+// static scripts carry, one file per page (sidebar.go, hall.go, status.go, ...), each
 // appending its ids to IDs in init so parallel branches touch different
 // files. Playtest sessions (playtest/sessions/*.yaml) point at these ids;
 // `make playtest-check` rejects a session target that matches no entry, and
@@ -198,7 +198,7 @@ func (s *Set) Known(id string) bool {
 
 // Suggest returns the listed entry closest to id (by edit distance), for
 // "did you mean" hints. An entry's wildcard segments take id's segment at
-// the same place, so `board.colum.backlog` is close to `board.column.*`.
+// the same place, so `issues.shelv.backlog` is close to `issues.shelf.*`.
 // Returns "" when nothing is reasonably close.
 func Suggest(id string) string { return Builtin().Suggest(id) }
 
@@ -250,7 +250,28 @@ var (
 	datasetRe      = regexp.MustCompile(`dataset\.testid\s*=\s*'([^']*)'(\s*\+)?`)
 	goActionRe     = regexp.MustCompile(`\{\{[^}]*\}\}`)
 	jsConcatRe     = regexp.MustCompile(`'\s*\+[^+]*\+\s*'`)
+	// scriptAttrRe finds an id a script sets as an attribute, by call or in
+	// an attribute map: setAttribute('data-testid', 'x'), 'data-testid': 'x'.
+	scriptAttrRe = regexp.MustCompile(`['"]data-testid['"]\s*[,:]\s*['"]([^'"]+)['"](\s*\+)?`)
+	// selectorRe is a [data-testid="x"] selector: it finds an element, it
+	// draws none.
+	selectorRe = regexp.MustCompile(`\[data-testid[^\]]*\]`)
 )
+
+// ScanScript returns the ids a static script draws, dynamic parts as `*`;
+// an id it only looks up in a selector is not one.
+func ScanScript(src string) []string {
+	src = selectorRe.ReplaceAllString(src, "")
+	out := ScanTemplate(src)
+	for _, m := range scriptAttrRe.FindAllStringSubmatch(src, -1) {
+		id := m[1]
+		if m[2] != "" {
+			id += "*"
+		}
+		out = append(out, id)
+	}
+	return out
+}
 
 // ScanTemplate returns the ids a template source declares, with every
 // dynamic part (a Go template action, a JS string concatenation) turned

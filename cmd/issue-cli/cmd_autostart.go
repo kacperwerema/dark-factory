@@ -20,7 +20,7 @@ var defaultBelowPct = strconv.Itoa(autostart.DefaultBelow)
 
 var autostartCommand = &Command{
 	Name:      "autostart",
-	ShortHelp: "Auto-start: the owner's standing start, one worker at a time while memory is low (sub: status|on|pause|resume|off|next)",
+	ShortHelp: "Auto-start: the owner's standing start, one worker at a time while memory is low (sub: status|on|pause|resume|off|next|weight|holds)",
 	LongHelp: `Auto-start: for a project where the owner turned it on with their words,
 the lead starts one more worker while memory is low, picked from the
 project's next order (unclaimed backlog, by priority). Off by default.
@@ -53,6 +53,11 @@ Subcommands:
       Set the project's start_weight: in projects.yaml (a whole number,
       at least 1; unset is 1). Only the owner or the lead with the owner's
       words; never a worker.
+  holds [--days 7] [--by-day] [--json]
+      Every project's held minutes per hold kind (load, memory, gap, turn,
+      workers, other) over the last days, written by each lead tick, and
+      each project's share of the CPU while the load was over the cores
+      (machine/cpu.jsonl, a sample each 5 min). Reads only.
 
 The turn between projects: when the gap opens and more than one project
 is waiting (a ready item held only by the gap, the machine's memory or
@@ -66,7 +71,7 @@ weight and starts over the last day.
 
 See docs/agent-dispatch.md, "Auto-start".`,
 	Run:         runAutostart,
-	Subcommands: []string{"status", "on", "pause", "resume", "off", "next", "weight"},
+	Subcommands: []string{"status", "on", "pause", "resume", "off", "next", "weight", "holds"},
 }
 
 func init() {
@@ -95,8 +100,10 @@ func runAutostart(ctx *Context, args []string) error {
 		return runAutostartNext(ctx, args[1:])
 	case "weight":
 		return runAutostartWeight(ctx, args[1:])
+	case "holds":
+		return runAutostartHolds(ctx, args[1:])
 	}
-	return &usageError{msg: fmt.Sprintf("unknown autostart subcommand %q (status, on, pause, resume, off, next, weight)", args[0])}
+	return &usageError{msg: fmt.Sprintf("unknown autostart subcommand %q (status, on, pause, resume, off, next, weight, holds)", args[0])}
 }
 
 // autostartNotWorker refuses a worker: auto-start is the owner's switch,

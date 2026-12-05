@@ -100,13 +100,10 @@ func runEvidenceAdd(ctx *Context, args []string) error {
 	fs := newFlagSet("evidence add", ctx)
 	stepFlag := fs.String("step", "", "file the stills or files under this step id (saved as <id>-<name>)")
 	forceFlag := fs.Bool("force", false, "replace a still of the same name")
-	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
+	if err := parseFlagsArgs(ctx, fs, rest, minArgs(1, fmt.Errorf("evidence add requires at least one file\n\nExample:\n  issue-cli evidence add %s shot.png", slug))); err != nil {
 		return err
 	}
 	files := fs.Args()
-	if len(files) == 0 {
-		return fmt.Errorf("evidence add requires at least one file\n\nExample:\n  issue-cli evidence add %s shot.png", slug)
-	}
 	step := strings.ToUpper(strings.TrimSpace(*stepFlag))
 	if step != "" && !tracker.EvidenceStepPattern.MatchString(step) {
 		return &exitCodeError{Code: 2, Msg: fmt.Sprintf("✗ --step %q: a step id is letters then digits (TP3, AC2, S1)", *stepFlag)}

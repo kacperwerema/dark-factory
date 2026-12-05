@@ -173,3 +173,39 @@ func TestGoTestFreshTestOutcomeBeatsItsCachedSkip(t *testing.T) {
 		}
 	}
 }
+
+// A skipped test's reason is read from the last line it logged before its
+// skip (internal/testskip), and the summary counts the skips by reason.
+func TestGoTestSkipReasonComesFromTheSkipMessage(t *testing.T) {
+	stream := `{"Action":"run","Package":"example.com/m/a","Test":"TestGit"}
+{"Action":"output","Package":"example.com/m/a","Test":"TestGit","Output":"=== RUN   TestGit\n"}
+{"Action":"output","Package":"example.com/m/a","Test":"TestGit","Output":"    git_test.go:12: no git\n"}
+{"Action":"output","Package":"example.com/m/a","Test":"TestGit","Output":"--- SKIP: TestGit (0.00s)\n"}
+{"Action":"skip","Package":"example.com/m/a","Test":"TestGit","Elapsed":0}
+{"Action":"output","Package":"example.com/m/a","Test":"TestBig","Output":"    big_test.go:5: building\n"}
+{"Action":"output","Package":"example.com/m/a","Test":"TestBig","Output":"    big_test.go:6: -short: builds a big project\n"}
+{"Action":"skip","Package":"example.com/m/a","Test":"TestBig","Elapsed":0}
+{"Action":"output","Package":"example.com/m/a","Test":"TestOdd","Output":"    odd_test.go:3: flaky\n"}
+{"Action":"skip","Package":"example.com/m/a","Test":"TestOdd","Elapsed":0}
+{"Action":"output","Package":"example.com/m/a","Test":"TestPass","Output":"    pass_test.go:3: no git\n"}
+{"Action":"pass","Package":"example.com/m/a","Test":"TestPass","Elapsed":0.1}
+`
+	s, err := Parse(FormatGoTestJSON, []byte(stream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, tc := range s.Tests {
+		got[tc.Name] = tc.SkipReason
+	}
+	want := map[string]string{"TestGit": "tool:git", "TestBig": "short", "TestOdd": "other", "TestPass": ""}
+	for name, r := range want {
+		if got[name] != r {
+			t.Errorf("%s skip reason = %q, want %q", name, got[name], r)
+		}
+	}
+	sum := Summarize(s)
+	if sum.Skipped != 3 || sum.SkippedBy["tool:git"] != 1 || sum.SkippedBy["short"] != 1 || sum.SkippedBy["other"] != 1 {
+		t.Errorf("summary skipped %d by %v, want 3: tool:git, short, other one each", sum.Skipped, sum.SkippedBy)
+	}
+}

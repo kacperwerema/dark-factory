@@ -156,13 +156,19 @@ type Result struct {
 	// the issue already had one).
 	Milestone string `json:"milestone,omitempty"`
 	FoundIn   string `json:"found_in,omitempty"`
-	// Matched is what joined a report to an open issue: "title" or
-	// "error" (the same quoted error); "" for a new issue.
+	// Matched is what joined a report to an issue: "title" or "error" (the
+	// same quoted error) to an open one, "fixed" to a closed one whose fix
+	// the reporter's build lacks; "" for a new issue.
 	Matched string `json:"matched,omitempty"`
 	// MaybeFixed are the commits on Branch since the reporter's build that
 	// touch the quoted error.
 	MaybeFixed []Commit `json:"maybe_fixed,omitempty"`
 	Branch     string   `json:"branch,omitempty"`
+	// For Matched "fixed": the issue whose commits fix the bug, the ones
+	// the reporter's build (Build) lacks.
+	FixedBy string   `json:"fixed_by,omitempty"`
+	Fix     []Commit `json:"fix,omitempty"`
+	Build   string   `json:"build,omitempty"`
 }
 
 // Sender delivers a report somewhere it gets triaged: the local engine board

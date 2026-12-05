@@ -7,6 +7,7 @@ package viewer
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -64,6 +65,8 @@ var ownerRoutes = []struct{ method, path, body string }{
 	{"POST", "/p/test-project/postmortem/some-issue/decide", `{"answers":[]}`},
 	{"POST", "/p/test-project/postmortems/mark", `{"act":"refuse"}`},
 	{"POST", "/p/test-project/postmortems/undo", `{"items":[]}`},
+	{"POST", "/p/test-project/postmortems/defaults", `{"items":[]}`},
+	{"POST", "/p/test-project/postmortems/default-after", `{"days":0}`},
 	{"POST", "/p/test-project/lead/file", `{}`},
 	{"GET", "/p/test-project/lead/file/0123456789abcdef0123456789abcdef/notes.md", ``},
 	{"POST", "/p/test-project/crew/lead", `{}`},
@@ -380,6 +383,55 @@ func TestOwnerRoutesListedInSecurityDoc(t *testing.T) {
 	for i, ok := range covered {
 		if !ok {
 			t.Errorf("O route %q of docs/API/security.md has no request in ownerRoutes", names[i])
+		}
+	}
+}
+
+// The owner cookie is Secure exactly when the pairing request came over
+// TLS: a plain-HTTP viewer on loopback must still get a cookie the browser
+// sends back, and a TLS one must never send it in the clear.
+func TestOwnerCookieSecureOnlyOverTLS(t *testing.T) {
+	for _, overTLS := range []bool{false, true} {
+		srv, _ := ownerTestServer(t)
+		var mu sync.Mutex
+		var shown string
+		srv.owner.deliver = func(code string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			shown = code
+			return "test", nil
+		}
+		if rec := ownerDo(srv, "POST", "/owner/code", "", map[string]string{"Origin": "http://127.0.0.1:8080"}); rec.Code != http.StatusSeeOther {
+			t.Fatalf("POST /owner/code = %d %s", rec.Code, rec.Body)
+		}
+		mu.Lock()
+		code := shown
+		mu.Unlock()
+		req := httptest.NewRequest("POST", "/owner/pair", strings.NewReader("code="+url.QueryEscape(code)))
+		req.Host = "127.0.0.1:8080"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "http://127.0.0.1:8080")
+		if overTLS {
+			req.TLS = &tls.ConnectionState{}
+		} else {
+			req.TLS = nil
+		}
+		rec := httptest.NewRecorder()
+		srv.Routes().ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("TLS=%v: POST /owner/pair = %d %s", overTLS, rec.Code, rec.Body)
+		}
+		var got *http.Cookie
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == ownerCookie {
+				got = c
+			}
+		}
+		if got == nil {
+			t.Fatalf("TLS=%v: no owner cookie set", overTLS)
+		}
+		if got.Secure != overTLS {
+			t.Errorf("TLS=%v: owner cookie Secure=%v, want %v", overTLS, got.Secure, overTLS)
 		}
 	}
 }

@@ -1,5 +1,8 @@
 # One issue behind a critique gate with a recorded critic run (a stand-in's
 # output: no real critic ran), and one behind the gate with no run yet.
+# The runs in tracker/.critique/runs.jsonl are dated {{at -Nd HH:MM}}, 3 and
+# 8 days before the run: the Stats page's ?range=all is the last 30 days
+# here (no fixture snapshot), so fixed dates would age out of it.
 title: The fresh critic's findings on the station
 project:
   name: Critique Demo

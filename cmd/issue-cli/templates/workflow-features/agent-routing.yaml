@@ -1,8 +1,8 @@
 id: agent-routing
-version: v0.63.0
+version: v0.66.0
 category: dispatch
 propose: true
-sources: ["internal/tracker/routing.go", "internal/routing/**", "internal/agentrun/route.go", "internal/lint/routing.go"]
+sources: ["internal/tracker/routing.go", "internal/tracker/stage_models.go", "internal/routing/**", "internal/agentrun/route.go", "internal/lint/routing.go"]
 title: "Routing: pick claude or codex per start, fall back when one rests"
 what: |
   A top-level `routing:` block picks which of your installed agent CLIs starts each worker,
@@ -21,6 +21,10 @@ what: |
   keeps the project's model. The launch report names the model, the stats sidecar records
   it, `issue-cli stats --by-model` and the Stats page compare types by model, and
   `issue-cli bench run --model` tries one on the golden tasks first.
+  An optional `stages:` block lets a stronger model plan and a cheaper one build:
+  `plan_model` for the statuses before `build_from`, `build_model` from it on, entered as a
+  fresh session; leaving the design needs a `### Build plan` (files, a test per criterion),
+  and a `question:` in the build sends the next start back to the plan model.
   An optional `codex:` block says how a Codex start may run: `writable:` adds the issue
   folder or the git dirs to its sandbox, `approval:` picks who answers its requests
   (`ask`, `auto-review`, `never`). Unset, a start is unchanged.
@@ -40,6 +44,10 @@ snippet: |
       - {type: report, agent: claude, model: default}   # keep the project's model for reports
       - {label: design, agent: claude}
       - {lead: true, agent: claude}
+    # stages:                   # a stronger model plans, a cheaper one builds (off until both are set)
+    #   plan_model: default     # the project's own
+    #   build_model: claude-sonnet-5-5
+    #   build_from: in progress
     # codex:                    # how a Codex start may run; each option's risk: docs/agent-dispatch.md
     #   writable: [issues, git]
     #   approval: ask           # ask | auto-review | never

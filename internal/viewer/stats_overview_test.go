@@ -49,14 +49,14 @@ func TestStatsPageDiskUseCard(t *testing.T) {
 	}
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/p/" + proj.Slug + "/stats?classic=1&range=7d")
+	resp, err := http.Get(ts.URL + "/p/" + proj.Slug + "/stats?range=7d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	page := string(body)
-	for _, want := range []string{`data-chart="storage"`, `data-testid="stats.card.storage"`, `<div class="stats-big">3.35 GB</div>`, "playtest shots", "1,336 MB", "issue-cli playtest prune --all"} {
+	for _, want := range []string{`data-testid="stats.chart.storage"`, `data-testid="stats.card.storage"`, `<div class="wb-gauge-big">3.35 GB</div>`, "playtest shots", "1,336 MB", "issue-cli playtest prune --all"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("stats page lacks %q", want)
 		}
@@ -102,7 +102,7 @@ func TestStatsOverview(t *testing.T) {
 
 	ts := newTestServer(t, projects)
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/stats?classic=1")
+	resp, err := http.Get(ts.URL + "/stats")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,47 +113,7 @@ func TestStatsOverview(t *testing.T) {
 			t.Errorf("overview lacks %q", want)
 		}
 	}
-	if strings.Contains(string(body), "<script") && !strings.Contains(string(body), `src="/static/theme.js"`) {
-		t.Error("overview carries an inline script")
-	}
-}
-
-// The project page: every section renders, and the dashboard carries no
-// inline script or handler (the strict-CSP plan).
-func TestStatsPageDashboard(t *testing.T) {
-	withStubTelemetryReport(t, func(*tracker.Project) ([]byte, error) { return []byte(`{"v":1,"enabled":true}`), nil })
-	proj := fixItProject(t)
-	overviewSnap(t, proj.WorkDir, time.Now().Add(-time.Hour), map[string]float64{"workflow.issues{type=all}": 1, "codebase.big_files": 3})
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/p/" + proj.Slug + "/stats?classic=1&range=7d&group=system&drill=status:human-testing")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	page := string(body)
-	for _, want := range []string{
-		`data-testid="stats.dashboard"`, `data-testid="stats.range"`, `data-testid="stats.group"`, `<option value="system" selected>`,
-		`data-testid="stats.gauge"`, `data-chart="cycle"`, `data-chart="time"`, `data-chart="group"`, `data-chart="weekly"`,
-		`data-testid="stats.backfill_hint"`, `data-testid="stats.pending"`, `data-testid="stats.drilldown"`, `/issue/fix-it?tab=timeline`,
-		`data-testid="stats.table.time"`, `data-testid="stats.table_btn.time"`, `data-testid="stats.tables"`, `data-testid="stats.time"`,
-		`role="img"`, `aria-current="true" data-range="7d" data-testid="stats.range.7d"`,
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("stats page lacks %q", want)
-		}
-	}
-	// The dashboard itself (the shared sidebar is not this page's).
-	dash := page[strings.Index(page, `data-testid="stats.dashboard"`):strings.Index(page, `data-testid="stats.tables"`)]
-	for _, line := range strings.Split(dash, "\n") {
-		if strings.Contains(line, "<script") && !strings.Contains(line, `src="/static/`) {
-			t.Errorf("script that is not a viewer file: %s", strings.TrimSpace(line))
-		}
-		if strings.Contains(line, " onchange=") || strings.Contains(line, " onclick=") {
-			t.Errorf("inline handler: %s", strings.TrimSpace(line))
-		}
-	}
+	assertNoInlineScript(t, string(body))
 }
 
 // bigProject is a project of n done issues over the last 120 days, each
@@ -207,7 +167,7 @@ const statsVsIssues = 6
 
 func TestStatsPageFastOnABigProject(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds an 800-issue project")
+		t.Skip("-short: builds an 800-issue project")
 	}
 	withStubTelemetryReport(t, func(*tracker.Project) ([]byte, error) { return []byte(`{"v":1,"enabled":true}`), nil })
 	proj := bigProject(t, 800)
@@ -253,6 +213,7 @@ func TestStatsPageFastOnABigProject(t *testing.T) {
 	for _, q := range []string{"range=30d", "range=7d&group=system", "range=90d&group=type&drill=status:human-testing", "range=30d&scale=share"} {
 		r := check.Run(func() time.Duration { return get("stats?" + q) }, func() time.Duration { return get("issues.json") })
 		best = min(best, r.Best)
+		r.SkipSaturated(t)
 		if r.Slow {
 			t.Errorf("%s warm: %s (baseline: /issues.json)", q, r)
 		}
@@ -271,8 +232,9 @@ const healthLimit = 300 * time.Millisecond
 // live: 800 issues, and this repository's playtest sessions for the testids
 // check to read.
 func TestHealthPageFastOnABigProject(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
-		t.Skip("builds an 800-issue project")
+		t.Skip("-short: builds an 800-issue project")
 	}
 	proj := bigProject(t, 800)
 	if err := os.MkdirAll(filepath.Join(proj.WorkDir, "internal", "testids"), 0o755); err != nil {
@@ -310,6 +272,7 @@ func TestHealthPageFastOnABigProject(t *testing.T) {
 	cold := get("health")
 	r := timing.Check{Limit: healthLimit, Ratio: statsVsIssues}.Run(
 		func() time.Duration { return get("health") }, func() time.Duration { return get("issues.json") })
+	r.SkipSaturated(t)
 	if r.Slow {
 		t.Errorf("/health warm: %s (baseline: /issues.json)", r)
 	}

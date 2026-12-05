@@ -36,7 +36,7 @@ func TestRoomsAndLineShowHandoffs(t *testing.T) {
 	withHandoffs(t, &a)
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, company := getBody(t, ts.URL+"/p/agents/company")
 	assertContains(t, company,
 		`data-testid="company.room.handoffs"`,
 		`data-testid="company.room.handoffs.forward"`,
@@ -48,9 +48,8 @@ func TestRoomsAndLineShowHandoffs(t *testing.T) {
 		`← Marketing</span><b>Brand fields</b>`,
 		`← HQ</span><b>Launch post</b>`,
 		`at backlog`,
-		// The line goes via HQ before the forward and says what waits.
-		`data-from="marketing" data-to="product" data-via="hq" data-kind="request" data-open="1"`,
-		`1 waiting to be forwarded`)
+		// The road goes via HQ before the forward: Marketing ⇄ HQ ⇄ Product.
+		`data-a="hq" data-b="product"`)
 
 	_, page := getBody(t, ts.URL+"/p/agents/connections?from=marketing&kind=request")
 	assertContains(t, page, `data-testid="connections.item.handoff">handoff · waiting on HQ to forward`, `data-testid="connections.item.route">Marketing → HQ → Product`)
@@ -67,7 +66,7 @@ func TestRoomsWithoutHandoffsShowNoBlock(t *testing.T) {
 	withConnections(t, &a)
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, company := getBody(t, ts.URL+"/p/agents/company")
 	if strings.Contains(company, `company.room.handoffs`) {
 		t.Error("a plain request is no handoff: no Handoffs block")
 	}

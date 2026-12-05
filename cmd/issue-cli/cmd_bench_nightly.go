@@ -40,11 +40,8 @@ func runBenchNightly(ctx *Context, args []string) error {
 	runFlag := fs.String("run", "", "the nightly-improve job's run issue: its standing start's words start the runs")
 	quoteFlag := fs.String("quote", "", "the owner's words asking for tonight's runs (an agent session without --run)")
 	dry := fs.Bool("dry-run", false, "print who, the benchmark, the machine and the plan; run nothing")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(1, &usageError{msg: "usage: issue-cli bench nightly [<benchmark>] [--run <job run slug>] [--quote \"<owner's words>\"] [--dry-run]"})); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 {
-		return &usageError{msg: "usage: issue-cli bench nightly [<benchmark>] [--run <job run slug>] [--quote \"<owner's words>\"] [--dry-run]"}
 	}
 	proj := ctx.Project
 	if proj == nil {

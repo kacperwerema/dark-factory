@@ -7,6 +7,7 @@ import (
 
 	"github.com/kacperwerema/dark-factory/internal/period"
 	"github.com/kacperwerema/dark-factory/internal/spend"
+	"github.com/kacperwerema/dark-factory/internal/telemetry"
 	"github.com/kacperwerema/dark-factory/internal/timeline"
 	"github.com/kacperwerema/dark-factory/internal/tokens"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
@@ -15,7 +16,7 @@ import (
 var statsCommand = &Command{
 	Name:      "stats",
 	ShortHelp: "Project health overview",
-	LongHelp:  "Print issue counts grouped by status, system, and assignee. Pass --json for machine-readable output.\n\n--by-model [--days N] compares the issues done in the last N days (default 30) by type of work and the model their worker ran on (the stats sidecar's dispatches; routing: rules model:): issues, reopen rate (a backward transition), red rounds and tokens (the worker sessions' transcripts, issue-cli spend's 4-week window; older work is unknown).\n\n--spec-flow [--days N | --all] counts what the spec-flow pieces left: critique runs (findings by severity, which blocks held a gate and how each was cleared: fixed, overridden, held again, still holds; how long the critic took), clarify rounds (owner-answered, assumed, open), red-round questions and post-mortem actions (applied, refused, overtaken, waiting). Default: the last 30 calendar days; --json prints the report. The Stats page's Spec flow section shows the same.",
+	LongHelp:  "Print issue counts grouped by status, system, and assignee. Pass --json for machine-readable output.\n\n--by-model [--days N] compares the issues done in the last N days (default 30) by type of work and the model their worker ran on (the stats sidecar's dispatches; routing: rules model:): issues, reopen rate (a backward transition), red rounds and tokens (the worker sessions' transcripts, issue-cli spend's 4-week window; older work is unknown).\n\n--spec-flow [--days N | --all] counts what the spec-flow pieces left: critique runs (findings by severity, which blocks held a gate and how each was cleared: fixed, overridden, held again, still holds; how long the critic took), clarify rounds (owner-answered, assumed, open), red-round questions and post-mortem actions (applied, refused, overtaken, waiting). Default: the last 30 calendar days; --json prints the report. The Stats page's Spec flow section shows the same.\n\n--waiting [--days N] takes the waiting share of the issues done in the last N days (default 30) apart: the share, the share without its 3 longest waits (each named: issue and gate; a few status visits can hold most of the waiting) and the waiting by gate (the status waited in → the status it left to), whose rows add up to the share's waiting. --json prints them. The Stats page shows the same in the Waiting on you gauge and the Waiting by gate table.",
 	Run:       runStats,
 }
 
@@ -27,7 +28,8 @@ func runStats(ctx *Context, args []string) error {
 	fs := newFlagSet("stats", ctx)
 	byModel := fs.Bool("by-model", false, "compare done issues by type and the model their worker ran on")
 	specFlow := fs.Bool("spec-flow", false, "count critique runs, clarify rounds, red-round questions and post-mortem actions")
-	days := fs.Int("days", 30, "with --by-model or --spec-flow: the last N days")
+	waiting := fs.Bool("waiting", false, "the waiting share with and without its 3 longest waits, and waiting by gate")
+	days := fs.Int("days", 30, "with --by-model, --spec-flow or --waiting: the last N days")
 	all := fs.Bool("all", false, "with --spec-flow: every record, no range")
 	if err := parseFlags(ctx, fs, args); err != nil {
 		return err
@@ -40,6 +42,9 @@ func runStats(ctx *Context, args []string) error {
 	}
 	if *byModel {
 		return printStatsByModel(ctx, proj, issues, *days)
+	}
+	if *waiting {
+		return printStatsWaiting(ctx, proj, issues, *days)
 	}
 	if *all && !*specFlow {
 		return &usageError{msg: "stats: --all goes with --spec-flow"}
@@ -61,12 +66,14 @@ func runStats(ctx *Context, args []string) error {
 		}
 	}
 
+	refusing := refusingRules(ctx, false, 10)
 	if ctx.JSONOutput {
 		return writeJSON(ctx.Stdout, map[string]interface{}{
-			"total":       len(issues),
-			"by_status":   byStatus,
-			"by_system":   bySystem,
-			"by_assignee": byAssignee,
+			"total":          len(issues),
+			"by_status":      byStatus,
+			"by_system":      bySystem,
+			"by_assignee":    byAssignee,
+			"refusing_rules": refusing,
 		})
 	}
 
@@ -95,9 +102,12 @@ func runStats(ctx *Context, args []string) error {
 			fmt.Fprintf(ctx.Stdout, "  %-15s %d\n", a, n)
 		}
 	}
+	fmt.Fprintln(ctx.Stdout)
+	telemetry.RenderRefusingRules(ctx.Stdout, refusing)
 	if anyModelRecorded(issues) {
 		fmt.Fprintf(ctx.Stdout, "\nBy model: %s\n", tracker.InjectProject(proj, "issue-cli stats --by-model"))
 	}
+	fmt.Fprintf(ctx.Stdout, "\nWaiting on you, with and without the longest waits and by gate: %s\n", tracker.InjectProject(proj, "issue-cli stats --waiting"))
 	if line := specFlowHint(ctx, proj, issues); line != "" {
 		fmt.Fprintf(ctx.Stdout, "\n%s\n", line)
 	}
@@ -127,6 +137,7 @@ type statsModelRow struct {
 	Model       string   `json:"model"`
 	Issues      int      `json:"issues"`
 	Reopened    int      `json:"reopened"`
+	Stage       string   `json:"stage,omitempty"`
 	ReopenRate  float64  `json:"reopen_rate"`
 	RedRounds   int      `json:"red_rounds"`
 	RedP50      float64  `json:"red_rounds_p50"`
@@ -146,10 +157,11 @@ func printStatsByModel(ctx *Context, proj *tracker.Project, issues []*tracker.Is
 	rep := timeline.Aggregate(context.Background(), proj, nil, issues, now, now.Sub(period.DaysBack(now, days)))
 	sp := spend.Load(proj, issues, now, spend.Options{})
 	rep = rep.WithTokens(sp.IssueTokens(), sp.Since)
+	rep = rep.WithTokenPoints(sp.IssueTokenPoints(), sp.Since)
 	if ctx.JSONOutput {
 		rows := []statsModelRow{}
 		for _, m := range rep.Models {
-			r := statsModelRow{Type: m.Type, Model: m.Model, Issues: m.N, Reopened: m.Reopened, ReopenRate: m.ReopenRate(), RedRounds: m.RedRounds, RedP50: m.RedP50, TokensKnown: m.TokensKnown}
+			r := statsModelRow{Type: m.Type, Model: m.Model, Stage: m.Stage, Issues: m.N, Reopened: m.Reopened, ReopenRate: m.ReopenRate(), RedRounds: m.RedRounds, RedP50: m.RedP50, TokensKnown: m.TokensKnown}
 			if m.TokensKnown > 0 {
 				t := m.Tokens
 				r.TokensP50 = &t
@@ -173,9 +185,22 @@ func printStatsByModel(ctx *Context, proj *tracker.Project, issues []*tracker.Is
 				tok += fmt.Sprintf(" (%d of %d read)", m.TokensKnown, m.N)
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%d (%.0f%%)\t%d, %.0f\t%s\n", m.Type, m.Model, m.N, m.Reopened, m.ReopenRate()*100, m.RedRounds, m.RedP50, tok)
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%d (%.0f%%)\t%d, %.0f\t%s\n", m.Type, tracker.StageLabel(m.Model, m.Stage), m.N, m.Reopened, m.ReopenRate()*100, m.RedRounds, m.RedP50, tok)
 	}
 	tw.Flush()
+	if hasStageRows(rep.Models) {
+		fmt.Fprintln(ctx.Stdout, "\nA model with (plan) or (build) is one stage of issues routing: stages: ran: each such issue counts once per stage model, with the red rounds and tokens of the time that model ran.")
+	}
 	fmt.Fprintf(ctx.Stdout, "\n%s is a worker started without --model (the project's or the CLI's own); %s ran on more than one. Tokens: worker transcripts since %s.\n", tracker.ModelUnnamed, tracker.ModelMixed, sp.Since.Format("2006-01-02"))
 	return nil
+}
+
+// hasStageRows reports whether any row is one stage of a staged issue.
+func hasStageRows(rows []timeline.ModelRow) bool {
+	for _, m := range rows {
+		if m.Stage != "" {
+			return true
+		}
+	}
+	return false
 }

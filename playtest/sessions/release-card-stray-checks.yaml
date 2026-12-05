@@ -1,0 +1,27 @@
+session: release-card-stray-checks
+issue: cli/release-pick-copies-guided-check-scripts-that-ride-in-a-mixed-commit-and-leaves-their-drop-behind-551-and-550s-scripts-reached-v0-65-4-rc-2
+title: Status page - the release card lists guided check scripts on the release branch that main lacks
+scenario: release-branch
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP1
+    title: The card names scripts/checks/route-export.sh, the guided check script on release/v1.5 that main lacks
+    proves: [AC2]
+    setup:
+      - open: /p/{project}/status
+    act:
+      - wait_for: status.release_wait.stray_checks
+    checks:
+      - visible: [status.release_wait.stray_checks]
+      - text_contains: { target: status.release_wait.stray_checks, text: "scripts/checks/route-export.sh" }
+    do: |
+      Open Status and read the Waiting for release card, under its checks.
+    expect: |
+      A list "Guided check scripts on release/v1.5 that main no longer has · 1"
+      names scripts/checks/route-export.sh.
+    why: v0.65.4-rc.2 carried two issues' check scripts and failed release check; only you can say the list makes the stray file plain before a cut.

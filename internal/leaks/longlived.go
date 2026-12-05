@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime/metrics"
 	"sort"
 	"strconv"
 	"strings"
@@ -141,15 +141,23 @@ const (
 	GrowthFloorMB = 256
 )
 
+// HeapFlatFactor is how much a process's live heap may grow over the
+// window and still count as flat: RSS that doubled beside it is
+// fragmentation or the GC's heap goal, not live data.
+const HeapFlatFactor = 1.25
+
 // MemReading is one long-lived process's RSS at one time. Key names the
 // process across readings: its name and its start, so a restarted viewer
-// is a new process.
+// is a new process. HeapMB is the live heap the process's last GC marked,
+// read only by the process of itself (the viewer, which records the
+// readings): 0 for every other process and in a file from before it.
 type MemReading struct {
-	At    time.Time `json:"at"`
-	Key   string    `json:"key"`
-	Name  string    `json:"name"`
-	PID   int       `json:"pid"`
-	RSSMB float64   `json:"rss_mb"`
+	At     time.Time `json:"at"`
+	Key    string    `json:"key"`
+	Name   string    `json:"name"`
+	PID    int       `json:"pid"`
+	RSSMB  float64   `json:"rss_mb"`
+	HeapMB float64   `json:"heap_mb,omitempty"`
 }
 
 // MemPath is the readings file in the state dir.
@@ -164,7 +172,7 @@ func MemPath() string {
 // leadPanes lists the shared tmux server's lead panes: session and pane
 // pid. A var for tests.
 var leadPanes = func() map[int]string {
-	out, err := exec.Command("tmux", "list-panes", "-a", "-F", agentrun.Format("session_name", "pane_pid")).Output()
+	out, err := agentrun.ReadOutput("tmux", "list-panes", "-a", "-F", agentrun.Format("session_name", "pane_pid"))
 	if err != nil {
 		return nil
 	}
@@ -184,14 +192,39 @@ var leadPanes = func() map[int]string {
 // readMems is the process table with RSS; a var for tests.
 var readMems = procs.Mems
 
+// selfPID and selfHeapMB are this process's pid and the live heap its
+// last GC marked (runtime/metrics /gc/heap/live:bytes: no GC is forced and
+// no garbage counted, unlike MemStats.HeapAlloc between GCs); vars for
+// tests.
+var (
+	selfPID    = os.Getpid
+	selfHeapMB = func() float64 {
+		s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+		metrics.Read(s)
+		if s[0].Value.Kind() != metrics.KindUint64 {
+			return 0
+		}
+		return float64(s[0].Value.Uint64()) / (1 << 20)
+	}
+)
+
 // LongLived reads the factory's long-lived processes now: each
 // issue-viewer, each lead pane's tree (summed), each issue-cli ci run.
+// The reading of the process itself (the viewer recording them) carries
+// its live heap.
 func LongLived(now time.Time) ([]MemReading, error) {
 	ms, err := readMems(now)
 	if err != nil {
 		return nil, err
 	}
-	return longLivedFrom(ms, leadPanes(), now), nil
+	rs := longLivedFrom(ms, leadPanes(), now)
+	self := selfPID()
+	for i := range rs {
+		if rs[i].PID == self {
+			rs[i].HeapMB = selfHeapMB()
+		}
+	}
+	return rs, nil
 }
 
 func longLivedFrom(ms []procs.Mem, panes map[int]string, now time.Time) []MemReading {
@@ -293,17 +326,37 @@ func keepMem(rs []MemReading, now time.Time) []MemReading {
 }
 
 // Growth is one process whose RSS grew over GrowthFactor in GrowthWindow.
+// FromHeapMB and ToHeapMB are its live heap at the same two readings, 0
+// when either has none.
 type Growth struct {
-	Name   string    `json:"name"`
-	PID    int       `json:"pid"`
-	FromMB float64   `json:"from_mb"`
-	ToMB   float64   `json:"to_mb"`
-	Since  time.Time `json:"since"`
+	Name       string    `json:"name"`
+	PID        int       `json:"pid"`
+	FromMB     float64   `json:"from_mb"`
+	ToMB       float64   `json:"to_mb"`
+	FromHeapMB float64   `json:"from_heap_mb,omitempty"`
+	ToHeapMB   float64   `json:"to_heap_mb,omitempty"`
+	Since      time.Time `json:"since"`
 }
 
-// Line is the growth as one line, with what restarts it.
+// HasHeap reports whether both readings carry the live heap.
+func (g Growth) HasHeap() bool { return g.FromHeapMB > 0 && g.ToHeapMB > 0 }
+
+// HeapFlat reports whether the live heap stayed within HeapFlatFactor of
+// its start while RSS grew: the growth is fragmentation or the GC's heap
+// goal, not live data.
+func (g Growth) HeapFlat() bool { return g.HasHeap() && g.ToHeapMB <= HeapFlatFactor*g.FromHeapMB }
+
+// Line is the growth as one line, with what restarts it; with heap
+// readings it says whether live data grew or RSS alone did.
 func (g Growth) Line() string {
-	return fmt.Sprintf("%s grew %.0f → %.0f MB since %s: %s", g.Name, g.FromMB, g.ToMB, g.Since.Local().Format("01-02 15:04"), restartCommand(g.Name))
+	heap := ""
+	switch {
+	case g.HeapFlat():
+		heap = fmt.Sprintf(", live heap %.0f → %.0f MB: fragmentation or the GC's heap goal, not live data", g.FromHeapMB, g.ToHeapMB)
+	case g.HasHeap():
+		heap = fmt.Sprintf(", live heap %.0f → %.0f MB: live data grew (a leak; a heap profile names its holder)", g.FromHeapMB, g.ToHeapMB)
+	}
+	return fmt.Sprintf("%s grew %.0f → %.0f MB since %s%s: %s", g.Name, g.FromMB, g.ToMB, g.Since.Local().Format("01-02 15:04"), heap, restartCommand(g.Name))
 }
 
 // restartCommand is how a grown process is restarted by hand.
@@ -342,7 +395,7 @@ func Grown(rs []MemReading, now time.Time) []Growth {
 			continue
 		}
 		if l.RSSMB > GrowthFactor*f.RSSMB && l.RSSMB >= GrowthFloorMB {
-			out = append(out, Growth{Name: l.Name, PID: l.PID, FromMB: f.RSSMB, ToMB: l.RSSMB, Since: f.At})
+			out = append(out, Growth{Name: l.Name, PID: l.PID, FromMB: f.RSSMB, ToMB: l.RSSMB, FromHeapMB: f.HeapMB, ToHeapMB: l.HeapMB, Since: f.At})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

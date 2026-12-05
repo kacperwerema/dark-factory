@@ -25,10 +25,10 @@ steps:
     title: The company page header at 390px fits the screen; its links are 44px tall
     proves: [AC1, AC2]
     setup:
-      - open: /p/{project}/company?classic=1
+      - open: /p/{project}/company
     checks:
       # On a phone the header is ‹, the title, the count and ☰; YOU is in the drawer.
-      - visible: [map.up, map.drawer, company.room.hq]
+      - visible: [map.up, map.drawer, floor.list]
       - size: { target: map.up, min_height: 44 }
       - size: { target: map.drawer, min_height: 44 }
       - size: { target: map.waiting, min_height: 44 }

@@ -1,0 +1,26 @@
+{
+  "command": "decisions --in-force sim/child",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].cited_by_closed": "number",
+    "[].cited_by_open": "array",
+    "[].cited_by_open[]": "string",
+    "[].date": "string",
+    "[].hard": "bool",
+    "[].how": "string",
+    "[].id": "string",
+    "[].issue_status": "string",
+    "[].line": "string",
+    "[].paths": "array",
+    "[].paths[]": "string",
+    "[].quote": "string",
+    "[].ref": "string",
+    "[].scope": "string",
+    "[].slug": "string",
+    "[].state": "string",
+    "[].system": "string",
+    "[].text": "string",
+    "[].why": "string"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "command": "evidence list cli/sample",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].modified": "string",
+    "[].name": "string",
+    "[].path": "string",
+    "[].size": "number",
+    "[].step": "string"
+  }
+}

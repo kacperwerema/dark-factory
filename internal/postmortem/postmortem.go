@@ -7,6 +7,7 @@
 package postmortem
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,15 +39,16 @@ var Places = []string{PlaceMemory, PlaceFile, PlaceSkill, PlaceWorkflow, PlaceNo
 // TheTest is the one question every action answers on its Differently: line.
 const TheTest = "would a fresh agent do something differently next session because of it?"
 
-// Shape is the format of one action, printed with every refusal.
-const Shape = `## Proposed actions
+// Shape is the format of one action, printed in the brief and with every
+// refusal. Its Text: line names the limit memory.CheckText holds a memory to.
+var Shape = fmt.Sprintf(`## Proposed actions
 
 - [ ] A1: <the action, one line>
   Differently: <what a fresh agent would do differently next session because of it>
   Place: memory <fact|convention|pitfall|howto|who> | file <repo path .md> | skill <name> | workflow | none <doc path#anchor that already says it>
-  Text: <the memory, or the text to add to the file or skill; for workflow, the change to try>
+  Text: <the memory, at most %d characters, or the text to add to the file or skill; for workflow, the change to try>
   Under: <optional: the file's heading to add it under; else the end>
-  At: <optional, memory only: the status it matters at; transition shows it to whoever enters that status>`
+  At: <optional, memory only: the status it matters at; transition shows it to whoever enters that status>`, memory.MaxText)
 
 // Action is one proposed action.
 type Action struct {
@@ -107,6 +109,7 @@ var (
 	looseRe   = regexp.MustCompile(`^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.*)$`)
 	fieldRe   = regexp.MustCompile(`^\s+(?:[-*]\s+)?([A-Za-z]+)\s*:\s*(.*)$`)
 	headingRe = regexp.MustCompile(`^#{1,4}\s+(.+?)\s*#*\s*$`)
+	fenceRe   = regexp.MustCompile("^(?:`{3,}|~{3,})")
 	skillRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 )
 
@@ -132,6 +135,42 @@ func SplitSections(body string) (map[string]string, []string) {
 		out[k] = strings.TrimSpace(v)
 	}
 	return out, order
+}
+
+// SectionText is the text under body's headings named name (any case), ok
+// false with no such heading. A section runs to the next heading of the
+// same or a higher level, so a sub-heading stays in it, and a fenced line
+// is never a heading.
+func SectionText(body, name string) (text string, ok bool) {
+	var b strings.Builder
+	fence := ""
+	level := 0 // of the heading the lines are under; 0 outside name
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		m := headingRe.FindStringSubmatch(line)
+		if f := fenceRe.FindString(strings.TrimSpace(line)); fence != "" {
+			if f == strings.TrimSpace(line) && strings.HasPrefix(f, fence) {
+				fence = ""
+			}
+			m = nil
+		} else if f != "" {
+			fence = f
+		}
+		if m != nil {
+			n := len(line) - len(strings.TrimLeft(line, "#"))
+			if strings.EqualFold(strings.TrimSpace(m[1]), name) {
+				level, ok = n, true
+				b.WriteString("\n")
+				continue
+			}
+			if n <= level {
+				level = 0
+			}
+		}
+		if level > 0 {
+			b.WriteString(line + "\n")
+		}
+	}
+	return strings.TrimSpace(b.String()), ok
 }
 
 // Actions parses the Proposed actions section of body. It reads what is
@@ -338,7 +377,9 @@ func (a Action) problems(root string, statuses []string) []string {
 			out = append(out, "Place: "+err.Error())
 		}
 		if strings.TrimSpace(a.Text) != "" {
-			if err := memory.CheckText(a.Text); err != nil {
+			// A secret is already reported above, for every place.
+			var se *memory.SecretError
+			if err := memory.CheckText(a.Text); err != nil && !errors.As(err, &se) {
 				out = append(out, "Text: "+err.Error())
 			}
 		}

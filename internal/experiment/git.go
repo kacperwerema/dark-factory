@@ -2,12 +2,14 @@ package experiment
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/gitdir"
 )
@@ -15,8 +17,14 @@ import (
 // Trailer is the commit trailer an adopted experiment's commits carry.
 const Trailer = "Experiment"
 
+// gitLimit bounds one git call: the viewer's experiment pages read the
+// trial branches with these on a request.
+const gitLimit = 30 * time.Second
+
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), gitLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -51,7 +59,9 @@ func Changed(repo, base, ref string) ([]string, error) {
 // FileAt is the content of repo-relative path at ref; nil, nil when ref has
 // no such file.
 func FileAt(repo, ref, path string) ([]byte, error) {
-	cmd := exec.Command("git", "-C", repo, "cat-file", "blob", ref+":"+path)
+	ctx, cancel := context.WithTimeout(context.Background(), gitLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "cat-file", "blob", ref+":"+path)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {

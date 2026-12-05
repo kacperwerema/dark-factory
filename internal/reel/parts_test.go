@@ -27,7 +27,7 @@ func partsStoryboard(f string) map[string]any {
 	hook["stamp"] = map[string]any{"text": "NO"}
 	sc[1].(map[string]any)["clips"] = []any{
 		map[string]any{"source": "app-recording", "path": "media/app.mp4"},
-		map[string]any{"source": "ai", "path": "media/ai.mp4", "ai_generated": true, "tool": "kling"},
+		map[string]any{"source": "ai", "path": "media/ai2.mp4", "ai_generated": true, "tool": "kling"},
 	}
 	return m
 }

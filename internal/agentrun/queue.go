@@ -27,6 +27,10 @@ type QueueItem struct {
 	// Cleared names each --merged blocker that no longer holds because its
 	// work is on main: "<slug> on main at abc1234".
 	Cleared []string `json:"cleared,omitempty"`
+	// Stands is where the item stands (StandsOpen, …); Live, for a started
+	// one, that its worker's session is live.
+	Stands string `json:"stands"`
+	Live   bool   `json:"live,omitempty"`
 }
 
 // QueueVerdict is what queue next says: the item that starts (Start,
@@ -35,6 +39,8 @@ type QueueVerdict struct {
 	autostart.Verdict
 	Item  *QueueItem  `json:"item,omitempty"`
 	Items []QueueItem `json:"items"`
+	// Counts is Items by where they stand.
+	Counts QueueCounts `json:"counts"`
 	// Refill: no active item is left, only "think up more".
 	Refill bool `json:"refill"`
 	// Standing: auto-start is on, so items without their own words start
@@ -176,6 +182,7 @@ func QueueEvaluate(in QueueInput) QueueVerdict {
 	}
 	isDone := func(slug string) (bool, bool) { return IssueShipped(in.Proj, in.Issues, slug) }
 	subs := Subscriptions()
+	stands := QueueStands(in.Proj, in.Issues)
 
 	var cands []autostart.Candidate
 	var open []int // index into out.Items per candidate
@@ -184,13 +191,20 @@ func QueueEvaluate(in QueueInput) QueueVerdict {
 		if qi.Words == "" && standing {
 			qi.Words, qi.How, qi.Standing = auto.Words, "auto-start: "+auto.How, true
 		}
+		qi.Stands = stands(it)
+		if qi.Stands == StandsStarted && qi.Slug != "" {
+			qi.Live = liveNow(in.Proj, tracker.AgentSessionName(qi.Slug))
+		}
 		qi.Hold, qi.Blocked = queueHold(in, &qi, bySlug, isDone, subs)
 		out.Items = append(out.Items, qi)
-		if it.State == queue.Open {
+		// An open item whose issue is missing stays a candidate, so the
+		// verdict's reason names its hold.
+		if qi.Stands == StandsOpen || (qi.Stands == StandsNoIssue && it.State == queue.Open) {
 			cands = append(cands, autostart.Candidate{Slug: it.Label(), Hold: qi.Hold})
 			open = append(open, len(out.Items)-1)
 		}
 	}
+	out.Counts = countQueue(out.Items)
 	out.Refill = len(out.Items) == 0
 
 	// The owner's pause (the Crew page) holds before anything else: not
@@ -286,11 +300,11 @@ func queueHold(in QueueInput, qi *QueueItem, bySlug map[string]*tracker.Issue, i
 	if wf.IsLastStatus(issue.Status) {
 		return "shipped (" + issue.Status + ")", false
 	}
-	if wf.IsSideStatus(issue.Status) {
+	if qi.Stands == StandsParked || wf.IsSideStatus(issue.Status) {
 		return "issue is " + issue.Status, false
 	}
 	if qi.State == queue.Started {
-		if liveNow(in.Proj, tracker.AgentSessionName(issue.Slug)) {
+		if qi.Live {
 			return "started, worker live", false
 		}
 		return "started, no live worker (re-dispatch by hand if it should go on)", false

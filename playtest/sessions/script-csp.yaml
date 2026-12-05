@@ -14,21 +14,21 @@ session_checks:
 
 steps:
   - id: TP2
-    title: Board, sidebar and issue page buttons work with no CSP violation
+    title: Crate store, sidebar and station buttons work with no CSP violation
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/graph
     act:
-      - type: { target: board.search, text: csv }
+      - click: nav.theme.light
       - click: nav.create
-      - wait_for: create.modal
-      - open: /p/{project}/issue/ui/dark-mode-toggle?classic=1
-      - click: detail.title
-      - wait_for: detail.title.input
-      - type: { target: detail.label.input, text: csp-check }
-      - key: Enter
-      - wait_for: { text_contains: { target: detail.labels, text: csp-check } }
+      - wait_for: issues.create
+      - open: /p/{project}/issue/ui/dark-mode-toggle
+      - type: { target: station.field.label_input, text: csp-check, enter: true }
+      - wait_for: { text_contains: { target: station.field.labels, text: csp-check }, ms: 6000 }
+      - click: station.menu
+      - click: station.rename
+      - wait_for: { visible: station.rename.input }
     checks:
-      - visible: detail.title.input
-      - text_contains: { target: detail.labels, text: csp-check }
-      - http: { path: "/p/{project}/board?classic=1", contains: "nonce=\"" }
-      - http: { path: "/p/{project}/board?classic=1", contains: "/static/events.js" }
+      - visible: station.rename.input
+      - text_contains: { target: station.field.labels, text: csp-check }
+      - http: { path: "/p/{project}/graph", contains: "nonce=\"" }
+      - http: { path: "/p/{project}/graph", contains: "/static/events.js" }

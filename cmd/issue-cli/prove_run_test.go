@@ -86,6 +86,48 @@ func TestProveRunPostsTheTestsCommentWhenAllPass(t *testing.T) {
 	}
 }
 
+// An untracked scratch test outside every package the run tests can't change
+// it, so prove --run runs and names it as ignored; one inside a tested package
+// is refused by name, marked untracked.
+func TestProveRunIgnoresAnUntrackedScratchTestElsewhere(t *testing.T) {
+	proj, issuePath, worktree := makeRunFixture(t)
+	calls := stubGoTest(t, `{"Action":"run","Package":"sample","Test":"TestCount"}
+{"Action":"pass","Package":"sample","Test":"TestCount"}
+`)
+	if err := os.MkdirAll(filepath.Join(worktree, "scratch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "scratch", "try_test.go"), []byte("package scratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample", "--run"}); err != nil {
+		t.Fatalf("prove --run with a scratch test elsewhere: %v\n%s", err, stdout.String())
+	}
+	if len(*calls) != 1 || (*calls)[0] != "test -json -run ^(TestCount)$ ." {
+		t.Errorf("go calls = %q, want one go test -run ^(TestCount)$ .", *calls)
+	}
+	assertContains(t, stdout.String(), "– ignored untracked scratch/try_test.go: no package this run tests holds it")
+	if comments, _ := tracker.LoadComments(issuePath); len(comments) != 1 {
+		t.Errorf("comments = %+v, want the tests: comment", comments)
+	}
+
+	if err := os.WriteFile(filepath.Join(worktree, "try_test.go"), []byte("package sample\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "count.go"), []byte("package sample\n\nfunc Count() int { return 3 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, _, _ = newTestContext(proj, false)
+	err := runProve(ctx, []string{"cli/sample", "--run"})
+	if err == nil || !strings.Contains(err.Error(), "uncommitted code in the worktree (count.go; untracked: try_test.go): commit it, or move the untracked files out of the worktree") {
+		t.Errorf("prove --run with a scratch test in the tested package = %v, want it named as untracked", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "scratch/try_test.go") {
+		t.Errorf("refusal %q names the ignored scratch test", err)
+	}
+}
+
 func TestProveRunPostsNothingWhenATestFails(t *testing.T) {
 	proj, issuePath, _ := makeRunFixture(t)
 	stubGoTest(t, `{"Action":"run","Package":"sample","Test":"TestCount"}
@@ -118,6 +160,10 @@ func TestProveRunRefusals(t *testing.T) {
 	}{
 		{[]string{"cli/sample", "AC1", "--run"}, "use it alone"},
 		{[]string{"cli/sample", "--run", "--value", "x"}, "use it alone"},
+		{[]string{"cli/sample", "AC1", "--run", "--test", "TestCount", "--value", "x"}, "use it alone"},
+		{[]string{"cli/sample", "AC1", "--run", "--test", "TestCount", "--clear"}, "use it alone"},
+		{[]string{"cli/sample", "--run", "--test", "TestCount"}, "name the criterion"},
+		{[]string{"cli/sample", "AC9", "--run", "--test", "TestCount"}, "AC9 is not an acceptance criterion"},
 	} {
 		ctx, _, _ := newTestContext(proj, false)
 		if err := runProve(ctx, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -252,5 +298,37 @@ func TestProveRunStillBlocksOnTheNewestTrailersMissingTest(t *testing.T) {
 	assertContains(t, stdout.String(), "✗ TestCountTypo — not found")
 	if comments, _ := tracker.LoadComments(issuePath); len(comments) != 0 {
 		t.Errorf("comments = %+v, want none", comments)
+	}
+}
+
+// prove <AC-id> --test X --run links the test, then runs every test link;
+// when the run is refused the link stays, and the error says so.
+func TestProveTestWithRunLinksThenRuns(t *testing.T) {
+	proj, issuePath, worktree := makeRunFixture(t)
+	calls := stubGoTest(t, `{"Action":"run","Package":"sample","Test":"TestCount"}
+{"Action":"pass","Package":"sample","Test":"TestCount"}
+`)
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample", "AC1", "--test", "TestCount", "--run"}); err != nil {
+		t.Fatalf("prove AC1 --test --run: %v\n%s", err, stdout.String())
+	}
+	if len(*calls) != 1 {
+		t.Errorf("go calls = %q, want one", *calls)
+	}
+	store, err := tracker.LoadData(issuePath)
+	if err != nil || len(store.Proofs["AC1"]) != 1 || store.Proofs["AC1"][0].Ref != "TestCount" {
+		t.Errorf("proofs = %+v, %v; want AC1's link to TestCount", store.Proofs, err)
+	}
+	assertContains(t, stdout.String(), "✓ Posted to cli/sample: tests: prove --run at ")
+
+	if err := os.WriteFile(filepath.Join(worktree, "count.go"), []byte("package sample\n\nfunc Count() int { return 3 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = runProve(ctx, []string{"cli/sample", "AC1", "--test", "TestOther", "--run"})
+	if err == nil || !strings.Contains(err.Error(), "uncommitted code in the worktree") || !strings.Contains(err.Error(), "The --test links on AC1 are saved: issue-cli prove cli/sample --run runs them.") {
+		t.Errorf("refused run = %v, want the refusal and the saved links", err)
+	}
+	if store, _ = tracker.LoadData(issuePath); len(store.Proofs["AC1"]) != 2 {
+		t.Errorf("proofs after a refused run = %+v, want both links", store.Proofs)
 	}
 }

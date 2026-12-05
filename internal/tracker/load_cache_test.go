@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -381,5 +382,33 @@ func TestStatsOfFollowsTheSidecar(t *testing.T) {
 	}
 	if got, _ := StatsOf(issue); got.Transitions[0].To != "shipping" {
 		t.Fatalf("after a second save: %+v", got)
+	}
+}
+
+// Prune drops only the files under its folder that the walk didn't see.
+func TestFileCachePruneDropsUnseenFilesUnderDir(t *testing.T) {
+	dir := t.TempDir()
+	var c FileCache[string]
+	paths := []string{
+		filepath.Join(dir, "a", "kept.md"),
+		filepath.Join(dir, "a", "gone.md"),
+		filepath.Join(dir, "a", "sub", "gone.md"),
+		filepath.Join(dir, "ab", "other.md"), // a sibling folder sharing the prefix
+	}
+	for _, p := range paths {
+		writeSettled(t, p, p)
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Get(p, info, func() (string, error) { return p, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.Prune(filepath.Join(dir, "a"), map[string]bool{paths[0]: true})
+	var left []string
+	c.Each(func(p, _ string) { left = append(left, p) })
+	if len(left) != 2 || !slices.Contains(left, paths[0]) || !slices.Contains(left, paths[3]) {
+		t.Errorf("after Prune the cache holds %v, want %s and %s", left, paths[0], paths[3])
 	}
 }

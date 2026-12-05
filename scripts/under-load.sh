@@ -2,32 +2,42 @@
 # under-load.sh: run a command beside a synthetic CPU and memory hog, the way
 # CI runs while several workers run `make validate` on the same machine.
 #
-#   scripts/under-load.sh [-c CPU_HOGS] [-m MEM_MB] [-x MAX_PCT] -- <command...>
+#   scripts/under-load.sh [-c CPU_HOGS] [-m MEM_MB] [-x MAX_PCT] [-l MAX_LOAD] -- <command...>
 #
 # -c  busy loops to start (default: the core count)
 # -m  memory the hog holds, in MB (default 2048)
 # -x  stop everything once mem-guard reports this much used (default 70)
+# -l  load cap on the 1-minute load average (default: 4x the core count)
 #
-# It refuses to start when `mem-guard check` says BLOCKED, and it only ever
+# It refuses to start when `mem-guard check` says BLOCKED, or when the load now
+# plus the busy loops would be past -l. Once the load reaches -l during the run
+# it stops its hogs and lets the command finish without them. It only ever
 # kills the hogs it started itself (and the command, if memory gets past -x).
-# Exit status is the command's; 3 when it was stopped for memory.
+# Exit status is the command's, also when its hogs were stopped for load (the
+# last line says so); 3 when it was stopped or refused for memory, 4 when it
+# was refused for load, so the command never ran.
+#
+# It cannot bring back a wait in macOS's first-exec check: scripts/fresh-queue.sh.
 set -u
 
-cpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc)
+cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc)
+cpu=$cores
 mem_mb=2048
 max_pct=70
-while getopts c:m:x: opt; do
+max_load=$((cores * 4))
+while getopts c:m:x:l: opt; do
 	case $opt in
 	c) cpu=$OPTARG ;;
 	m) mem_mb=$OPTARG ;;
 	x) max_pct=$OPTARG ;;
+	l) max_load=$OPTARG ;;
 	*) exit 2 ;;
 	esac
 done
 shift $((OPTIND - 1))
 [ "${1:-}" = "--" ] && shift
 if [ $# -eq 0 ]; then
-	echo "usage: $0 [-c cpu] [-m mb] [-x pct] -- <command...>" >&2
+	echo "usage: $0 [-c cpu] [-m mb] [-x pct] [-l load] -- <command...>" >&2
 	exit 2
 fi
 
@@ -44,6 +54,19 @@ if command -v mem-guard >/dev/null 2>&1; then
 else
 	echo "under-load: no mem-guard on PATH; memory is not watched" >&2
 	guard=0
+fi
+
+# The 1-minute load average; empty when uptime has none.
+load_now() {
+	LC_ALL=C uptime 2>/dev/null | sed -n 's/.*load averages\{0,1\}: *\([0-9][0-9.]*\).*/\1/p'
+}
+
+load=$(load_now)
+if [ -z "$load" ]; then
+	echo "under-load: no load average from uptime; load is not watched" >&2
+elif awk -v l="$load" -v c="$cpu" -v m="$max_load" 'BEGIN { exit !(l + c > m + 0) }'; then
+	echo "under-load: load $load plus $cpu busy loops is past the load cap $max_load (-l); not starting" >&2
+	exit 4
 fi
 
 hogs=""
@@ -69,7 +92,7 @@ if [ "$mem_mb" -gt 0 ]; then
 	perl -e '$x = "a" x ($ARGV[0] * 1024 * 1024); sleep 86400' "$mem_mb" &
 	hogs="$hogs $!"
 fi
-echo "under-load: $cpu busy loops, ${mem_mb} MB held, stop at ${max_pct}% (pids$hogs)" >&2
+echo "under-load: $cpu busy loops, ${mem_mb} MB held, stop at ${max_pct}% or load $max_load (pids$hogs)" >&2
 
 # A non-interactive sh starts a background job with SIGINT and SIGQUIT
 # ignored, and a child cannot trap a signal ignored on entry: perl puts them
@@ -78,6 +101,7 @@ echo "under-load: $cpu busy loops, ${mem_mb} MB held, stop at ${max_pct}% (pids$
 perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or do { print STDERR "under-load: $ARGV[0]: $!\n"; exit 127 }' -- "$@" &
 cmd_pid=$!
 over=0
+capped=0
 while kill -0 "$cmd_pid" 2>/dev/null; do
 	if [ "$guard" = 1 ]; then
 		pct=$(used_pct)
@@ -89,10 +113,21 @@ while kill -0 "$cmd_pid" 2>/dev/null; do
 			break
 		fi
 	fi
+	if [ "$capped" = 0 ]; then
+		load=$(load_now)
+		if [ -n "$load" ] && awk -v l="$load" -v m="$max_load" 'BEGIN { exit !(l + 0 >= m + 0) }'; then
+			echo "under-load: load $load is at the load cap $max_load (-l); hogs stopped, the command goes on without them" >&2
+			stop_hogs
+			capped=1
+		fi
+	fi
 	sleep 2
 done
 wait "$cmd_pid"
 status=$?
 stop_hogs
 [ "$over" = 1 ] && exit 3
+if [ "$capped" = 1 ]; then
+	echo "under-load: the command exited $status, its hogs were stopped at the load cap" >&2
+fi
 exit "$status"

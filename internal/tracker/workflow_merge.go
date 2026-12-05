@@ -95,6 +95,7 @@ func (w *WorkflowConfig) Clone() *WorkflowConfig {
 		// belong to the config that validated.
 		DeferOwnerProof:    w.DeferOwnerProof,
 		KeepOwnAssignee:    w.KeepOwnAssignee,
+		ClaimAs:            w.ClaimAs,
 		CheckHold:          w.CheckHold,
 		CheckDone:          w.CheckDone,
 		DeferDecisionHolds: w.DeferDecisionHolds,

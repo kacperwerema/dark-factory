@@ -1,6 +1,11 @@
 package reel
 
-import "fmt"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+)
 
 // The default frame, 9:16: a plan with no format is in it.
 const (
@@ -85,9 +90,32 @@ type QABounds struct {
 	LUFS         *float64  `json:"lufs,omitempty"`
 	LUFSSlack    *float64  `json:"lufs_slack,omitempty"`
 	BlackSeconds *float64  `json:"black_seconds,omitempty"`
+	StillSeconds *float64  `json:"still_seconds,omitempty"`
 	CueSlack     *float64  `json:"cue_slack_seconds,omitempty"`
 	SpeechSlack  *float64  `json:"speech_slack_seconds,omitempty"`
 	SafeZone     *SafeZone `json:"safe_zone,omitempty"`
+	// The owner's reel rules (voice-pace, frozen-frames, repeated-shot,
+	// ending, ai-label): see Bounds.
+	PaceMin          *float64   `json:"pace_min_wps,omitempty"`
+	PaceMax          *float64   `json:"pace_max_wps,omitempty"`
+	PaceStep         *float64   `json:"pace_step_wps,omitempty"`
+	StillNoise       *float64   `json:"still_noise,omitempty"`
+	StillEnd         *bool      `json:"still_end,omitempty"`
+	RepeatDifference *float64   `json:"repeat_difference,omitempty"`
+	EndTail          *float64   `json:"end_tail_seconds,omitempty"`
+	EndText          *bool      `json:"end_text,omitempty"`
+	FadeDrop         *float64   `json:"fade_drop_lu,omitempty"`
+	AILabel          *bool      `json:"ai_label,omitempty"`
+	AIWatermark      *Watermark `json:"ai_watermark,omitempty"`
+}
+
+// Watermark is where an AI video tool puts its watermark on its clips, as
+// fractions (0 to 1) of the clip's own frame.
+type Watermark struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
 }
 
 // SafeZone is the margins, in pixels on the reel's frame, that the
@@ -101,16 +129,43 @@ type SafeZone struct {
 
 // Bounds are the QA bounds in force and where each came from.
 type Bounds struct {
-	MinSeconds   float64           `json:"min_seconds"`
-	MaxSeconds   float64           `json:"max_seconds"`
-	PlanSlack    float64           `json:"plan_slack_seconds"`
-	LUFS         float64           `json:"lufs"`
-	LUFSSlack    float64           `json:"lufs_slack"`
-	BlackSeconds float64           `json:"black_seconds"`
-	CueSlack     float64           `json:"cue_slack_seconds"`
-	SpeechSlack  float64           `json:"speech_slack_seconds"`
-	SafeZone     SafeZone          `json:"safe_zone"`
-	From         map[string]string `json:"from"`
+	MinSeconds   float64  `json:"min_seconds"`
+	MaxSeconds   float64  `json:"max_seconds"`
+	PlanSlack    float64  `json:"plan_slack_seconds"`
+	LUFS         float64  `json:"lufs"`
+	LUFSSlack    float64  `json:"lufs_slack"`
+	BlackSeconds float64  `json:"black_seconds"`
+	StillSeconds float64  `json:"still_seconds"`
+	CueSlack     float64  `json:"cue_slack_seconds"`
+	SpeechSlack  float64  `json:"speech_slack_seconds"`
+	SafeZone     SafeZone `json:"safe_zone"`
+	// PaceMin and PaceMax are the words per second a narrated scene keeps
+	// to; PaceStep the most two neighbouring narrated scenes may differ (0:
+	// no step check).
+	PaceMin  float64 `json:"pace_min_wps"`
+	PaceMax  float64 `json:"pace_max_wps"`
+	PaceStep float64 `json:"pace_step_wps"`
+	// StillNoise is freezedetect's noise: how much two frames may differ
+	// (0 to 1) and still count as the same. StillEnd lets the last scene
+	// stand still as a card (the cta, a scene with no clips, an image);
+	// false holds all of it to still_seconds: it moves to the end.
+	StillNoise float64 `json:"still_noise"`
+	StillEnd   bool    `json:"still_end"`
+	// RepeatDifference is how close (mean pixel difference, 0 to 1) two
+	// clips' sampled frames may be before they count as the same shot;
+	// below 0: no frame comparison.
+	RepeatDifference float64 `json:"repeat_difference"`
+	// EndTail is the least time after the last word; EndText asks for the
+	// last scene's own on-screen text; FadeDrop is how far (LU) the sound
+	// falls at the end of a reel with music (0: no fade check).
+	EndTail  float64 `json:"end_tail_seconds"`
+	EndText  bool    `json:"end_text"`
+	FadeDrop float64 `json:"fade_drop_lu"`
+	// AILabel asks every reel for the label; without it only a reel with
+	// an AI clip. AIWatermark is where the AI clips' watermark sits.
+	AILabel     bool              `json:"ai_label"`
+	AIWatermark Watermark         `json:"ai_watermark"`
+	From        map[string]string `json:"from"`
 }
 
 // DefaultSafeZone is the union of what Instagram Reels and TikTok cover on
@@ -125,8 +180,13 @@ func DefaultBounds() Bounds { return DefaultBoundsFor(Formats[0]) }
 func DefaultBoundsFor(f Format) Bounds {
 	b := Bounds{
 		MinSeconds: 5, MaxSeconds: 90, PlanSlack: 0.5,
-		LUFS: -14, LUFSSlack: 2, BlackSeconds: 0.2,
+		LUFS: -14, LUFSSlack: 2, BlackSeconds: 0.2, StillSeconds: 2,
 		CueSlack: 0.15, SpeechSlack: 0.25, SafeZone: f.SafeZone,
+		PaceMin: 1, PaceMax: 6, PaceStep: 0,
+		StillNoise: freezeNoise, StillEnd: true,
+		RepeatDifference: 0.03,
+		EndTail:          0.3, EndText: false, FadeDrop: 10,
+		AILabel: false, AIWatermark: KlingWatermark,
 		From: map[string]string{},
 	}
 	for _, k := range boundKeys {
@@ -135,7 +195,11 @@ func DefaultBoundsFor(f Format) Bounds {
 	return b
 }
 
-var boundKeys = []string{"min_seconds", "max_seconds", "plan_slack_seconds", "lufs", "lufs_slack", "black_seconds", "cue_slack_seconds", "speech_slack_seconds", "safe_zone"}
+// KlingWatermark is where Kling puts its watermark: the bottom right.
+var KlingWatermark = Watermark{X: 0.7, Y: 0.88, W: 0.3, H: 0.12}
+
+var boundKeys = []string{"min_seconds", "max_seconds", "plan_slack_seconds", "lufs", "lufs_slack", "black_seconds", "still_seconds", "cue_slack_seconds", "speech_slack_seconds", "safe_zone",
+	"pace_min_wps", "pace_max_wps", "pace_step_wps", "still_noise", "still_end", "repeat_difference", "end_tail_seconds", "end_text", "fade_drop_lu", "ai_label", "ai_watermark"}
 
 // Apply lays overrides from src (e.g. "reel.json", "storyboard") over b.
 func (b *Bounds) Apply(o *QABounds, src string) {
@@ -154,11 +218,32 @@ func (b *Bounds) Apply(o *QABounds, src string) {
 	set(&b.LUFS, o.LUFS, "lufs")
 	set(&b.LUFSSlack, o.LUFSSlack, "lufs_slack")
 	set(&b.BlackSeconds, o.BlackSeconds, "black_seconds")
+	set(&b.StillSeconds, o.StillSeconds, "still_seconds")
 	set(&b.CueSlack, o.CueSlack, "cue_slack_seconds")
 	set(&b.SpeechSlack, o.SpeechSlack, "speech_slack_seconds")
 	if o.SafeZone != nil {
 		b.SafeZone = *o.SafeZone
 		b.From["safe_zone"] = src
+	}
+	set(&b.PaceMin, o.PaceMin, "pace_min_wps")
+	set(&b.PaceMax, o.PaceMax, "pace_max_wps")
+	set(&b.PaceStep, o.PaceStep, "pace_step_wps")
+	set(&b.StillNoise, o.StillNoise, "still_noise")
+	set(&b.RepeatDifference, o.RepeatDifference, "repeat_difference")
+	set(&b.EndTail, o.EndTail, "end_tail_seconds")
+	set(&b.FadeDrop, o.FadeDrop, "fade_drop_lu")
+	flag := func(dst *bool, v *bool, key string) {
+		if v != nil {
+			*dst = *v
+			b.From[key] = src
+		}
+	}
+	flag(&b.StillEnd, o.StillEnd, "still_end")
+	flag(&b.EndText, o.EndText, "end_text")
+	flag(&b.AILabel, o.AILabel, "ai_label")
+	if o.AIWatermark != nil {
+		b.AIWatermark = *o.AIWatermark
+		b.From["ai_watermark"] = src
 	}
 }
 
@@ -168,10 +253,26 @@ func (o *QABounds) problems(at string, f Format) []Problem {
 	for _, f := range []struct {
 		key string
 		v   *float64
-	}{{"min_seconds", o.MinSeconds}, {"max_seconds", o.MaxSeconds}, {"plan_slack_seconds", o.PlanSlack}, {"lufs_slack", o.LUFSSlack}, {"black_seconds", o.BlackSeconds}, {"cue_slack_seconds", o.CueSlack}, {"speech_slack_seconds", o.SpeechSlack}} {
+	}{{"min_seconds", o.MinSeconds}, {"max_seconds", o.MaxSeconds}, {"plan_slack_seconds", o.PlanSlack}, {"lufs_slack", o.LUFSSlack}, {"black_seconds", o.BlackSeconds}, {"cue_slack_seconds", o.CueSlack}, {"speech_slack_seconds", o.SpeechSlack},
+		{"pace_min_wps", o.PaceMin}, {"pace_max_wps", o.PaceMax}, {"pace_step_wps", o.PaceStep}, {"end_tail_seconds", o.EndTail}, {"fade_drop_lu", o.FadeDrop}} {
 		if f.v != nil && *f.v < 0 {
 			ps = append(ps, Problem{at + "." + f.key, fmt.Sprintf("want 0 or above, got %g", *f.v)})
 		}
+	}
+	if v := o.StillSeconds; v != nil && *v <= 0 {
+		ps = append(ps, Problem{at + ".still_seconds", fmt.Sprintf("want seconds above 0, got %g: every frame stands still that long", *v)})
+	}
+	if v := o.StillNoise; v != nil && (*v <= 0 || *v >= 1) {
+		ps = append(ps, Problem{at + ".still_noise", fmt.Sprintf("want a fraction between 0 and 1 (ffmpeg's freezedetect n), got %g", *v)})
+	}
+	if v := o.RepeatDifference; v != nil && *v >= 1 {
+		ps = append(ps, Problem{at + ".repeat_difference", fmt.Sprintf("want a fraction below 1 (below 0: no frame comparison), got %g: every two shots would match", *v)})
+	}
+	if o.PaceMin != nil && o.PaceMax != nil && *o.PaceMax < *o.PaceMin {
+		ps = append(ps, Problem{at + ".pace_max_wps", "below pace_min_wps"})
+	}
+	if w := o.AIWatermark; w != nil && (w.X < 0 || w.Y < 0 || w.W <= 0 || w.H <= 0 || w.X+w.W > 1.0001 || w.Y+w.H > 1.0001) {
+		ps = append(ps, Problem{at + ".ai_watermark", "x, y, w, h are fractions of the clip's frame: the box inside 0 to 1"})
 	}
 	if o.MinSeconds != nil && o.MaxSeconds != nil && *o.MaxSeconds < *o.MinSeconds {
 		ps = append(ps, Problem{at + ".max_seconds", "below min_seconds"})
@@ -181,3 +282,26 @@ func (o *QABounds) problems(at string, f Format) []Problem {
 	}
 	return ps
 }
+
+// ProjectQAFile is a project's own QA bounds, the same fields as a qa:
+// block, laid over the kit's defaults before a template's reel.json qa:
+// and a storyboard's qa:. Its path is from the project's root.
+const ProjectQAFile = "reels/qa.json"
+
+// LoadQABounds reads a project's QA bounds file; unknown fields are refused.
+func LoadQABounds(path string) (*QABounds, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var o QABounds
+	if err := dec.Decode(&o); err != nil {
+		return nil, fmt.Errorf("%s: %w (the fields are a storyboard's qa: ones, docs/reels.md#qa)", path, err)
+	}
+	return &o, nil
+}
+
+// Problems checks the bounds against the frame f, each path under at.
+func (o *QABounds) Problems(at string, f Format) []Problem { return o.problems(at, f) }

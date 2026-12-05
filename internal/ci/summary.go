@@ -17,6 +17,11 @@ import (
 //	main red since def5678: make validate: TestA, TestB
 //	main: CI can't run: <reason> — issue-cli ci reset
 //
+// A verdict reached after a timing re-run (a red whose only failures were
+// timing checks, run once more) says so: "· timing re-run: TestA"; a green
+// reached by re-running a red test step's failing tests names them: "·
+// flaky: TestA (green on re-run)".
+//
 // A live run is appended: "· running at abc1234 (3m)".
 func OneLine(st *State, lock *Lock, alive bool, branch string, now time.Time) string {
 	if st != nil && st.Branch != "" {
@@ -39,7 +44,15 @@ func OneLine(st *State, lock *Lock, alive bool, branch string, now time.Time) st
 	default:
 		line = fmt.Sprintf("%s: CI can't run: %s — issue-cli ci reset", branch, firstLine(st.Error))
 	}
-	if lock != nil && alive {
+	if st != nil && len(st.TimingRerun) > 0 && (st.State == Green || st.State == Red) {
+		line += " · timing re-run: " + FailureList(st.TimingRerun)
+	}
+	if st != nil && len(st.Flaky) > 0 && st.State == Green {
+		line += " · flaky: " + FlakyText(st.Flaky)
+	}
+	if lock != nil && alive && lock.Tier == ReleaseTier {
+		line += fmt.Sprintf(" · a release check is running (%s): CI waits for it", Ago(now.Sub(lock.Started)))
+	} else if lock != nil && alive {
 		line += fmt.Sprintf(" · running at %s (%s)", gitdir.ShortSHA(lock.Sha), Ago(now.Sub(lock.Started)))
 	}
 	return line
@@ -202,4 +215,37 @@ func SlowestStepLine(runs []Run) string {
 
 func seconds(ms int64) string {
 	return fmt.Sprintf("%ds", (ms+500)/1000)
+}
+
+// TierTimesLine is how long each of a tier's own commands took in its
+// newest run among runs (newest first), so a slow-tier command's cost shows
+// in ci status:
+//
+//	tier slow at abc1234 took: make test TEST_CACHE=0 SLOW_TESTS=1 CI_RESULTS_DIR= 610s, make race 140s
+//
+// The default tier's commands the run also ran are left out (SlowestStepLine
+// times those); a command that did not run says so. "" when tier has no run
+// in runs or the run timed none of its own commands.
+func TierTimesLine(tier string, runs []Run) string {
+	for _, r := range runs {
+		if r.Tier != tier {
+			continue
+		}
+		var parts []string
+		for _, c := range r.Commands {
+			if c.Tier != tier {
+				continue
+			}
+			if c.Skipped != "" {
+				parts = append(parts, c.Cmd+" skipped")
+				continue
+			}
+			parts = append(parts, c.Cmd+" "+seconds(c.DurationMS))
+		}
+		if len(parts) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("tier %s at %s took: %s", tier, gitdir.ShortSHA(r.Sha), strings.Join(parts, ", "))
+	}
+	return ""
 }

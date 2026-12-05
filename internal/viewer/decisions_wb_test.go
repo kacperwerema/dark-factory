@@ -27,7 +27,6 @@ func TestDecisionsLogPage(t *testing.T) {
 		`<link rel="stylesheet" href="/static/workshop.css">`,
 		`href="/p/wb/company"`, `aria-current="page"><i class="wb-crumb-sq" style="background:#3D7BF7"></i>Product hall</span>`,
 		`<h1 class="wb-h1 wb-h1--big" data-testid="wb.title">Decisions log</h1>`,
-		`href="/p/wb/decisions?classic=1" data-testid="decisions.classic">Classic view</a>`,
 		`<div class="wb-statbig-num">5</div><div class="wb-statbig-label">decisions · 3 active</div>`,
 		`wb-summary wb-summary--warn" data-testid="summary.decisions">`, `1 superseded · 1 stale citations`,
 		`data-testid="search.decisions"`, `data-testid="filter.who_all">All</a>`,
@@ -136,24 +135,6 @@ func TestDecisionsLogFilters(t *testing.T) {
 	assertContains(t, html, `data-testid="decisions.nomatch"`, `href="/p/wb/decisions" data-testid="decisions.nomatch.clear"`)
 }
 
-func TestDecisionsLogClassicAndEmpty(t *testing.T) {
-	proj := setupDecisionsProject(t)
-	withMockTmuxSessions(t, nil)
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-	_, html := getBody(t, ts.URL+"/p/wb/decisions?classic=1")
-	assertContains(t, html, `data-testid="decisions.table"`, `href="/p/wb/decisions" data-testid="decisions.new_view">New view</a>`)
-
-	f := setupWorkbenchProject(t, time.Now())
-	ts2 := newTestServer(t, []tracker.Project{f.proj})
-	defer ts2.Close()
-	_, html = getBody(t, ts2.URL+"/p/wb/decisions")
-	assertContains(t, html, `data-testid="decisions.empty"`, "No decisions recorded yet", `<div class="wb-statbig-num">0</div>`, "No decision sits in an issue with a system yet.", `<span>Cited by other issues</span><b>none yet</b>`)
-	if strings.Contains(html, `data-testid="search.decisions"`) || strings.Contains(html, `summary.decisions`) {
-		t.Error("an empty log shows search or a summary")
-	}
-}
-
 func TestDecisionsComponentsStandAlone(t *testing.T) {
 	srv, err := NewServer(nil)
 	if err != nil {
@@ -249,5 +230,17 @@ func TestDecisionsLogStatePillsAndReplacedDate(t *testing.T) {
 		if p.Key == "clear_state" {
 			t.Error("a known state gets a second remove pill")
 		}
+	}
+}
+
+func TestDecisionsLogEmpty(t *testing.T) {
+	f := setupWorkbenchProject(t, time.Now())
+	withMockTmuxSessions(t, nil)
+	ts := newTestServer(t, []tracker.Project{f.proj})
+	defer ts.Close()
+	_, html := getBody(t, ts.URL+"/p/wb/decisions")
+	assertContains(t, html, `data-testid="decisions.empty"`, "No decisions recorded yet", `<div class="wb-statbig-num">0</div>`, "No decision sits in an issue with a system yet.", `<span>Cited by other issues</span><b>none yet</b>`)
+	if strings.Contains(html, `data-testid="search.decisions"`) || strings.Contains(html, `summary.decisions`) {
+		t.Error("an empty log shows search or a summary")
 	}
 }

@@ -25,6 +25,14 @@ A new body that lacks a ### heading or a checkbox the old section had is
 still written, with a warning naming each dropped heading, and each dropped
 box by its old id and text with the check-add line that puts one back
 (a later transition --check <id> would name a box that is gone).
+Under ## Test Plan the workflow's own boxes keep their ids: a new body that
+drops one or gives it another id is refused with the ids, nothing written.
+
+A section that is in the issue twice is refused (--force takes the first copy
+only). --drop-copies keeps the first and deletes the others of its level under
+the same heading, naming each; with a body the kept one gets it:
+  issue-cli replace <slug> --section "Design" --drop-copies
+  issue-cli replace <slug> --section "Design" --drop-copies --body-file design.md
 
 One line, by number or by a regexp that matches exactly one line:
   issue-cli replace <slug> --section "Design" --line 3 --text "new line"
@@ -56,6 +64,7 @@ func runReplace(ctx *Context, args []string) error {
 	forceFlag := fs.Bool("force", false, "force replace even when section is absent")
 	lineFlag := fs.Int("line", 0, "replace only this line of the section (1-based)")
 	matchFlag := fs.String("match", "", "replace only the one line this regexp matches")
+	dropCopiesFlag := fs.Bool("drop-copies", false, "keep the first copy of a doubled section and delete the others")
 	if err := parseFlags(ctx, fs, rest); err != nil {
 		return err
 	}
@@ -73,11 +82,15 @@ func runReplace(ctx *Context, args []string) error {
 	if strings.TrimSpace(section) == "" {
 		return fmt.Errorf("replace requires --section\n\nExample:\n  issue-cli replace %s --section \"Design\" --body \"updated approach\"", slug)
 	}
-	if text == "" {
+	lineSet, matchSet := flagWasSet(fs, "line"), flagWasSet(fs, "match")
+	if *dropCopiesFlag && (lineSet || matchSet || force) {
+		return &usageError{msg: "replace --drop-copies takes no --line, --match or --force: it keeps the first copy of a section and deletes the others"}
+	}
+	keepText := *dropCopiesFlag && !inlineSet && !flagWasSet(fs, "body-file")
+	if text == "" && !keepText {
 		return fmt.Errorf("replace requires --body or --body-file\n\nExamples:\n  issue-cli replace %s --section \"Design\" --body \"updated approach\"\n  issue-cli replace %s --section \"Design\" --body-file design.md", slug, slug)
 	}
 
-	lineSet, matchSet := flagWasSet(fs, "line"), flagWasSet(fs, "match")
 	if lineSet || matchSet {
 		return replaceLine(ctx, slug, section, text, *lineFlag, *matchFlag, lineSet, matchSet)
 	}
@@ -88,20 +101,38 @@ func runReplace(ctx *Context, args []string) error {
 	}
 
 	guard := ownerTickGuard(ctx, issue)
-	var dropped []string
-	var droppedBoxes []tracker.CheckboxItem
+	var dropped, droppedCopies []string
+	var droppedBoxes, addedBoxes []tracker.CheckboxItem
 	var testPlanShort bool
 	var before, after string
 	_, _, err = tracker.UpdateIssueBody(issue.FilePath, func(body string) (string, bool, error) {
 		old, _ := tracker.SectionText(body, section)
-		next, ok, err := tracker.ReplaceIssueBodySection(body, section, text, force)
+		var next string
+		var ok bool
+		var err error
+		if *dropCopiesFlag {
+			newText := &text
+			if keepText {
+				newText = nil
+			}
+			next, droppedCopies, err = tracker.DropSectionCopies(body, section, newText)
+			ok = err == nil
+		} else {
+			next, ok, err = tracker.ReplaceIssueBodySection(body, section, text, force)
+		}
 		before, after = body, next
 		if err == nil && ok {
 			err = guard(body, next)
 		}
-		dropped = droppedSubheadings(old, text)
+		if err == nil && ok && !keepText {
+			err = keepTestPlanBoxes(ctx, issue, section, body, next)
+		}
+		if !keepText {
+			dropped = droppedSubheadings(old, text)
+		}
 		if err == nil && ok {
 			droppedBoxes = droppedCheckboxes(body, next, section)
+			addedBoxes = droppedCheckboxes(next, body, section)
 		}
 		if strings.EqualFold(strings.TrimSpace(strings.TrimLeft(section, "# ")), "Test Plan") {
 			auto, manual := tracker.HasTestPlan(next)
@@ -113,13 +144,16 @@ func runReplace(ctx *Context, args []string) error {
 		return writeErr("failed to replace", err)
 	}
 	fmt.Fprintf(ctx.Stdout, "✓ Replaced section %q in %s\n", section, issue.Slug)
+	for _, c := range droppedCopies {
+		fmt.Fprintf(ctx.Stdout, "  dropped: %s\n", c)
+	}
 	if len(dropped) > 0 {
 		fmt.Fprintf(ctx.Stdout, "⚠ the new body drops %s, which the old section had\n", strings.Join(dropped, ", "))
 		if testPlanShort {
 			fmt.Fprintln(ctx.Stdout, "  has_test_plan needs `### Automated` and `### Manual` under ## Test Plan: put them back before the next transition")
 		}
 	}
-	printDroppedBoxes(ctx, issue.Slug, section, droppedBoxes)
+	printDroppedBoxes(ctx, issue.Slug, section, droppedBoxes, len(addedBoxes) > 0)
 	printDesignEditPreview(ctx.Stdout, ctx, issue, before, after)
 	return nil
 }
@@ -152,8 +186,10 @@ func droppedCheckboxes(before, after, section string) []tracker.CheckboxItem {
 }
 
 // printDroppedBoxes warns about the boxes a replace dropped: each by its old
-// id, and the check-add line that puts one back.
-func printDroppedBoxes(ctx *Context, slug, section string, boxes []tracker.CheckboxItem) {
+// id, and the check-add line that puts one back. With boxes the old section
+// lacked too (added), a dropped one may only be reworded: check-edit does that
+// and keeps its id.
+func printDroppedBoxes(ctx *Context, slug, section string, boxes []tracker.CheckboxItem, added bool) {
 	if len(boxes) == 0 {
 		return
 	}
@@ -175,6 +211,9 @@ func printDroppedBoxes(ctx *Context, slug, section string, boxes []tracker.Check
 	}
 	name := strings.TrimSpace(strings.TrimLeft(section, "# "))
 	fmt.Fprintf(ctx.Stdout, "  put one back: issue-cli check-add %s --section %s --text '<text>'\n", shell.Quote(slug), shell.Quote(name))
+	if added {
+		fmt.Fprintf(ctx.Stdout, "  only a box's text changed? next time, to keep its id: issue-cli check-edit %s %s --text '<new text>'\n", shell.Quote(slug), boxes[0].ID)
+	}
 }
 
 // droppedSubheadings lists each "### " heading of old that new lacks, in

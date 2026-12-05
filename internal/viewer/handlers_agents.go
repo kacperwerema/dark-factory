@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os/exec"
@@ -342,20 +343,6 @@ func subscriptionViews(m *AgentsModel, now time.Time) []SubscriptionView {
 	return out
 }
 
-type AgentsPageData struct {
-	Prefix      string
-	ProjectName string
-}
-
-func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
-	if err := s.tmpl.ExecuteTemplate(w, "agents.html", AgentsPageData{
-		Prefix:      prefix,
-		ProjectName: proj.Name,
-	}); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
 func (s *Server) handleAgentsJSON(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
 	model, err := s.buildAgentsModel(proj, prefix)
 	if err != nil {
@@ -379,7 +366,7 @@ type AgentDetail struct {
 
 // branchDiffStat is `git diff --stat against...branch`. A var for tests.
 var branchDiffStat = func(workdir, against, branch string) string {
-	out, err := exec.Command("git", "-C", workdir, "diff", "--stat", against+"..."+branch).Output()
+	out, err := gitRead("-C", workdir, "diff", "--stat", against+"..."+branch)
 	if err != nil {
 		return ""
 	}
@@ -462,6 +449,10 @@ func (s *Server) handleAgentOpen(w http.ResponseWriter, r *http.Request, proj *t
 	// The terminal shows the agent's own session, or in shared mode the
 	// shared session switched to the agent's window.
 	shared := agentrun.SharedSession(proj)
+	// select-window answers at once: a tmux that hangs ends the click after
+	// agentrun.ReadLimit instead of holding the request.
+	selectCtx, cancel := context.WithTimeout(r.Context(), agentrun.ReadLimit)
+	defer cancel()
 	// A lead follows lead_terminal: (headless when unset), workers terminal:.
 	lead := strings.HasPrefix(body.Session, "lead-")
 	headless := agentrun.TerminalNone(proj)
@@ -473,7 +464,7 @@ func (s *Server) handleAgentOpen(w http.ResponseWriter, r *http.Request, proj *t
 		// so whoever is in the shared session sees it, and hand back the
 		// commands for reaching it from elsewhere.
 		if shared != "" && agentrun.RunStep(&resp.Steps, "Select window "+body.Session+" in session "+shared,
-			exec.Command("tmux", "select-window", "-t", agentTmuxTarget(proj, body.Session))) {
+			exec.CommandContext(selectCtx, "tmux", "select-window", "-t", agentTmuxTarget(proj, body.Session))) {
 			resp.Status = "selected"
 		}
 		resp.Steps = append(resp.Steps, DispatchStep{Name: "Terminal: headless — attach manually", Status: "ok"})
@@ -503,7 +494,7 @@ func (s *Server) handleAgentOpen(w http.ResponseWriter, r *http.Request, proj *t
 	}
 	if shared != "" {
 		agentrun.RunStep(&resp.Steps, "Select window "+body.Session,
-			exec.Command("tmux", "select-window", "-t", agentTmuxTarget(proj, body.Session)))
+			exec.CommandContext(selectCtx, "tmux", "select-window", "-t", agentTmuxTarget(proj, body.Session)))
 	}
 	if agentrun.FocusTerminal(home) {
 		resp.Status = "focused"
@@ -562,6 +553,12 @@ func (s *Server) handleLeadSpawn(w http.ResponseWriter, r *http.Request, proj *t
 // CLI ("" to route). The code is 404 for an unknown department, 422 when its
 // workflow can't load, else 200 (the response's Status says how it went).
 func spawnLead(proj *tracker.Project, deptKey, agent string) (DispatchResponse, int) {
+	return spawnLeadWith(proj, deptKey, agent, "")
+}
+
+// spawnLeadWith is spawnLead with preface put before the lead's brief (the
+// respawn's word on the lead that exited, lead_respawn.go).
+func spawnLeadWith(proj *tracker.Project, deptKey, agent, preface string) (DispatchResponse, int) {
 	spec := agentrun.LeadSpec(proj, proj.LoadWorkflow(), projectRoot(proj), time.Now())
 	if deptKey != "" {
 		dept := proj.DepartmentByKey(deptKey)
@@ -580,6 +577,7 @@ func spawnLead(proj *tracker.Project, deptKey, agent string) (DispatchResponse, 
 	}
 	route := agentrun.RouteAgent(proj, spec.Workflow, projectRoot(proj), routing.Subject{Lead: true, Department: tracker.DepartmentKey(key)}, agent, time.Now())
 	spec.AgentType, spec.Route = route.Agent, &route
+	spec.Prompt = preface + spec.Prompt
 	return startLead(proj, spec), http.StatusOK
 }
 

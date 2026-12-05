@@ -174,9 +174,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request, proj *track
 	// The Workshop Board header reads the whole project as well; build it
 	// while the stats are built.
 	header := make(chan WbHeader, 1)
-	if !opts.Classic {
-		go func() { header <- s.statsHeader(proj, prefix, now) }()
-	}
+	go func() { header <- s.statsHeader(proj, prefix, now) }()
 	if s.stats == nil {
 		s.stats = newStatsCache()
 	}
@@ -211,16 +209,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request, proj *track
 		Dash:                dash,
 		TablesOpen:          opts.Days > 0,
 	}
-	if !opts.Classic {
-		data.Decisions = loadDecisionsCard(proj, prefix, statsRangeLabel(opts), dash.From, dash.To, now)
-		data.SpecFlow = loadSpecFlow(proj, prefix, statsRangeLabel(opts), issues, dash.From, dash.To)
-		s.renderStatsWb(w, proj, <-header, data)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "stats.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	data.Decisions = loadDecisionsCard(proj, prefix, statsRangeLabel(opts), dash.From, dash.To, now)
+	data.SpecFlow = loadSpecFlow(proj, prefix, statsRangeLabel(opts), issues, dash.From, dash.To)
+	s.renderStatsWb(w, proj, <-header, data)
 }
 
 // buildStaticReferenceRows enumerates every (from→to) pair declared in the

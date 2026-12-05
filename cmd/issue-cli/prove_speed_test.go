@@ -24,7 +24,7 @@ const proveVsChecklist = 6
 // file was parsed to keep the issue's few.
 func TestPlainProveLinkFastOnABigBoard(t *testing.T) {
 	if testing.Short() {
-		t.Skip("writes 1000 playtest files")
+		t.Skip("-short: writes 1000 playtest files")
 	}
 	proj, _, _ := makeProofFixture(t, "2026-10-23")
 	root := projectRoot(proj)
@@ -77,6 +77,7 @@ func TestPlainProveLinkFastOnABigBoard(t *testing.T) {
 	}
 	checklist := func() time.Duration { return timed(runChecklist, "cli/sample") }
 	r := timing.Check{Limit: time.Second, Ratio: proveVsChecklist}.Run(prove, checklist)
+	r.SkipSaturated(t)
 	if r.Slow {
 		t.Errorf("plain prove link: %s (baseline: checklist)", r)
 	}

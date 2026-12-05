@@ -1,0 +1,26 @@
+{
+  "command": "transition cli/sample --to 'in progress'",
+  "keys": {
+    ".": "object",
+    "body_changed": "bool",
+    "checklist": "array",
+    "checklist[]": "object",
+    "checklist[].checked": "bool",
+    "checklist[].id": "string",
+    "checklist[].index": "number",
+    "checklist[].section": "string",
+    "checklist[].text": "string",
+    "comments_changed": "bool",
+    "file": "string",
+    "from": "string",
+    "guidance": "array",
+    "guidance[]": "string",
+    "next_command": "string",
+    "next_status": "string",
+    "side_effects": "array",
+    "side_effects[]": "string",
+    "slug": "string",
+    "status": "string",
+    "to": "string"
+  }
+}

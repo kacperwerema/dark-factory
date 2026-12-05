@@ -25,8 +25,8 @@ func TestReportCarriesTheClassicStatusRows(t *testing.T) {
 		// Recently released from the changelog.
 		`data-testid="report.released"`, `data-testid="report.released.row.v0_4_0"`, `<strong>Breaking:</strong>`,
 	)
-	if strings.Contains(page, "/board?classic=1") {
-		t.Error("the Report links the classic board")
+	if strings.Contains(page, "classic=1") {
+		t.Error("the Report links a classic page")
 	}
 }
 

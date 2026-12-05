@@ -1,5 +1,6 @@
 session: updates
-issue: workflow/feature-catalog-catches-up-ci-health-project-pages-status-page-leads-and-local-merge-shipping-in-workflow-upgrade
+issue: ui/remove-the-classic-decisions-updates-health-stats-retros-docs-and-systems-pages-classic1
+issue_was: workflow/feature-catalog-catches-up-ci-health-project-pages-status-page-leads-and-local-merge-shipping-in-workflow-upgrade
 title: Updates tab - the operator sees and decides workflow features to adopt
 scenario: updates
 
@@ -10,106 +11,94 @@ session_checks:
 
 steps:
   - id: TP4
-    proves: [AC10]
-    title: The sidebar's Updates tab counts the proposals; the classic page lists them newest first with the template state
+    title: The sidebar's Updates tab counts the proposals; the page lists them with the template state
     setup:
-      - open: /p/{project}/updates?classic=1
+      - open: /p/{project}/graph
     act:
       - check: { visible: nav.tab.updates.count }
+      - open: /p/{project}/updates?all=1
     checks:
-      - url: { contains: "/p/harbor/updates" }
-      - selected: nav.tab.updates
-      - visible: [updates.page, updates.template, updates.filters, updates.card.ci-test-results, updates.card.proof-links, updates.installed, updates.declined.scoring]
-      - text_equals: { target: updates.state, text: behind }
-      - text_contains: { target: updates.template, text: development@v0.36.0 }
-      - absent: [updates.card.local-ci, updates.card.scoring, updates.card.status-prompts]
-      - below: [updates.card.ci-test-results, updates.card.worktree]
+      - visible: [upd.page, upd.delivery, upd.filters, upd.card.ci-test-results, upd.card.proof-links, upd.installed, upd.declined.scoring]
+      - text_equals: { target: chip.upd_state, text: behind }
+      - text_contains: { target: upd.delivery, text: development@v0.36.0 }
+      - absent: [upd.card.local-ci, upd.card.scoring, upd.card.status-prompts]
       - cli: { args: [workflow, upgrade], contains: "ci-test-results", not_contains: "[1] local-ci" }
 
   - id: TP5
-    proves: [AC10]
     title: Details opens the entry's why, where, question and snippet; a category chip filters the cards
     setup:
-      - open: /p/{project}/updates?classic=1
+      - open: /p/{project}/updates?all=1
     act:
-      - click: updates.card.ci-test-results.details
-      - check: { visible: updates.card.ci-test-results.snippet }
-      - check: { text_contains: { target: updates.card.ci-test-results.snippet, text: "format: trx" } }
-      - check: { text_contains: { target: updates.card.ci-test-results.details, text: "Which CI commands write test results" } }
-      - click: updates.filter.workbench
+      - click: upd.card.ci-test-results.details
+      - check: { text_contains: { target: upd.card.ci-test-results.details, text: "format: trx" } }
+      - check: { text_contains: { target: upd.card.ci-test-results.details, text: "Which CI commands write test results" } }
+      - click: upd.filter.workbench
     checks:
       - url: { contains: "category=workbench" }
-      - selected: updates.filter.workbench
-      - visible: updates.card.health-tuning
-      - absent: [updates.card.proof-links, updates.card.ci-test-results]
+      - selected: upd.filter.workbench
+      - visible: upd.card.health-tuning
+      - absent: [upd.card.proof-links, upd.card.ci-test-results]
 
   - id: TP6
-    proves: [AC10]
     title: Decline writes the features record and moves the card to Declined; Undo re-opens it
     setup:
-      - open: /p/{project}/updates?classic=1
+      - open: /p/{project}/updates?all=1
     act:
-      - click: updates.card.health-tuning.decline
-      - wait_for: updates.flash
-      - check: { text_contains: { target: updates.flash, text: "health-tuning declined" } }
-      - check: { absent: updates.card.health-tuning }
-      - check: { visible: [updates.declined.health-tuning, updates.undo] }
+      - click: upd.card.health-tuning.details
+      - click: upd.card.health-tuning.decline
+      - wait_for: upd.flash
+      - check: { text_contains: { target: upd.flash, text: "health-tuning declined" } }
+      - check: { absent: upd.card.health-tuning }
+      - check: { visible: [upd.declined.health-tuning, upd.undo] }
       - check: { cli: { args: [workflow, scan, --dry-run], contains: "✗ health-tuning" } }
-      - click: updates.undo
-      - wait_for: updates.card.health-tuning
+      - click: upd.undo
+      - wait_for: upd.flash
     checks:
-      - text_contains: { target: updates.flash, text: "re-opened" }
-      - absent: updates.declined.health-tuning
+      - text_contains: { target: upd.flash, text: "re-opened" }
+      - absent: upd.declined.health-tuning
       - cli: { args: [workflow, scan, --dry-run], not_contains: "✗ health-tuning" }
 
   - id: TP7
-    proves: [AC10]
     title: Install with an agent takes the operator's answer and starts the install agent; a running install shows on its card
     setup:
-      - open: /p/{project}/updates?classic=1
+      - open: /p/{project}/updates?all=1
     act:
-      - click: updates.card.lead-prompt.install
-      - check: { visible: [updates.card.lead-prompt.words, updates.card.lead-prompt.start] }
-      - type: { target: updates.card.lead-prompt.words, text: "own the board, bring me approvals" }
+      - click: upd.card.lead-prompt.install
+      - check: { visible: [upd.card.lead-prompt.words, upd.card.lead-prompt.start] }
+      - type: { target: upd.card.lead-prompt.words, text: "own the board, bring me approvals" }
       # A live session takes the re-attach path: no agent is launched.
       - tmux: [new-session, -d, -s, agent-harbor-install-lead-prompt, cat]
-      - click: updates.card.lead-prompt.start
-      - wait_for: updates.flash
+      - click: upd.card.lead-prompt.start
+      - wait_for: upd.flash
+      - check: { text_contains: { target: upd.flash, text: "Install agent for lead-prompt started" } }
+      # The redirect lands on the folded page; the card is among the rest.
+      - open: /p/{project}/updates?all=1
     checks:
-      - text_contains: { target: updates.flash, text: "Install agent for lead-prompt started" }
-      - visible: [updates.card.lead-prompt.installing, updates.card.lead-prompt.session]
-      - absent: updates.card.lead-prompt.decline
-      - text_contains: { target: updates.card.lead-prompt.session, text: "agent-harbor-install-lead-prompt" }
+      - visible: [upd.card.lead-prompt.installing, upd.card.lead-prompt.session]
+      - absent: upd.card.lead-prompt.decline
+      - text_contains: { target: upd.card.lead-prompt.session, text: "agent-harbor-install-lead-prompt" }
 
   - id: TP8
-    proves: [AC10]
     title: /updates compares every project, each row linking its Updates tab
     setup:
       - open: /updates
     checks:
-      # /updates is a Workshop Board page since 27bbeab (one card per
-      # project); the classic table stays at ?classic=1 and is checked too.
       - visible: [updates_overview.page, updates_overview.tally, updates_overview.card.harbor]
       - text_contains: { target: updates_overview.card.harbor.template, text: "development@v0.36.0" }
       - text_contains: { target: updates_overview.card.harbor.state, text: "behind" }
       - text_contains: { target: updates_overview.tally.projects, text: "1 project" }
       - http: { path: "/updates", contains: "href=\"/p/harbor/updates\"" }
-      - http: { path: "/updates?classic=1", contains: "data-testid=\"updates.overview.row\"" }
+      - http: { path: "/updates?classic=1", contains: "data-testid=\"updates_overview.page\"" }
 
   - id: TP9
-    proves: [AC10]
-    title: The Updates tab reads like the approved mockup in every theme and at phone width
+    title: The Updates page reads well, at phone width too
     setup:
-      - open: /p/{project}/updates?classic=1
+      - open: /p/{project}/updates?all=1
     do: |
-      Compare with mockup A (issues/attachments/<issue>/Main.png), open Details
-      and Install on a card, switch the Dracula and light themes, then narrow
-      the window to phone width.
+      Open Details and Install on a card, then narrow the window to phone width.
     expect: |
-      The sidebar's Updates entry has an amber count. The template strip reads
-      development@v0.36.0 → v0.54.0 with an amber "behind" chip. Cards are
-      newest first, each with Details / Install with an agent / Decline in
-      one row; an opened Details or Install panel takes the card's full width.
-      Installed ids are chips, Declined rows have Re-open. At phone width the
-      sidebar stacks above and nothing scrolls sideways.
-    why: the look and the theme colours need the owner's eye.
+      The delivery box reads development@v0.36.0 → the latest version with a
+      "behind" chip. Each card has Install with an agent and Details; Decline
+      sits inside Details. Installed ids are chips, Declined rows have
+      Re-open. At phone width nothing scrolls sideways.
+    why: the look needs the owner's eye.

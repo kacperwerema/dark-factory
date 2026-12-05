@@ -1,0 +1,20 @@
+{
+  "command": "uses /needs-you --root <repo>",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].below": "number",
+    "[].files": "number",
+    "[].groups": "array",
+    "[].groups[]": "object",
+    "[].groups[].group": "string",
+    "[].groups[].hits": "array",
+    "[].groups[].hits[]": "object",
+    "[].groups[].hits[].file": "string",
+    "[].groups[].hits[].in": "string",
+    "[].groups[].hits[].line": "number",
+    "[].groups[].hits[].text": "string",
+    "[].kind": "string",
+    "[].name": "string"
+  }
+}

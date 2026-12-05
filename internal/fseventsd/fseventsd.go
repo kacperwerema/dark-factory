@@ -12,6 +12,7 @@
 package fseventsd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/jsonfile"
@@ -52,12 +54,31 @@ type Reading struct {
 }
 
 // ErrNone: no fseventsd on this machine (not macOS), or the machine
-// readings are off (viewerstate.MachineOffEnv).
+// readings are off (Live is false).
 var ErrNone = errors.New("no fseventsd running")
+
+// Live is false in a test binary and in a playtest scenario
+// (viewerstate.MachineOffEnv): Read then takes no reading of this machine.
+// A test that starts the viewer's health watcher (TestRun_*) wrote the
+// host's reading into its package's state dir, and with the host's
+// fseventsd over 2 GB every later test's Needs you counted a fourth row
+// (2026-11-26). A test of this package's readings sets it (stubRun).
+var Live = LiveIn(testing.Testing(), os.Getenv)
+
+// LiveIn is Live for a process: off in a test binary or where getenv sets
+// viewerstate.MachineOffEnv.
+func LiveIn(testBinary bool, getenv func(string) string) bool {
+	return !testBinary && !viewerstate.MachineOff(getenv)
+}
+
+// runLimit bounds one pgrep, ps, top or sysctl call of a reading.
+const runLimit = 10 * time.Second
 
 // run is how the package starts ps, top and sysctl: a var for tests.
 var run = func(name string, args ...string) (string, error) {
-	out, err := exec.Command(name, args...).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), runLimit)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
 	return string(out), err
 }
 
@@ -66,8 +87,9 @@ var run = func(name string, args ...string) (string, error) {
 // size. (BSD ps -o takes one field per flag: "pid=,pcpu=" would be one
 // header.)
 func Read(now time.Time) (Reading, error) {
-	if viewerstate.MachineOff(os.Getenv) {
-		// A playtest scenario: the host's fseventsd is not the board's.
+	if !Live {
+		// A test binary or a playtest scenario: the host's fseventsd is
+		// not the board's.
 		return Reading{}, ErrNone
 	}
 	pids, err := run("pgrep", "-x", "fseventsd")

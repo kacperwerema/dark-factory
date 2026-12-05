@@ -10,7 +10,7 @@ import (
 )
 
 // The lead adds scope after dispatch as a "lead:" comment. show and start
-// print comments last, where a worker's head or tail cuts them, so transition
+// print comments late, where a worker's head or tail cuts them, so transition
 // (every worker's call at each step) prints the ones posted since the issue's
 // last move first, before its own result. It prints only: nothing refuses.
 
@@ -94,12 +94,12 @@ func leadCommentsFor(ctx *Context, issue *tracker.Issue) []leadComment {
 	return newLeadComments(issue.Comments(), since, ok, commentAuthor(ctx.Project, issue))
 }
 
-// printLeadComments writes the block; nothing when there are none.
-func printLeadComments(w io.Writer, comments []leadComment) {
+// printLeadComments writes the block under heading; nothing when there are none.
+func printLeadComments(w io.Writer, heading string, comments []leadComment) {
 	if len(comments) == 0 {
 		return
 	}
-	fmt.Fprintln(w, leadCommentsHeading)
+	fmt.Fprintln(w, heading)
 	for _, c := range comments {
 		who := c.Author
 		if who == "" {
@@ -111,7 +111,6 @@ func printLeadComments(w io.Writer, comments []leadComment) {
 			fmt.Fprintf(w, "      %s\n", l)
 		}
 	}
-	fmt.Fprintln(w)
 }
 
 // leadCommentWarnings are the real transition's reminders for the lead

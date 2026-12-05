@@ -23,7 +23,7 @@ steps:
       - tmux: [new-session, -d, -s, agent-ui-legacy, cat]
       - open: /p/{project}/agents
     checks:
-      - visible: [crew.chart, crew.card.lead-crew, crew.column.product, crew.classic]
+      - visible: [crew.chart, crew.card.lead-crew, crew.column.product]
       - text_contains: { target: crew.card.lead-crew.state, text: "not running" }
       - visible: crew.card.lead-crew.spawn
       - count: { pattern: crew.card.*, within: crew.column.product, equals: 2 }
@@ -35,7 +35,6 @@ steps:
       - text_contains: { target: crew.stopped, text: "issue-cli dispatch cli/loner" }
       - absent: crew.others
       - text_contains: { target: summary.crew, text: "1 at a gate · 1 with a question" }
-      - http: { path: "/p/{project}/agents?classic=1", contains: 'data-layout="radial"' }
 
   - id: TP5
     title: Picking a worker opens its panel - Open in a terminal, the attach command, the gate's approve link and the branch
@@ -79,7 +78,7 @@ steps:
       - wait_for: crew.chart
     checks:
       - url: { matches: "^/p/[^/]+/agents$" }
-      - http: { path: "/p/{project}/company?classic=1", contains: 'href="/p/crew/agents">Crew →</a>' }
+      - http: { path: "/p/{project}/company", contains: "<a class=\"wb-fl-irow\" href=\"/p/crew/agents\"" }
 
   - id: TP8
     title: Crew reads as a Workshop Board page at desktop and phone width

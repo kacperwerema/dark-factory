@@ -273,8 +273,9 @@ func assertReplacedNotOverwritten(t *testing.T, dir, keep string) {
 // each new build is renamed over the old file, never copied into it, and the
 // installed issue-cli runs.
 func TestMakeInstallReplacesBinaryAtomically(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
-		t.Skip("builds both binaries")
+		t.Skip("-short: builds both binaries")
 	}
 	if _, err := exec.LookPath("make"); err != nil {
 		t.Skip("no make on this machine")

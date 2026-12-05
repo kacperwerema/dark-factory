@@ -19,9 +19,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kacperwerema/dark-factory/internal/ci"
 	"github.com/kacperwerema/dark-factory/internal/gitdir"
 	"github.com/kacperwerema/dark-factory/internal/gitfile"
 	"github.com/kacperwerema/dark-factory/internal/testresults"
+	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
 // Exit codes: landed and green, not landed, landed but the check after
@@ -35,6 +37,31 @@ const (
 // DefaultRounds is how many times ship merges main again after a refused
 // fast-forward before it gives up.
 const DefaultRounds = 3
+
+// outputGrace is how long a check's output may stay open after the check
+// itself ended: a process a test left running can hold it for minutes. A var
+// for the tests.
+var outputGrace = 5 * time.Second
+
+// A fast-forward that meets another git's index.lock in the main checkout is
+// tried again every lockPause, lockTries times (30 s in all).
+const (
+	lockPause = 500 * time.Millisecond
+	lockTries = 60
+)
+
+// lockSleep waits between two of those tries. A var for the tests.
+var lockSleep = time.Sleep
+
+// A deploy's .ci/lock in the main checkout (tier ci.DeployTier, a live pid)
+// holds the fast-forward back: ship looks again every deployPoll, for up to
+// deployWait, then refuses. deploySleep waits between looks; vars for the
+// tests.
+var (
+	deployWait  = 10 * time.Minute
+	deployPoll  = 5 * time.Second
+	deploySleep = time.Sleep
+)
 
 // Options is one ship run.
 type Options struct {
@@ -72,10 +99,22 @@ type Result struct {
 	// AfterRedText is AfterRed as the verdict says it, the test step's
 	// failing packages named ("test: internal/ci, internal/ship").
 	AfterRedText string
+	// Times is where the run's seconds went, nil when it stopped at its
+	// preflight (nothing ran); the verdict ends with Times.Line().
+	Times *tracker.ShipRun
 }
 
-// Verdict is the run's last line.
+// Verdict is the run's last line, ending with its seconds per phase when
+// any phase ran.
 func (r Result) Verdict() string {
+	v := r.verdict()
+	if r.Times != nil {
+		v += " " + r.Times.Line()
+	}
+	return v
+}
+
+func (r Result) verdict() string {
 	switch {
 	case !r.Landed:
 		return "ship: NOT LANDED (" + r.Reason + ")"
@@ -107,6 +146,8 @@ func MergeSubject(slug string) string { return "chore(merge): main into " + slug
 type runner struct {
 	o   Options
 	out io.Writer
+	// lockWait is the time fastForward spent on another git's index.lock.
+	lockWait time.Duration
 }
 
 // Run lands o.Branch on o.Main. It never pushes, forces or skips hooks.
@@ -124,26 +165,53 @@ func Run(o Options) Result {
 	if reason := r.preflight(); reason != "" {
 		return Result{Reason: reason}
 	}
-	var res Result
+	start := o.Now()
+	res := Result{Times: &tracker.ShipRun{At: start}}
+	r.run(&res)
+	res.Times.Landed = res.Landed
+	res.Times.LockWaitSec = r.lockWait.Seconds()
+	res.Times.TotalSec = o.Now().Sub(start).Seconds()
+	return res
+}
+
+// since is the seconds from t to now.
+func (r *runner) since(t time.Time) float64 { return r.o.Now().Sub(t).Seconds() }
+
+// run is Run after the preflight, its seconds per phase kept on res.Times.
+func (r *runner) run(res *Result) {
+	o := r.o
+	times := res.Times
 	needFull := true // the tree at HEAD has no full PASS yet
 	for round := 0; ; round++ {
+		t0 := o.Now()
 		merged, reason := r.mergeMain()
+		times.MergeSec += r.since(t0)
 		if reason != "" {
 			res.Reason = reason
-			return res
+			return
 		}
 		head := r.head()
+		t0 = o.Now()
+		ran := tracker.ShipCheck
 		switch {
 		case PassedAt(o.Worktree, head):
 			r.say("check already passed at %s: not run again", gitdir.ShortSHA(head))
 			res.Records = append(res.Records, fmt.Sprintf("check PASS at %s (remembered)", gitdir.ShortSHA(head)))
+			ran = tracker.ShipSkipped
+			needFull = false
+		case !merged && r.validated(head) != nil:
+			v := r.validated(head)
+			r.say("%s", v.skipLine(o.Worktree))
+			res.Records = append(res.Records, v.record())
+			ran = tracker.ShipSkipped
 			needFull = false
 		case round == 0 || !merged:
 			rec, red, _ := r.check("check", o.Check, head)
 			res.Records = append(res.Records, rec)
 			if red != "" {
+				times.Rounds = append(times.Rounds, tracker.ShipRound{Check: ran, Sec: r.since(t0)})
 				res.Reason = fmt.Sprintf("check FAIL (%s) at %s", red, gitdir.ShortSHA(head))
-				return res
+				return
 			}
 			RecordPass(o.Worktree, head)
 			needFull = false
@@ -152,26 +220,33 @@ func Run(o Options) Result {
 			if cmds == nil {
 				cmds = RecheckFor(o.Worktree, o.Main, o.Check)
 			}
+			ran = tracker.ShipRecheck
 			rec, red, _ := r.check("re-check", cmds, head)
 			res.Records = append(res.Records, rec)
 			if red != "" {
+				times.Rounds = append(times.Rounds, tracker.ShipRound{Check: ran, Sec: r.since(t0)})
 				res.Reason = fmt.Sprintf("re-check FAIL (%s) at %s", red, gitdir.ShortSHA(head))
-				return res
+				return
 			}
 			needFull = !slices.Equal(cmds, o.Check)
 			if !needFull {
 				RecordPass(o.Worktree, head)
 			}
 		}
+		times.Rounds = append(times.Rounds, tracker.ShipRound{Check: ran, Sec: r.since(t0)})
 		if o.BeforeFF != nil {
 			o.BeforeFF()
 		}
+		if reason := r.readyToFastForward(); reason != "" {
+			res.Reason = reason
+			return
+		}
 		r.say("fast-forwarding %s in %s to %s", o.Main, o.MainDir, gitdir.ShortSHA(head))
-		_, ffErr := r.git(o.MainDir, "merge", "--ff-only", o.Branch)
+		ffErr := r.fastForward(head)
 		if ffErr == nil {
 			if !r.isAncestor(head, "refs/heads/"+o.Main) {
 				res.Reason = "fast-forward reported success but " + o.Main + " does not contain " + gitdir.ShortSHA(head)
-				return res
+				return
 			}
 			res.Landed, res.SHA = true, r.rev("refs/heads/"+o.Main)
 			res.Records = append(res.Records, fmt.Sprintf("%s fast-forwarded to %s", o.Main, gitdir.ShortSHA(res.SHA)))
@@ -179,17 +254,23 @@ func Run(o Options) Result {
 		}
 		if r.isAncestor("refs/heads/"+o.Main, head) {
 			res.Reason = "ff refused: " + firstLine(ffErr.Error())
-			return res
+			if indexLocked(ffErr) {
+				res.Reason = strings.TrimSuffix(res.Reason, ".") + fmt.Sprintf("; still held after %s: when no git runs there, remove it and run ship again", lockPause*lockTries)
+			}
+			return
 		}
 		if round+1 >= o.Rounds {
 			res.Reason = fmt.Sprintf("main moved %d times", round+1)
-			return res
+			return
 		}
 		r.say("%s moved to %s while checking: merging it again (round %d of %d)", o.Main, gitdir.ShortSHA(r.rev("refs/heads/"+o.Main)), round+2, o.Rounds)
 	}
 	if needFull {
 		r.say("landed after a re-check: running the full check on the landed tree")
+		t0 := o.Now()
 		rec, red, steps := r.check("check after landing", o.Check, res.SHA)
+		sec := r.since(t0)
+		times.LandedCheckSec = &sec
 		res.Records = append(res.Records, rec)
 		res.AfterRan = true
 		if red != "" {
@@ -198,7 +279,85 @@ func Run(o Options) Result {
 			RecordPass(o.Worktree, res.SHA)
 		}
 	}
-	return res
+}
+
+// fastForward fast-forwards the main checkout to the branch. While another
+// git holds that checkout's index.lock and main has not moved it tries again,
+// up to lockTries times: the lock is another command's, mostly for a moment,
+// and is never removed here. Any other refusal comes back at once.
+func (r *runner) fastForward(head string) error {
+	var locked time.Time
+	for try := 0; ; try++ {
+		_, err := r.git(r.o.MainDir, "merge", "--ff-only", r.o.Branch)
+		if !indexLocked(err) || try == lockTries || !r.isAncestor("refs/heads/"+r.o.Main, head) {
+			if try > 0 {
+				r.lockWait += r.o.Now().Sub(locked)
+			}
+			return err
+		}
+		if try == 0 {
+			locked = r.o.Now()
+			r.say("another git holds the index.lock of %s: trying again for up to %s", r.o.MainDir, lockPause*lockTries)
+		}
+		lockSleep(lockPause)
+	}
+}
+
+// readyToFastForward is "" when the main checkout may be fast-forwarded now,
+// else why not. It waits while a deploy holds that checkout's .ci/lock, then
+// looks again at the branch it has checked out: the preflight looked before
+// the check, and a deploy run meanwhile can leave it on a detached HEAD, where
+// merge --ff-only would move the working tree and leave main where it was.
+func (r *runner) readyToFastForward() string {
+	if reason := r.waitForDeploy(); reason != "" {
+		return reason
+	}
+	return r.mainCheckedOut()
+}
+
+// waitForDeploy waits while .ci/lock in the main checkout holds a live pid
+// with tier deploy, up to deployWait; reason says it is still held then. The
+// lock is the deploy's and is never removed here.
+func (r *runner) waitForDeploy() string {
+	start := r.o.Now()
+	for looks := 0; ; looks++ {
+		l, alive := ci.ReadLock(r.o.MainDir)
+		if l == nil || !alive || l.Tier != ci.DeployTier {
+			if looks > 0 {
+				r.lockWait += r.o.Now().Sub(start)
+			}
+			return ""
+		}
+		if time.Duration(looks)*deployPoll >= deployWait {
+			r.lockWait += r.o.Now().Sub(start)
+			return fmt.Sprintf("a deploy (pid %d) still holds %s after %s: run ship again when it has ended", l.PID, ci.LockPath(r.o.MainDir), deployWait)
+		}
+		if looks == 0 {
+			what := "a deploy"
+			if l.Sha != "" {
+				what += " of " + gitdir.ShortSHA(l.Sha)
+			}
+			r.say("%s holds %s (pid %d): waiting up to %s before the fast-forward", what, ci.LockPath(r.o.MainDir), l.PID, deployWait)
+		}
+		deploySleep(deployPoll)
+	}
+}
+
+// mainCheckedOut is "" when the main checkout is on o.Main, else why not.
+func (r *runner) mainCheckedOut() string {
+	o := r.o
+	if b, _ := r.git(o.MainDir, "symbolic-ref", "--quiet", "--short", "HEAD"); b != o.Main {
+		if b == "" {
+			b = "a detached HEAD"
+		}
+		return fmt.Sprintf("the main checkout %s has %s checked out, not %s: stop and ask the lead which branch this issue ships into", o.MainDir, b, o.Main)
+	}
+	return ""
+}
+
+// indexLocked reports whether git refused because index.lock was there.
+func indexLocked(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "index.lock") && strings.Contains(err.Error(), "File exists")
 }
 
 // Plan is what Run would do, one line each, without running anything.
@@ -214,11 +373,15 @@ func Plan(o Options) []string {
 	} else {
 		lines = append(lines, fmt.Sprintf("merge %s into %s: %q", o.Main, o.Branch, MergeSubject(o.Slug)))
 	}
-	if PassedAt(o.Worktree, head) && r.isAncestor("refs/heads/"+o.Main, head) {
+	mainIn := r.isAncestor("refs/heads/"+o.Main, head)
+	if v := r.validated(head); mainIn && PassedAt(o.Worktree, head) {
 		lines = append(lines, fmt.Sprintf("check already passed at %s: skipped", gitdir.ShortSHA(head)))
+	} else if mainIn && v != nil {
+		lines = append(lines, v.skipLine(o.Worktree))
 	} else {
 		lines = append(lines, "check: "+strings.Join(o.Check, " && "))
 	}
+	lines = append(lines, fmt.Sprintf("before the fast-forward: wait up to %s while a deploy holds %s, then refuse unless %s has %s checked out", deployWait, ci.LockPath(o.MainDir), o.MainDir, o.Main))
 	lines = append(lines, fmt.Sprintf("fast-forward: git -C %s merge --ff-only %s", o.MainDir, o.Branch))
 	re := o.Recheck
 	if re == nil {
@@ -247,11 +410,8 @@ func (r *runner) preflight() string {
 	if st, _ := r.git(o.Worktree, "status", "--porcelain", "--untracked-files=no"); st != "" {
 		return "uncommitted changes in " + o.Worktree + ": commit them first"
 	}
-	if b, _ := r.git(o.MainDir, "symbolic-ref", "--quiet", "--short", "HEAD"); b != o.Main {
-		if b == "" {
-			b = "a detached HEAD"
-		}
-		return fmt.Sprintf("the main checkout %s has %s checked out, not %s: stop and ask the lead which branch this issue ships into", o.MainDir, b, o.Main)
+	if reason := r.mainCheckedOut(); reason != "" {
+		return reason
 	}
 	if len(o.Check) == 0 {
 		return "no check to run: pass --check \"<cmd>\" or set ci.run in workflow.yaml"
@@ -370,9 +530,12 @@ func (r *runner) runOne(command string, logf *os.File) (verdict, steps string, c
 	}
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Dir = r.o.Worktree
-	cmd.Env = os.Environ()
+	// make validate's whole output (VALIDATE_OUTPUT=full, not its short
+	// stdout): ParseRedText, MainFixHints and the step lines read it.
+	cmd.Env = append(os.Environ(), "VALIDATE_OUTPUT=full")
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
+	cmd.WaitDelay = outputGrace
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -398,6 +561,11 @@ func (r *runner) runOne(command string, logf *os.File) (verdict, steps string, c
 	err := cmd.Run()
 	_ = pw.Close()
 	<-done
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The command exited 0; only what it left behind still holds the pipe.
+		r.say("%s ended, but a process it left running still holds its output: not waited for", command)
+		err = nil
+	}
 	if err != nil {
 		code = 1
 		var ee *exec.ExitError
@@ -494,6 +662,60 @@ func RecordPass(worktree, sha string) {
 		shas = shas[len(shas)-20:]
 	}
 	_ = gitfile.WriteAtomic(p, []byte(strings.Join(shas, "\n")+"\n"), 0o644)
+}
+
+// ValidateCheck is the one full check make validate's own record stands in for.
+const ValidateCheck = "make validate"
+
+// Validated is one PASS make validate recorded for a commit.
+type Validated struct {
+	SHA, Took string
+	At        time.Time
+}
+
+func (v Validated) skipLine(worktree string) string {
+	return fmt.Sprintf("check skipped: make validate passed at %s at %s (%s, %s)",
+		gitdir.ShortSHA(v.SHA), v.At.Format(time.RFC3339), v.Took, validatedPath(worktree))
+}
+
+func (v Validated) record() string {
+	return fmt.Sprintf("check PASS at %s (make validate's own run at %s, %s)", gitdir.ShortSHA(v.SHA), v.At.Format(time.RFC3339), v.Took)
+}
+
+func validatedPath(worktree string) string { return filepath.Join(stateDir(worktree), "validated") }
+
+// ValidatedAt is the newest PASS make validate recorded at sha in this
+// worktree (the Makefile's validate target writes "<sha> <time> <seconds>s"
+// lines), nil when there is none; a line it can't read is no record.
+func ValidatedAt(worktree, sha string) *Validated {
+	b, err := os.ReadFile(validatedPath(worktree))
+	if err != nil || sha == "" {
+		return nil
+	}
+	var found *Validated
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) != 3 || f[0] != sha {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339, f[1]); err == nil {
+			found = &Validated{SHA: sha, At: at, Took: f[2]}
+		}
+	}
+	return found
+}
+
+// validated is make validate's record at head when it stands in for the
+// check: the check is make validate alone and the tree holds nothing but the
+// commit, untracked files included.
+func (r *runner) validated(head string) *Validated {
+	if len(r.o.Check) != 1 || strings.TrimSpace(r.o.Check[0]) != ValidateCheck {
+		return nil
+	}
+	if st, err := r.git(r.o.Worktree, "status", "--porcelain"); err != nil || st != "" {
+		return nil
+	}
+	return ValidatedAt(r.o.Worktree, head)
 }
 
 func (r *runner) head() string { return r.rev("HEAD") }

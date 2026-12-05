@@ -3,7 +3,6 @@ package viewer
 import (
 	"bufio"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -72,6 +71,10 @@ type MilestoneRow struct {
 	// never finds them (privacy.NoRefs). Listed, never a failing check:
 	// main also carries the next version's work.
 	NoRefs []privacy.NoRefsCommit
+	// StrayChecks are the guided check scripts the release branch has
+	// that main's tip lacks (privacy.StrayChecks): a pick brought them,
+	// and the candidate's checks fail on them. Listed, never a check.
+	StrayChecks []string
 	// Patch: a patch release on the existing branch (ReleaseWait.Patch).
 	Patch bool
 }
@@ -129,9 +132,9 @@ var gitBranchState = func(root, branch string) (BranchState, bool) {
 		return BranchState{}, false
 	}
 	out, ok := refsKept(root, []string{"branch-state"}, func() refsOutput {
-		out, err := exec.Command("git", "-C", root, "for-each-ref",
+		out, err := gitRead("-C", root, "for-each-ref",
 			"--format=%(HEAD)%00%(refname:short)%00%(upstream:short)%00%(upstream:track)%00%(objectname)%00%(committerdate:unix)",
-			"refs/heads").Output()
+			"refs/heads")
 		return refsOutput{string(out), err == nil}
 	}).get()
 	if !ok {
@@ -237,6 +240,7 @@ func buildReleaseWait(proj *tracker.Project, wf *tracker.WorkflowConfig, cs *can
 				ms.Worktree = filepath.Join(ciRootFor(proj), ".worktrees", milestone.ReleaseWorktreeName(ms.Cut))
 				ms.addPicked(root, items, cs)
 				ms.NoRefs = gitNoRefs(root, b, changelog)
+				ms.StrayChecks = gitStrayChecks(root, b)
 			}
 			ms.addCandidate(root, head, changelog)
 		} else {
@@ -303,6 +307,7 @@ func releaseWaitMarkdown(b *strings.Builder, rw *ReleaseWait, now time.Time) {
 			candidateMarkdown(b, ms.Candidate, now)
 		}
 		noRefsMarkdown(b, ms)
+		strayChecksMarkdown(b, ms)
 	}
 	if p := rw.Patch; p != nil {
 		fmt.Fprintf(b, "- Patch %s on %s: ", p.Cut, p.Branch)
@@ -315,6 +320,7 @@ func releaseWaitMarkdown(b *strings.Builder, rw *ReleaseWait, now time.Time) {
 			fmt.Fprintf(b, "not ready: %s\n", strings.Join(p.Reasons(), "; "))
 		}
 		noRefsMarkdown(b, p)
+		strayChecksMarkdown(b, p)
 	}
 	if rw.Changelog != "" {
 		if len(rw.Unreleased) == 0 {
@@ -353,6 +359,18 @@ func noRefsMarkdown(b *strings.Builder, ms *MilestoneRow) {
 			break
 		}
 		fmt.Fprintf(b, "    - %s %s: %s\n", gitdir.ShortSHA(c.SHA), c.Subject, c.PickCommand())
+	}
+}
+
+// strayChecksMarkdown lists the guided check scripts the row's branch has
+// that main's tip lacks.
+func strayChecksMarkdown(b *strings.Builder, ms *MilestoneRow) {
+	if len(ms.StrayChecks) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "  - Guided check scripts on %s that main no longer has (remove them on the branch before the next candidate): %d\n", ms.Branch, len(ms.StrayChecks))
+	for _, f := range ms.StrayChecks {
+		fmt.Fprintf(b, "    - %s\n", f)
 	}
 }
 

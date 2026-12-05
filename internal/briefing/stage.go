@@ -48,6 +48,7 @@ func buildStageBriefing(in stageInput) (string, tracker.StageBriefing) {
 		{name: "head", text: stageHead(in)},
 		{name: "stage", text: inject(stageWork(in))},
 		{name: "how", text: inject(stageHowTo(issue.Slug, wf, in.yoloOn))},
+		{name: "experiment", text: inject(ExperimentPromptSection(issue, wf))},
 		{name: "worktree", text: tracker.WorktreePromptSection(proj, issue, in.worktree.Path, in.worktree.Branch)},
 		{name: "handoff", text: tracker.HandoffPromptSection(wf)},
 		{name: "lead", text: inject(tracker.LeadPromptSection(issue, in.route) + tracker.LandPromptLine(wf))},
@@ -155,6 +156,9 @@ func stageHead(in stageInput) string {
 	fmt.Fprintf(&b, "You have been assigned this issue at one stage: %s, status %s.\n\n", issue.Slug, issue.Status)
 	b.WriteString("## You start this stage fresh\n\n")
 	b.WriteString("This session has no chat from earlier stages, on purpose: what they settled is in the files below. Read them first, then carry on from HANDOFF.md's next step.\n")
+	if tracker.ContextRotatePending(issue.Comments(), issue.Status) {
+		fmt.Fprintf(&b, "The session before you stopped mid-stage at %s because its context passed the workflow's bound (workers: rotate_context): the stage's work may be half done, so check its boxes and HANDOFF.md before redoing anything.\n", issue.Status)
+	}
 	fmt.Fprintf(&b, "- The issue: %s (read it; never edit it by hand: issue-cli does that).\n", absPath(issue.FilePath))
 	if prev, sections := wf.PreviousStageSections(issue.Status); len(sections) > 0 {
 		fmt.Fprintf(&b, "- What the stage before wrote (%s): %s in that file.\n", prev, sectionList(sections))

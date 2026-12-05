@@ -1,0 +1,6 @@
+go test fuzz v1
+string("two\nlines")
+string("owner\nrelayed")
+string("say\nit")
+string("N-26")
+string("## Decisions\n```\n- **D-9** · 2026-11-29 · owner: fenced\n```\n")

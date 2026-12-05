@@ -5,13 +5,19 @@
 package loadavg
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// sysctlLimit bounds the sysctl call: it answers at once, and auto-start
+// reads the load on every lead tick.
+const sysctlLimit = 5 * time.Second
 
 // Read takes one reading now: the 1- and 5-minute averages. ok is false
 // when this OS has no reader or the read failed.
@@ -21,7 +27,9 @@ func Read() (avg1, avg5 float64, ok bool) {
 	switch runtime.GOOS {
 	case "darwin", "freebsd", "netbsd", "openbsd", "dragonfly":
 		var out []byte
-		out, err = exec.Command("sysctl", "-n", "vm.loadavg").Output()
+		ctx, cancel := context.WithTimeout(context.Background(), sysctlLimit)
+		out, err = exec.CommandContext(ctx, "sysctl", "-n", "vm.loadavg").Output()
+		cancel()
 		if err == nil {
 			avg, err = ParseSysctl(string(out))
 		}

@@ -1,0 +1,24 @@
+{
+  "command": "doctor leaks",
+  "keys": {
+    ".": "object",
+    "leaks": "array",
+    "leaks[]": "object",
+    "leaks[].age_ns": "number",
+    "leaks[].kind": "string",
+    "leaks[].pid": "number",
+    "leaks[].stop": "string",
+    "leaks[].what": "string",
+    "leaks[].why": "string",
+    "trace_read": "bool",
+    "traced": "array",
+    "traced[]": "object",
+    "traced[].age_ns": "number",
+    "traced[].kind": "string",
+    "traced[].pid": "number",
+    "traced[].stop": "string",
+    "traced[].traced": "bool",
+    "traced[].what": "string",
+    "traced[].why": "string"
+  }
+}

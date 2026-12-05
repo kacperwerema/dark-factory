@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,11 +55,10 @@ func runStatus(ctx *Context, args []string) error {
 	fs := newFlagSet("status", ctx)
 	md := fs.Bool("md", false, "the text stand-up (the default)")
 	hq := fs.Bool("hq", false, "the HQ report: an executive summary of every department")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		return maxArgs(0, &usageError{msg: fmt.Sprintf("status takes no slug: it prints the project's stand-up.\nAn issue's status: %s", tracker.InjectProject(ctx.Project, "issue-cli show "+fs.Arg(0)))})(fs)
+	}); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return &usageError{msg: fmt.Sprintf("status takes no slug: it prints the project's stand-up.\nAn issue's status: %s", tracker.InjectProject(ctx.Project, "issue-cli show "+fs.Arg(0)))}
 	}
 	if *md && ctx.JSONOutput {
 		return &usageError{msg: "status: pick --md or --json, not both"}

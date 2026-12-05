@@ -85,7 +85,7 @@
   function land() {
     var h = decodeURIComponent(location.hash.slice(1));
     var open = document.querySelector('.wb-fl-insp:not([hidden])');
-    if (h === 'yolo') { tab('yolo'); }
+    if (h === 'yolo' || h === 'radio') { tab(h); }
     else if (h.indexOf('room-') === 0 && pick(h.slice(5), false)) { /* picked */ }
     // #dept-<key> with no element of that id (a room without connectors):
     // open the department's room.
@@ -108,6 +108,6 @@
   land();
   window.addEventListener('hashchange', land);
   window.addEventListener('resize', fit);
-  // The rail's tabs start on Room unless the hash says After YOLO.
-  if (location.hash !== '#yolo') tab('room');
+  // The rail's tabs start on Room unless the hash says After YOLO or Radio.
+  if (location.hash !== '#yolo' && location.hash !== '#radio') tab('room');
 })();

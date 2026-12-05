@@ -1,0 +1,5 @@
+go test fuzz v1
+string("Use ${x} and $$ here")
+string("${HOME}")
+string("${1}x")
+string("$")

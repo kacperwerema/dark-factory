@@ -2,36 +2,8 @@ package testids
 
 func init() {
 	IDs = append(IDs,
-		// Updates tab (templates/updates.html), and /updates (updates_overview.html).
-		"updates.page",
-		"updates.flash",
-		"updates.undo",
-		"updates.template",
-		"updates.state",
-		"updates.empty",
-		"updates.filters",
-		"updates.filter.*",
-		"updates.card.*",
-		"updates.card.*.installing",
-		"updates.card.*.session",
-		"updates.card.*.details",
-		"updates.card.*.snippet",
-		"updates.card.*.setup",
-		"updates.card.*.install",
-		"updates.card.*.words",
-		"updates.card.*.start",
-		"updates.card.*.decline",
-		"updates.installed",
-		"updates.declined",
-		"updates.declined.*",
-		"updates.declined.*.reopen",
-		"updates.overview",
-		"updates.overview.stats",
-		"updates.overview.row",
-
 		// /updates on the Workshop Board (updates_overview_wb.html, wb/upd-*).
 		"updates_overview.page",
-		"updates_overview.classic",
 		"updates_overview.empty",
 		"updates_overview.tally",
 		"updates_overview.tally.*",
@@ -44,7 +16,6 @@ func init() {
 		// The hall's Updates screen (templates/updates_wb.html and
 		// _workshop_updates.html, /p/<project>/updates): L2 of the Workshop Board.
 		"upd.page",
-		"upd.classic",
 		"upd.flash",
 		"upd.undo",
 		"upd.delivery",

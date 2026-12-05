@@ -6,8 +6,8 @@ templates: [development]
 sources: ["internal/viewer/handlers_playtest.go", "internal/viewer/static/playtest-run.js", "internal/tracker/playtest_command.go"]
 title: "Run the playtest from the page"
 what: |
-  Wherever the viewer says your playtest is due (the station step, the Needs-you
-  band, the Evidence tab), ▶ Run playtest opens tmux window playtest-<slug> in the
+  Wherever the viewer says your playtest is due (the station step,
+  the Evidence tab), ▶ Run playtest opens tmux window playtest-<slug> in the
   checkout holding the session and runs `playtest_command:` (default
   `make playtest ISSUE={slug}`). When it closes the page lists each judged step and
   offers Tick passed boxes, which runs `playtest_report:` (default

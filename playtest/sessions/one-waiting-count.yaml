@@ -16,7 +16,7 @@ steps:
       - open: /p/{project}/needs-you
     checks:
       - text_equals: { target: needs_you.count, text: "5" }
-    do: Open Needs you, then the Report, the classic Status page, the CEO chat, /crew and /updates.
+    do: Open Needs you, then the Report, the CEO chat, /crew and /updates.
     expect: The same number of things waiting on you on every one of them.
   - id: TP3
     title: The Report says 5
@@ -26,13 +26,6 @@ steps:
     checks:
       - text_contains: { target: map.waiting, text: "5 waiting on you" }
       - text_contains: { target: report.card.waiting, text: "5" }
-  - id: TP6
-    title: The classic Status card says 5
-    proves: [AC1]
-    setup:
-      - open: /p/{project}/status?classic=1
-    checks:
-      - text_equals: { target: status.waiting.count, text: "5" }
   - id: TP7
     title: The lead chat says 5
     proves: [AC1]
@@ -54,10 +47,3 @@ steps:
       - open: /updates
     checks:
       - text_contains: { target: map.waiting, text: "5 waiting on you" }
-  - id: TP5
-    title: The Board's chip says it counts issues with a marker
-    proves: [AC1]
-    setup:
-      - open: /p/{project}/workboard?classic=1
-    checks:
-      - text_contains: { target: workboard.filter.waiting, text: "Issues with a marker" }

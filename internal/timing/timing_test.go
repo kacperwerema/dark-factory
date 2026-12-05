@@ -59,7 +59,7 @@ func TestRunLimitAlone(t *testing.T) {
 	if r := (Check{Limit: time.Second}).Run(op, nil); r.Slow || calls != 1 || r.BestBase != 0 {
 		t.Errorf("under the limit: %+v after %d calls", r, calls)
 	}
-	r := (Check{Limit: time.Second, Rounds: 2}).Run(steady(2*time.Second), nil)
+	r := (Check{Limit: time.Second, Rounds: 2, Load: quiet}).Run(steady(2*time.Second), nil)
 	if !r.Slow || r.Rounds != 2 || strings.Contains(r.String(), "baseline") {
 		t.Errorf("over the limit with no baseline: %+v %s", r, r)
 	}
@@ -88,11 +88,20 @@ func TestOfTimesTheCall(t *testing.T) {
 	}
 }
 
-// quiet and saturated are stand-in load readings for a 14-core machine.
-func quiet() (float64, int, bool)     { return 4, 14, true }
-func saturated() (float64, int, bool) { return 65.8, 14, true }
+// quiet, saturated and overloaded are stand-in load readings for a
+// 14-core machine: under the cores, above them, and above OverloadFactor×
+// them (bd92098's red run).
+func quiet() (float64, int, bool)      { return 4, 14, true }
+func saturated() (float64, int, bool)  { return 50, 14, true }
+func overloaded() (float64, int, bool) { return 114.3, 14, true }
 
-// The samples 9dead35's red run took (load 65.8 on 14 cores): /status best
+// noSleep is a stand-in Sleep that only counts the wait.
+func noSleep(waited *time.Duration) func(time.Duration) {
+	return func(d time.Duration) { *waited += d }
+}
+
+// The samples 9dead35's red run took (at load 65.8 on 14 cores; read
+// here at 50, under OverloadFactor× the cores): /status best
 // 211.1 ms against /board 56.1 ms is 3.76× the baseline. On a saturated
 // machine (load above the core count) Ratio doubles and it passes, saying
 // so; on a quiet reading it still fails; a page 5× slower (11.9× in that
@@ -103,7 +112,7 @@ func TestRunWidensTheRatioOnASaturatedMachine(t *testing.T) {
 	if r.Slow || !r.Saturated || r.Allowed != 336600*time.Microsecond {
 		t.Errorf("3.76× on a saturated machine: %+v", r)
 	}
-	if s := r.String(); !strings.Contains(s, "load 65.8 on 14 cores") || !strings.Contains(s, "6×") {
+	if s := r.String(); !strings.Contains(s, "load 50.0 on 14 cores") || !strings.Contains(s, "6×") {
 		t.Errorf("a widened pass does not say so: %s", s)
 	}
 	c.Load = quiet
@@ -115,8 +124,32 @@ func TestRunWidensTheRatioOnASaturatedMachine(t *testing.T) {
 	if !r.Slow {
 		t.Fatalf("a page 5× slower passed on a saturated machine: %+v", r)
 	}
-	if s := r.String(); !strings.Contains(s, "load 65.8 on 14 cores") {
-		t.Errorf("the failure does not name the load: %s", s)
+	if s := r.String(); !strings.Contains(s, "load 50.0 on 14 cores") || !strings.Contains(s, Marker) {
+		t.Errorf("the failure does not name the load and the marker: %s", s)
+	}
+}
+
+// Slack 1 keeps Ratio on a saturated machine: a baseline doing the
+// operation's own work (cpuload's sample against the ps and lsof it
+// starts) is slowed alike, and a sample made 3× slower (300 ms against
+// 100 ms) has to fail at Ratio 1.5 there, as it does on a quiet one. A
+// sample 1.1× its baseline passes, and the result names the ratio it was
+// held to.
+func TestRunSlackOneKeepsTheRatioWhenSaturated(t *testing.T) {
+	c := Check{Limit: 50 * time.Millisecond, Ratio: 1.5, Slack: 1, Load: saturated}
+	r := c.Run(steady(300*time.Millisecond), steady(100*time.Millisecond))
+	if !r.Slow || !r.Saturated || r.Allowed != 150*time.Millisecond {
+		t.Errorf("3× with Slack 1 on a saturated machine: %+v", r)
+	}
+	if s := r.String(); !strings.Contains(s, "ratio kept at 1.5×") {
+		t.Errorf("the result does not name the ratio held: %s", s)
+	}
+	if r := c.Run(steady(110*time.Millisecond), steady(100*time.Millisecond)); r.Slow {
+		t.Errorf("1.1× with Slack 1 failed: %+v", r)
+	}
+	c.Slack = 0
+	if r := c.Run(steady(300*time.Millisecond), steady(100*time.Millisecond)); r.Slow || r.Allowed != 300*time.Millisecond {
+		t.Errorf("Slack 0 did not double Ratio: %+v", r)
 	}
 }
 
@@ -147,6 +180,103 @@ func TestRunReadsTheLoadOnlyWhenSlow(t *testing.T) {
 		t.Errorf("Limit alone widened: %+v", r)
 	}
 }
+
+// bd92098's red run: /systems best 678.5 ms against a 13.3 ms /issues.json
+// baseline (limit 300 ms, ratio 3) at load 114.3 on 14 cores. Past
+// OverloadFactor× the cores the check waits for the load to fall, measures
+// again, and still overloaded is skipped, saying so; the same page at load
+// 10 fails.
+func TestRunSkipsAnOverloadedMachine(t *testing.T) {
+	var waited time.Duration
+	c := Check{Limit: 300 * time.Millisecond, Ratio: 3, Load: overloaded, Sleep: noSleep(&waited)}
+	ops := 0
+	op := func() time.Duration { ops++; return 678500 * time.Microsecond }
+	r := c.Run(op, steady(13300*time.Microsecond))
+	if r.Slow || !r.Skipped || !r.Remeasured || waited != SettleWait || ops != 2*DefaultRounds {
+		t.Fatalf("a slow page at load 114.3 on 14 cores: %+v after waiting %v and %d ops", r, waited, ops)
+	}
+	if s := r.String(); !strings.HasPrefix(s, "skipped: saturated (load 114.3 on 14 cores)") {
+		t.Errorf("message = %s", s)
+	}
+	skipped := false
+	ft := &fakeT{TB: t, skip: func() { skipped = true }}
+	r.SkipSaturated(ft)
+	if !skipped {
+		t.Error("SkipSaturated did not skip an overloaded check")
+	}
+
+	c.Load = func() (float64, int, bool) { return 10, 14, true }
+	waited = 0
+	r = c.Run(steady(678500*time.Microsecond), steady(13300*time.Microsecond))
+	if !r.Slow || r.Skipped || r.Remeasured || waited != 0 {
+		t.Fatalf("a slow page at load 10 on 14 cores: %+v (waited %v)", r, waited)
+	}
+	if s := r.String(); !strings.Contains(s, "load 10.0 on 14 cores") || !strings.Contains(s, Marker) {
+		t.Errorf("message = %s", s)
+	}
+	skipped = false
+	r.SkipSaturated(ft)
+	// Under -race a slow result skips (make race is after races, not time).
+	if skipped != RaceDetector {
+		t.Errorf("SkipSaturated under the overload skipped=%v, want %v (race detector %v)", skipped, RaceDetector, RaceDetector)
+	}
+}
+
+// Load that falls while the check waits ends the wait; a second
+// measurement that is slow under OverloadFactor× the cores fails, and one
+// that passes passes. Load that rises past it during the rounds counts,
+// and a Limit-alone check is skipped on an overloaded machine too.
+func TestRunRemeasuresWhenTheLoadFalls(t *testing.T) {
+	reads := 0
+	falling := func() (float64, int, bool) {
+		reads++
+		if reads <= 3 {
+			return 114.3, 14, true
+		}
+		return 12, 14, true
+	}
+	var waited time.Duration
+	c := Check{Limit: 300 * time.Millisecond, Ratio: 3, Rounds: 2, Load: falling, Sleep: noSleep(&waited)}
+	r := c.Run(steady(678500*time.Microsecond), steady(13300*time.Microsecond))
+	if !r.Slow || r.Skipped || !r.Remeasured || waited >= SettleWait || !strings.Contains(r.String(), "measured twice") {
+		t.Errorf("load that fell to 12: %+v (waited %v)", r, waited)
+	}
+
+	reads, waited = 0, 0
+	c.Load = falling
+	r = c.Run(timer(10*time.Millisecond, 2, 68), steady(13300*time.Microsecond))
+	if r.Slow || r.Skipped || !r.Remeasured {
+		t.Errorf("a page fast once the load fell: %+v", r)
+	}
+
+	rising := func() (float64, int, bool) {
+		reads++
+		if reads <= 2 {
+			return 10, 14, true
+		}
+		return 114.3, 14, true
+	}
+	reads, waited = 0, 0
+	c.Load = rising
+	if r := c.Run(steady(678500*time.Microsecond), steady(13300*time.Microsecond)); !r.Skipped {
+		t.Errorf("load that rose past 4× the cores during the rounds: %+v", r)
+	}
+
+	waited = 0
+	c = Check{Limit: time.Second, Rounds: 2, Load: overloaded, Sleep: noSleep(&waited)}
+	if r := c.Run(steady(2*time.Second), nil); !r.Skipped || r.Slow {
+		t.Errorf("Limit alone on an overloaded machine: %+v", r)
+	}
+}
+
+// fakeT records a Skip instead of ending the test.
+type fakeT struct {
+	testing.TB
+	skip func()
+}
+
+func (f *fakeT) Helper()          {}
+func (f *fakeT) Skip(args ...any) { f.skip() }
 
 // The shape v0.65.0's public CI had (ubuntu, run 44957743950): a warm
 // /status of 36 ms against a /board of 60 ms. Made 5× slower it is 180 ms,
@@ -180,5 +310,28 @@ func TestSlowedIsReportedSlowWhereTheBaselineIsSlowToo(t *testing.T) {
 	c.Load = saturated
 	if r := c.Run(c.Slowed(5, page, board)); r.Slow || !r.Saturated {
 		t.Errorf("on a saturated reading the stand-in should pass, saying so: %+v", r)
+	}
+}
+
+// A negative check (the old code must fail the limit) reads Missed, not
+// Slow: at load 63 on 14 cores TestBuildStaleCurrentBuildBeatsTheWalk's old
+// code was slow twice, Skipped with Slow false, and read as a pass. A
+// passing operation is not Missed at any load.
+func TestMissedCountsAnOverloadedSkipAsSlow(t *testing.T) {
+	var waited time.Duration
+	c := Check{Ratio: 0.8, Slack: 1, Load: overloaded, Sleep: noSleep(&waited)}
+	r := c.Run(steady(203*time.Millisecond), steady(195*time.Millisecond))
+	if !r.Skipped || r.Slow || !r.Missed() {
+		t.Errorf("a slow operation skipped at load 114.3 on 14 cores: Missed() = %v, want true (%+v)", r.Missed(), r)
+	}
+	c.Load = func() (float64, int, bool) { return 10, 14, true }
+	if r := c.Run(steady(203*time.Millisecond), steady(195*time.Millisecond)); !r.Missed() {
+		t.Errorf("a slow operation at load 10: Missed() = false (%+v)", r)
+	}
+	for _, load := range []func() (float64, int, bool){overloaded, c.Load} {
+		c.Load = load
+		if r := c.Run(steady(100*time.Millisecond), steady(195*time.Millisecond)); r.Missed() {
+			t.Errorf("a passing operation: Missed() = true (%+v)", r)
+		}
 	}
 }

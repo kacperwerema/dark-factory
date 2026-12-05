@@ -1,5 +1,5 @@
 id: proof-links
-version: v0.58.0
+version: v0.66.0
 category: gates
 propose: true
 templates: [development]
@@ -16,6 +16,11 @@ what: |
   `issue-cli prove <slug> --run` runs the tests the links name (go test) and posts
   that tests: comment; commits touching only docs, playtest sessions or check scripts
   don't make it stale.
+  Two proofs pass the gate but leave the box open, so it never reads as measured
+  early: an `after install: <command>` value (and a criterion naming
+  `(after install: …)`) ticks on the lead's `tests: after install of <version>: <AC>
+  pass` comment, and a criterion ticks only once every playtest step that claims it
+  passed.
   The shipping prompt asks for `risk:` comments on anything to watch after the ship.
   Some boxes are the owner's and no proof ticks them: a playtest judgement step's
   criterion, a box a guided check left to the owner, every `## Human Testing` box, and

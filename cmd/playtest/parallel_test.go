@@ -75,15 +75,21 @@ func TestRunPoolRunsEveryItemOnce(t *testing.T) {
 		t.Fatalf("blocked machine: worker 0 ran %d of 20 (by worker %v)", byWorker[0], byWorker)
 	}
 
-	var ran atomic.Int64
+	// The count and the flag change under one lock: a worker preempted between
+	// them holds the others at their own count, so once the second item is
+	// counted only the two other workers' items in flight can follow.
+	ran := 0
 	var stopped atomic.Bool
 	runPool(3, 100, nil, stopped.Load, func(w, i int) {
-		if ran.Add(1) == 2 {
+		mu.Lock()
+		defer mu.Unlock()
+		ran++
+		if ran == 2 {
 			stopped.Store(true)
 		}
 	})
-	if n := ran.Load(); n > 4 {
-		t.Fatalf("stop: %d items ran after the stop, want at most the ones in flight", n)
+	if ran > 4 {
+		t.Fatalf("stop: %d items ran, want at most 4: the two before the stop and the two in flight", ran)
 	}
 }
 
@@ -128,9 +134,9 @@ func TestUXTestParallelMatchesSequential(t *testing.T) {
 
 	sessions := t.TempDir()
 	for i, check := range []string{
-		`visible: board.search`,
-		`text_equals: { target: board.column.backlog.count, text: "99" }`,
-		`visible: board.search`,
+		`visible: issues.page`,
+		`count: { pattern: issues.crate.*, within: issues.shelf.backlog, equals: 99 }`,
+		`visible: issues.page`,
 	} {
 		name := fmt.Sprintf("par-%d", i+1)
 		body := fmt.Sprintf(`session: %s
@@ -142,7 +148,7 @@ steps:
   - id: TP1
     title: step of %s
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/
     checks:
       - %s
 `, name, name, check)
@@ -193,10 +199,11 @@ steps:
 	if !strings.Contains(parOut, "ux-test: 3 workers") {
 		t.Errorf("no workers line:\n%s", parOut)
 	}
-	// Each session's block: its header, then only its own step and results
-	// lines until the next header.
+	// Each session's block: its header, then only its own step lines until
+	// the next header.
 	var cur string
-	for _, l := range strings.Split(parOut, "\n") {
+	lines := strings.Split(strings.TrimRight(parOut, "\n"), "\n")
+	for _, l := range lines {
 		if m := regexp.MustCompile(`^== ux-test (par-\d) `).FindStringSubmatch(l); m != nil {
 			cur = m[1]
 			continue
@@ -204,8 +211,19 @@ steps:
 		if strings.Contains(l, "step of par-") && !strings.Contains(l, "step of "+cur) {
 			t.Errorf("line %q sits in %s's block:\n%s", l, cur, parOut)
 		}
-		if strings.HasPrefix(l, "results: ") && !strings.Contains(l, string(filepath.Separator)+cur+string(filepath.Separator)) {
-			t.Errorf("line %q sits in %s's block", l, cur)
+	}
+	// The results paths are the output's last lines, one per session in
+	// session order, and nowhere else.
+	if len(lines) < 3 {
+		t.Fatalf("output too short:\n%s", parOut)
+	}
+	for i, l := range lines[len(lines)-3:] {
+		name := fmt.Sprintf("par-%d", i+1)
+		if !strings.HasPrefix(l, "results: ") || !strings.Contains(l, string(filepath.Separator)+name+string(filepath.Separator)) {
+			t.Errorf("last lines: line %d is %q, want %s's results path:\n%s", i+1, l, name, parOut)
 		}
+	}
+	if n := strings.Count(parOut, "results: "); n != 3 {
+		t.Errorf("%d results lines, want 3:\n%s", n, parOut)
 	}
 }

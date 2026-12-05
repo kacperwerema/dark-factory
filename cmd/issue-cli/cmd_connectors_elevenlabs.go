@@ -63,11 +63,8 @@ func runVoicesSearch(ctx *Context, addr string, c *tracker.Connector, args []str
 	fs.BoolVar(&q.Commercial, "commercial", false, "only voices with no terms beyond the plan's (no custom rate, no live moderation)")
 	fs.IntVar(&q.Limit, "limit", 20, "how many voices, at most 100")
 	asJSON := fs.Bool("json", false, "print the voices as JSON")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(0, &usageError{msg: elevenUsage(addr)})); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return &usageError{msg: elevenUsage(addr)}
 	}
 	base, h, err := elevenAccess(addr, c)
 	if err != nil {
@@ -117,10 +114,10 @@ func runMeteredMusic(ctx *Context, dept *tracker.Department, addr string, c *tra
 	out := fs.String("out", "", "where the MP3 goes: the reel's folder")
 	instrumental := fs.Bool("instrumental", false, "no vocals")
 	model := fs.String("model", "", "the model id (default: ElevenLabs' default)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(0, &usageError{msg: elevenUsage(addr)})); err != nil {
 		return err
 	}
-	if *out == "" || *lengthMS == 0 || (*prompt == "") == (*promptFile == "") || fs.NArg() > 0 {
+	if *out == "" || *lengthMS == 0 || (*prompt == "") == (*promptFile == "") {
 		return &usageError{msg: elevenUsage(addr)}
 	}
 	if *lengthMS < connectors.MusicMinMS || *lengthMS > connectors.MusicMaxMS {

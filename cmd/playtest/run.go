@@ -19,7 +19,10 @@ type Runner struct {
 	RunsRoot    string
 	Build       string
 	Keep        bool
-	Out         io.Writer
+	// Fresh stages a scenario for every step and viewport instead of
+	// sharing the session's unchanged board (-fresh, shared.go).
+	Fresh bool
+	Out   io.Writer
 	// OwnIssue is the issue this run is for (-issue, else the work/<slug>
 	// branch). An auto run of another issue's session keeps no shots except
 	// failing ones; "" keeps every shot. See OwnIssue().
@@ -141,7 +144,24 @@ func (r *Runner) binaries() (*Binaries, error) {
 		return nil, err
 	}
 	r.bins = b
+	r.settleBuild()
 	return b, nil
+}
+
+// settleBuild names the run's build again once the binaries are built: an
+// edit saved while go build ran may or may not be in them, so the id read
+// before the build names neither for sure. Such a run is build "unknown":
+// the flaky count pairs it with no other run, and no later run reuses it.
+// (radio-comments/TP4 on 2026-11-17 failed and passed on one id, the fix
+// saved during the second run's build.)
+func (r *Runner) settleBuild() {
+	if r.Build == "" || r.Build == "unknown" {
+		return
+	}
+	if now := BuildID(r.Repo); now != r.Build {
+		fmt.Fprintf(r.Out, "the checkout changed while building (%s, now %s): this run's build is unknown\n", r.Build, now)
+		r.Build = "unknown"
+	}
 }
 
 // chain returns the actions that bring a step to its state: the setup and
@@ -158,8 +178,9 @@ func chain(s *Session, st *Step) []Action {
 }
 
 // UXTest runs every step's machine checks with no human, at every viewport,
-// each in a fresh scenario and browser context. only limits it to some step
-// ids.
+// each in a fresh browser context on a scenario no earlier step changed:
+// steps share the session's board while each one leaves it as it found it
+// (shared.go). only limits it to some step ids.
 func (r *Runner) UXTest(b *Browser, s *Session, only map[string]bool) (*Results, string, error) {
 	bins, err := r.binaries()
 	if err != nil {
@@ -170,11 +191,23 @@ func (r *Runner) UXTest(b *Browser, s *Session, only map[string]bool) (*Results,
 	if err != nil {
 		return nil, "", err
 	}
-	if root != r.RunsRoot {
-		fmt.Fprintf(r.Out, "%s is %s's session: its run goes to %s, where that issue's Evidence tab reads it\n", s.Name, s.Issue, root)
-	}
 	res := &Results{Session: s.Name, Issue: s.Issue, Title: s.Title, Mode: "auto", Build: r.Build, Started: time.Now().Format(time.RFC3339)}
 	fmt.Fprintf(r.Out, "\n== ux-test %s (%s) ==\n", s.Name, s.Issue)
+	// order is every step run (a step at a viewport), so each run knows
+	// the next one's step (the shared board's spare, shared.go).
+	var order []*Step
+	for _, st := range s.Steps {
+		if len(only) == 0 || only[st.ID] {
+			for range s.StepViewports(st) {
+				order = append(order, st)
+			}
+		}
+	}
+	// boards is the session's running scenario, shared by the steps that
+	// leave it unchanged (shared.go); one per UXTest call, so parallel
+	// sessions (-jobs) never share one.
+	boards := &sharedBoard{}
+	at := 0
 	for _, st := range s.Steps {
 		if len(only) > 0 && !only[st.ID] {
 			continue
@@ -188,7 +221,12 @@ func (r *Runner) UXTest(b *Browser, s *Session, only map[string]bool) (*Results,
 		}
 		stepStart := time.Now()
 		for _, vp := range s.StepViewports(st) {
-			vr := r.runStep(b, bins, s, st, vp, dir)
+			at++
+			var next *Step
+			if at < len(order) {
+				next = order[at]
+			}
+			vr := r.runStep(b, bins, boards, s, st, vp, dir, next)
 			sr.Viewports = append(sr.Viewports, vr)
 			if vr.Status == StatusFail {
 				sr.Status = StatusFail
@@ -197,6 +235,8 @@ func (r *Runner) UXTest(b *Browser, s *Session, only map[string]bool) (*Results,
 		sr.DurationMS = time.Since(stepStart).Milliseconds()
 		r.printStep(sr, dir)
 	}
+	boards.close()
+	fmt.Fprintf(r.Out, "boards: %d staged, %d reused by a later step (shared while unchanged)\n", boards.Started, boards.Reused)
 	if err := res.Write(dir); err != nil {
 		return nil, "", err
 	}
@@ -238,8 +278,10 @@ func (r *Runner) printStep(sr *StepResult, dir string) {
 	}
 }
 
-// runStep runs one step at one viewport in a fresh scenario.
-func (r *Runner) runStep(b *Browser, bins *Binaries, s *Session, st *Step, vp Viewport, dir string) *ViewportResult {
+// runStep runs one step at one viewport on an unchanged scenario: the
+// session's shared one, or a fresh one when the last step changed it.
+// next is the step of the session's next step run, nil after the last.
+func (r *Runner) runStep(b *Browser, bins *Binaries, boards *sharedBoard, s *Session, st *Step, vp Viewport, dir string, next *Step) *ViewportResult {
 	vr := &ViewportResult{Viewport: vp.String(), Status: StatusPass}
 	name := fmt.Sprintf("%s-%s", st.ID, vp)
 	logPath := filepath.Join(dir, "logs", name+".log")
@@ -256,11 +298,14 @@ func (r *Runner) runStep(b *Browser, bins *Binaries, s *Session, st *Step, vp Vi
 		return vr
 	}
 
-	sc, err := StartScenario(r.ScenarioDir, s.Scenario, bins, logf)
+	sc, skip, err := boards.take(r, bins, s, st, logf, next)
 	if err != nil {
 		return fail("scenario %s: %v", s.Scenario, err)
 	}
-	defer sc.Stop(r.Keep)
+	// Hand the board back once the step is done: the next step reuses it
+	// only if this one left it as it found it (shared.go).
+	var probe *requestProbe
+	defer func() { boards.give(sc, st, s, vr, probe, logf) }()
 	fmt.Fprintf(logf, "scenario %s at %s (board %s)\n", s.Scenario, sc.Root, sc.Base)
 
 	scripts := append([]string{checksJS, noMotionJS}, r.pageScripts...)
@@ -273,6 +318,7 @@ func (r *Runner) runStep(b *Browser, bins *Binaries, s *Session, st *Step, vp Vi
 		return fail("browser: %v", err)
 	}
 	defer pg.Close()
+	probe = watchRequests(pg, sc.Base)
 
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()
@@ -306,13 +352,23 @@ func (r *Runner) runStep(b *Browser, bins *Binaries, s *Session, st *Step, vp Vi
 			vr.Screenshot = filepath.ToSlash(rel)
 		}
 	}
-	for _, a := range append(chain(s, st), st.act...) {
+	// skip: the shared board already ran this step's leading setup, as the
+	// step before did it the same way (shared.go).
+	acts := append(chain(s, st), st.act...)
+	setupEnd, _, _ := prelude(s, st)
+	for i, a := range acts[skip:] {
+		if skip == 0 && i == setupEnd && setupEnd > 0 {
+			boards.afterPrelude(logf)
+		}
 		if err := env.do(ctx, a); err != nil {
 			vr.Status = StatusFail
 			shoot()
 			dumpTargets(ctx, pg, logf)
 			return fail("%s at %s:%d: %v", a.Kind, s.File, a.Line, err)
 		}
+	}
+	if skip == 0 && setupEnd > 0 && setupEnd == len(acts) {
+		boards.afterPrelude(logf)
 	}
 	vr.Checks = env.settle(ctx, st.checks, time.Duration(s.Settle())*time.Millisecond)
 	for _, c := range vr.Checks {

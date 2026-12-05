@@ -13,7 +13,7 @@ const BriefMax = 280
 // briefLabelRe matches the "**In short:**" label that opens a brief paragraph.
 var briefLabelRe = regexp.MustCompile(`(?i)^\*\*in short:?\*\*:?\s*`)
 
-// Brief is the one-paragraph summary the issue page's Issue tab leads with
+// Brief is the one-paragraph summary the station leads with
 // and `issue-cli show` prints, as markdown. It reads, in order: a paragraph
 // opening with "**In short:**", the first line of "## Bug", the body's
 // first prose paragraph before any "## " heading, then the first prose
@@ -41,27 +41,6 @@ func Brief(body string) string {
 		return cutBrief(paras[0].text)
 	}
 	return ""
-}
-
-// Lead is the first prose paragraph of markdown as plain text, cut to max
-// runes the way Brief is: the Issue tab's folded section rows show it.
-func Lead(markdown string, max int) string {
-	for _, p := range proseParagraphs(markdown) {
-		return cutText(capitalize(plainInline(briefLabelRe.ReplaceAllString(p.text, ""))), max)
-	}
-	return ""
-}
-
-var (
-	inlineLinkRe   = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
-	inlineMarkerRe = regexp.MustCompile("\\*\\*|__|`")
-)
-
-// plainInline drops inline markdown: emphasis markers, code ticks, and link
-// targets (the link text stays).
-func plainInline(s string) string {
-	s = inlineLinkRe.ReplaceAllString(s, "$1")
-	return inlineMarkerRe.ReplaceAllString(s, "")
 }
 
 func capitalize(s string) string {

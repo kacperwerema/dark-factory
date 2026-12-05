@@ -154,18 +154,70 @@ func run(shards []string, timesArg, plansArg, cacheListPath string, args []strin
 	if (len(shards) == 0 && !useCache) || hasRun || hasList || hasBench {
 		return goTest(args, stdout, stderr)
 	}
-	patterns := a.patterns
+	pkgs, err := runPackages(a.patterns)
+	if err != nil {
+		return 1, err
+	}
+	specs, sharded, code, err := shardSpecsFor(shards, pkgs)
+	if err != nil {
+		return code, err
+	}
+	profile, cover := a.flag("coverprofile")
+	pp := &procPlan{base: a.without("coverprofile"), useCache: useCache, cover: cover}
+	if err := pp.loadFresh(cacheListPath, pkgs, stderr); err != nil {
+		return 1, err
+	}
+	out := &lockedOut{stdout: stdout, stderr: stderr}
+	// Each process's profile goes to a temp folder, not beside <file>: a
+	// test that lists the repo would see them come and go, and go test's
+	// cache would rerun it next time.
+	if cover {
+		d, err := os.MkdirTemp("", "test-shards-cover-")
+		if err != nil {
+			return 1, err
+		}
+		defer os.RemoveAll(d)
+		pp.profDir = d
+	}
+	pp.addRest(pkgs, sharded)
+	listed, err := listShardTests(a.without("coverprofile", "json", "count", "v", "failfast", "shuffle"), specs)
+	if err != nil {
+		return 1, err
+	}
+	listingPath, err := writeListing(plansArg, specs, listed)
+	if err != nil {
+		return 1, err
+	}
+	if listingPath != "" && plansDir(plansArg) == "" {
+		defer os.RemoveAll(filepath.Dir(listingPath))
+	}
+	for si, s := range specs {
+		if err := pp.addShards(s, listed[si], timesArg, plansArg, stderr); err != nil {
+			return 1, err
+		}
+	}
+	code = pp.runAll(out, listingPath, stderr)
+	if cover {
+		if err := pp.mergeProfiles(profile); err != nil {
+			return max(code, 1), err
+		}
+	}
+	return code, nil
+}
+
+// runPackages is every package the patterns name, in the order go test
+// starts them. One go list per pattern: go list sorts what it prints, and
+// the order the patterns name packages in is the order go test starts them.
+func runPackages(patterns []string) ([]string, error) {
 	if len(patterns) == 0 {
 		patterns = []string{"."}
 	}
-	// One go list per pattern: go list sorts what it prints, and the
-	// order the patterns name packages in is the order go test starts them.
 	var pkgs []string
 	seenPkg := map[string]bool{}
 	for _, pat := range patterns {
 		paths, err := goList([]string{pat})
 		if err != nil {
-			return 1, err
+			return nil, err
 		}
 		for _, p := range paths {
 			if !seenPkg[p] {
@@ -174,6 +226,13 @@ func run(shards []string, timesArg, plansArg, cacheListPath string, args []strin
 			}
 		}
 	}
+	return pkgs, nil
+}
+
+// shardSpecsFor reads the -shard flags against the run's packages: only
+// what the run names is sharded, each package once. On an error the int is
+// the exit code: 2 for a malformed flag, 1 for go list.
+func shardSpecsFor(shards, pkgs []string) ([]shardSpec, map[string]bool, int, error) {
 	inRun := map[string]bool{}
 	for _, p := range pkgs {
 		inRun[p] = true
@@ -184,11 +243,11 @@ func run(shards []string, timesArg, plansArg, cacheListPath string, args []strin
 		pat, nStr, ok := strings.Cut(s, "=")
 		n, err := strconv.Atoi(nStr)
 		if !ok || err != nil || n < 1 {
-			return 2, fmt.Errorf("-shard %q: want <package>=<n>", s)
+			return nil, nil, 2, fmt.Errorf("-shard %q: want <package>=<n>", s)
 		}
 		paths, err := goList([]string{pat})
 		if err != nil {
-			return 1, err
+			return nil, nil, 1, err
 		}
 		for _, p := range paths {
 			if inRun[p] && !sharded[p] { // shard only what the run names
@@ -197,95 +256,105 @@ func run(shards []string, timesArg, plansArg, cacheListPath string, args []strin
 			}
 		}
 	}
+	return specs, sharded, 0, nil
+}
+
+// proc is one go test process the run starts.
+type proc struct {
+	name    string
+	args    []string
+	env     []string
+	profile string
+	buffer  bool
+}
+
+// procPlan collects the run's go test processes and what they share.
+type procPlan struct {
+	base     []string // go test's flags minus -coverprofile
+	useCache bool
+	cover    bool
+	profDir  string
 	// fresh is every package that always runs: all of them without a
 	// cache list (go test's own -count, if any, applies).
-	fresh := map[string]bool{}
-	var freshTests map[string][]string
-	var deferEnv, freshEnv []string
-	if useCache {
-		cl, err := loadCacheList(cacheListPath, pkgs, stderr)
-		if err != nil {
-			return 1, err
-		}
-		fresh, freshTests = cl.fresh, cl.tests
-		deferEnv = []string{liveboard.DeferEnv + "=" + cl.abs}
-		freshEnv = []string{liveboard.DeferEnv + "="} // never one inherited from a run around this one
-	} else {
+	fresh              map[string]bool
+	freshTests         map[string][]string
+	deferEnv, freshEnv []string
+	procs              []proc
+}
+
+// loadFresh fills in which packages and tests always run.
+func (pp *procPlan) loadFresh(cacheListPath string, pkgs []string, stderr io.Writer) error {
+	pp.fresh = map[string]bool{}
+	if !pp.useCache {
 		for _, p := range pkgs {
-			fresh[p] = true
+			pp.fresh[p] = true
 		}
+		return nil
 	}
+	cl, err := loadCacheList(cacheListPath, pkgs, stderr)
+	if err != nil {
+		return err
+	}
+	pp.fresh, pp.freshTests = cl.fresh, cl.tests
+	pp.deferEnv = []string{liveboard.DeferEnv + "=" + cl.abs}
+	pp.freshEnv = []string{liveboard.DeferEnv + "="} // never one inherited from a run around this one
+	return nil
+}
+
+func (pp *procPlan) add(p proc) {
+	if pp.cover {
+		p.profile = filepath.Join(pp.profDir, fmt.Sprintf("p%d.out", len(pp.procs)))
+		p.args = append([]string{"-coverprofile=" + p.profile}, p.args...)
+	}
+	pp.procs = append(pp.procs, p)
+}
+
+func (pp *procPlan) countOne(flags []string) []string {
+	if !pp.useCache {
+		return flags
+	}
+	return append([]string{"-count=1"}, flags...)
+}
+
+// addRest adds the processes for the packages that aren't sharded: the
+// cached ones, the fresh ones and the fresh tests.
+func (pp *procPlan) addRest(pkgs []string, sharded map[string]bool) {
 	var rest, restFresh []string
 	for _, p := range pkgs {
 		switch {
 		case sharded[p]:
-		case useCache && fresh[p]:
+		case pp.useCache && pp.fresh[p]:
 			restFresh = append(restFresh, p)
 		default:
 			rest = append(rest, p)
 		}
 	}
-	profile, cover := a.flag("coverprofile")
-	base := a.without("coverprofile")
-	out := &lockedOut{stdout: stdout, stderr: stderr}
-
-	type proc struct {
-		name    string
-		args    []string
-		env     []string
-		profile string
-		buffer  bool
-	}
-	// Each process's profile goes to a temp folder, not beside <file>: a
-	// test that lists the repo would see them come and go, and go test's
-	// cache would rerun it next time.
-	profDir := ""
-	if cover {
-		d, err := os.MkdirTemp("", "test-shards-cover-")
-		if err != nil {
-			return 1, err
-		}
-		defer os.RemoveAll(d)
-		profDir = d
-	}
-	var procs []proc
-	add := func(p proc) {
-		if cover {
-			p.profile = filepath.Join(profDir, fmt.Sprintf("p%d.out", len(procs)))
-			p.args = append([]string{"-coverprofile=" + p.profile}, p.args...)
-		}
-		procs = append(procs, p)
-	}
-	countOne := func(flags []string) []string {
-		if !useCache {
-			return flags
-		}
-		return append([]string{"-count=1"}, flags...)
-	}
 	if len(rest) > 0 {
-		p := proc{name: "go test", args: append(append([]string{}, base...), rest...)}
-		if useCache {
-			p.env = deferEnv
+		p := proc{name: "go test", args: append(append([]string{}, pp.base...), rest...)}
+		if pp.useCache {
+			p.env = pp.deferEnv
 		}
-		add(p)
+		pp.add(p)
 	}
 	if len(restFresh) > 0 {
-		add(proc{name: "go test (fresh)", env: freshEnv, args: append(countOne(base), restFresh...)})
+		pp.add(proc{name: "go test (fresh)", env: pp.freshEnv, args: append(pp.countOne(pp.base), restFresh...)})
 	}
-	if len(freshTests) > 0 {
+	if len(pp.freshTests) > 0 {
 		var names, tpkgs []string
 		for _, p := range pkgs {
-			if ts := freshTests[p]; len(ts) > 0 {
+			if ts := pp.freshTests[p]; len(ts) > 0 {
 				names = append(names, ts...)
 				tpkgs = append(tpkgs, p)
 			}
 		}
-		add(proc{name: "go test (fresh tests)", env: freshEnv, buffer: true,
-			args: append(append(countOne(base), "-run="+testshard.FreshTestRegex(names)), tpkgs...)})
+		pp.add(proc{name: "go test (fresh tests)", env: pp.freshEnv, buffer: true,
+			args: append(append(pp.countOne(pp.base), "-run="+testshard.FreshTestRegex(names)), tpkgs...)})
 	}
-	listFlags := a.without("coverprofile", "json", "count", "v", "failfast", "shuffle")
-	// Each sharded package's test binary is built to list its tests: all at
-	// once, so the run waits on the slowest build, not their sum.
+}
+
+// listShardTests builds each sharded package's test binary to list its
+// tests: all at once, so the run waits on the slowest build, not their sum.
+func listShardTests(listFlags []string, specs []shardSpec) ([][]string, error) {
 	listed := make([][]string, len(specs))
 	listErr := make([]error, len(specs))
 	var lwg sync.WaitGroup
@@ -299,56 +368,56 @@ func run(shards []string, timesArg, plansArg, cacheListPath string, args []strin
 	lwg.Wait()
 	for _, err := range listErr {
 		if err != nil {
-			return 1, err
+			return nil, err
 		}
 	}
-	listingPath, err := writeListing(plansArg, specs, listed)
-	if err != nil {
-		return 1, err
-	}
-	if listingPath != "" && plansDir(plansArg) == "" {
-		defer os.RemoveAll(filepath.Dir(listingPath))
-	}
-	for si, s := range specs {
-		listed := listed[si]
-		times, from := loadTimes(timesArg, s.pkg)
-		groups, kept := keptPlan(plansArg, s.pkg, listed, s.n)
-		if kept != "" {
-			from = kept
-		} else {
-			groups = testshard.Plan(listed, times, s.n)
-			savePlan(plansArg, s.pkg, s.n, groups, stderr)
-		}
-		var regs []string
-		for _, g := range groups {
-			regs = append(regs, testshard.Regex(g))
-		}
-		if bad := testshard.Check(listed, regs); len(bad) > 0 {
-			return 1, fmt.Errorf("%s: shards don't run every test once:\n  %s", s.pkg, strings.Join(bad, "\n  "))
-		}
-		switch {
-		case kept != "":
-			from = "plan kept from " + kept + ": same tests"
-		case from == "":
-			from = "no recorded times: each test counts the same"
-		default:
-			from = "times from " + from
-		}
-		fmt.Fprintf(stderr, "test-shards: %s: %d tests in %d shards (%s)\n", s.pkg, len(listed), len(groups), from)
-		for i, re := range regs {
-			p := proc{name: fmt.Sprintf("%s shard %d/%d", s.pkg, i+1, len(regs)), buffer: true}
-			if useCache && fresh[s.pkg] {
-				p.args, p.env = append(countOne(base), "-run="+re, s.pkg), freshEnv
-			} else {
-				p.args = append(append([]string{}, base...), "-run="+re, s.pkg)
-				if useCache {
-					p.env = deferEnv
-				}
-			}
-			add(p)
-		}
-	}
+	return listed, nil
+}
 
+// addShards plans one sharded package and adds a process per shard.
+func (pp *procPlan) addShards(s shardSpec, listed []string, timesArg, plansArg string, stderr io.Writer) error {
+	times, from := loadTimes(timesArg, s.pkg)
+	groups, kept := keptPlan(plansArg, s.pkg, listed, s.n)
+	if kept != "" {
+		from = kept
+	} else {
+		groups = testshard.Plan(listed, times, s.n)
+		savePlan(plansArg, s.pkg, s.n, groups, stderr)
+	}
+	var regs []string
+	for _, g := range groups {
+		regs = append(regs, testshard.Regex(g))
+	}
+	if bad := testshard.Check(listed, regs); len(bad) > 0 {
+		return fmt.Errorf("%s: shards don't run every test once:\n  %s", s.pkg, strings.Join(bad, "\n  "))
+	}
+	switch {
+	case kept != "":
+		from = "plan kept from " + kept + ": same tests"
+	case from == "":
+		from = "no recorded times: each test counts the same"
+	default:
+		from = "times from " + from
+	}
+	fmt.Fprintf(stderr, "test-shards: %s: %d tests in %d shards (%s)\n", s.pkg, len(listed), len(groups), from)
+	for i, re := range regs {
+		p := proc{name: fmt.Sprintf("%s shard %d/%d", s.pkg, i+1, len(regs)), buffer: true}
+		if pp.useCache && pp.fresh[s.pkg] {
+			p.args, p.env = append(pp.countOne(pp.base), "-run="+re, s.pkg), pp.freshEnv
+		} else {
+			p.args = append(append([]string{}, pp.base...), "-run="+re, s.pkg)
+			if pp.useCache {
+				p.env = pp.deferEnv
+			}
+		}
+		pp.add(p)
+	}
+	return nil
+}
+
+// runAll runs every process at once and returns the highest exit code.
+func (pp *procPlan) runAll(out *lockedOut, listingPath string, stderr io.Writer) int {
+	procs := pp.procs
 	codes := make([]int, len(procs))
 	var wg sync.WaitGroup
 	for i, p := range procs {
@@ -371,24 +440,24 @@ func run(shards []string, timesArg, plansArg, cacheListPath string, args []strin
 			code = max(code, c)
 		}
 	}
-	if cover {
-		var parts [][]byte
-		for _, p := range procs {
-			data, err := os.ReadFile(p.profile)
-			if err == nil {
-				parts = append(parts, data)
-			}
-			os.Remove(p.profile)
+	return code
+}
+
+// mergeProfiles merges every process's cover profile into profile.
+func (pp *procPlan) mergeProfiles(profile string) error {
+	var parts [][]byte
+	for _, p := range pp.procs {
+		data, err := os.ReadFile(p.profile)
+		if err == nil {
+			parts = append(parts, data)
 		}
-		merged, err := testshard.MergeProfiles(parts)
-		if err != nil {
-			return max(code, 1), err
-		}
-		if err := os.WriteFile(profile, merged, 0o644); err != nil {
-			return max(code, 1), err
-		}
+		os.Remove(p.profile)
 	}
-	return code, nil
+	merged, err := testshard.MergeProfiles(parts)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(profile, merged, 0o644)
 }
 
 // lockedOut serialises what the processes print: the streamed one line by

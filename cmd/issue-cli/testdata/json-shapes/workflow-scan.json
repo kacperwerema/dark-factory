@@ -1,0 +1,28 @@
+{
+  "command": "workflow scan --dry-run",
+  "keys": {
+    ".": "object",
+    "block": "string",
+    "changes": "array",
+    "changes[]": "string",
+    "dry_run": "bool",
+    "features": "array",
+    "features[]": "object",
+    "features[].category": "string",
+    "features[].detected": "bool",
+    "features[].evidence": "string",
+    "features[].id": "string",
+    "features[].matches": "number",
+    "features[].recorded": "string",
+    "features[].title": "string",
+    "features[].version": "string",
+    "had_record": "bool",
+    "notes": "array",
+    "record": "object",
+    "record.Declined": "null",
+    "record.Installed": "array",
+    "record.Installed[]": "string",
+    "workflow_file": "string",
+    "written": "bool"
+  }
+}

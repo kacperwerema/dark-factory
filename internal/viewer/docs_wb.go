@@ -37,14 +37,13 @@ const docsCiters = 5
 // DocsWbData is the whole Docs page.
 type DocsWbData struct {
 	// Title is the browser tab's title.
-	Title      string
-	Header     WbHeader
-	Binder     WbBinder
-	Doc        *WbDoc
-	Side       *WbDocSide
-	Message    WbMessageBox
-	Empty      WbPlanCard
-	ClassicURL string
+	Title   string
+	Header  WbHeader
+	Binder  WbBinder
+	Doc     *WbDoc
+	Side    *WbDocSide
+	Message WbMessageBox
+	Empty   WbPlanCard
 }
 
 // WbBinder is the list of documents: groups by folder, the selected one
@@ -154,10 +153,7 @@ func (s *Server) handleDocsWb(w http.ResponseWriter, r *http.Request, proj *trac
 // empty); ok is false when slug names no document.
 func (s *Server) buildDocsWb(p *tracker.Project, prefix, slug string, now time.Time) (DocsWbData, bool) {
 	pages, _ := tracker.LoadDocs(p.DocsDir)
-	d := DocsWbData{Title: "Docs", ClassicURL: prefix + "/docs?classic=1"}
-	if slug != "" {
-		d.ClassicURL = prefix + "/docs/" + slug + "?classic=1"
-	}
+	d := DocsWbData{Title: "Docs"}
 
 	color := p.Color
 	if color == "" {

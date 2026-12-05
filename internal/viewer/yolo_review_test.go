@@ -116,9 +116,7 @@ func TestYOLOReviewPageListsOneEntryPerIssue(t *testing.T) {
 	if out.AfterCount != 2 || out.AfterGates != 2 || out.AfterChecks != 1 || out.AfterOldest == "" || out.AfterURL != "/p/yp/yolo/review" || len(out.After) != 2 {
 		t.Errorf("needs-you.json after = %d issues %d gates %d checks %q %q rows %d", out.AfterCount, out.AfterGates, out.AfterChecks, out.AfterOldest, out.AfterURL, len(out.After))
 	}
-	// The header's count and the company's list link here, counting issues.
-	assertContains(t, pageGet(t, url+"/p/yp/company?classic=1"), `href="/p/yp/yolo/review" title="Issues YOLO moved without you`, `2 issues to review after the fact`, `data-testid="company.yolo_queue.review_all"`, `YOLO · 1 gate, 1 owner check`)
-	// The floor: the header's count, the After YOLO tab and its rows.
+	// The header's count and the floor's list link here, counting issues.
 	assertContains(t, pageGet(t, url+"/p/yp/company"), `href="/p/yp/yolo/review" title="Issues YOLO moved without you`, `2 after the fact`, `After YOLO · 2`, `data-testid="floor.after_yolo.all"`, `1 gate, 1 owner check`)
 }
 
@@ -164,7 +162,7 @@ func TestYOLOQueueCountsIssuesNotGates(t *testing.T) {
 		t.Errorf("needs-you.json after = %d issues, %d gates, %d checks; want 2, 4, 2", out.AfterCount, out.AfterGates, out.AfterChecks)
 	}
 	assertContains(t, pageGet(t, url+"/p/yp/status"), `2 issues to review after the fact`)
-	assertContains(t, pageGet(t, url+"/p/yp/board?classic=1"), `2 after the fact`, `big</a> · 3 gates, 2 owner checks`)
+	assertContains(t, pageGet(t, url+"/p/yp/graph"), `2 after the fact`, `big</a> · 3 gates, 2 owner checks`)
 	assertContains(t, pageGet(t, url+"/p/yp/yolo/review"), `<b data-testid="yolo_review.issues">2</b>`, `3 gates, 2 owner checks`, `Agree all 3 gates`)
 }
 

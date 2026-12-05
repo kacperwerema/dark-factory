@@ -24,6 +24,6 @@ steps:
       - visible: [health.departments.not_measured, health.departments.not_measured_note]
       - text_contains: { target: health.departments.not_measured_note, text: "a job's first run" }
       - text_contains: { target: health.departments.row.marketing, text: "75%" }
-      - http: { path: "/p/{project}/company?classic=1", contains: "♥ not measured yet" }
+      - http: { path: "/p/{project}/company", contains: "♥ not measured yet" }
       - http: { path: "/p/{project}/status.md", contains: "Departments: 75% on track (1 of 2 measured)" }
     targets: [health.departments]

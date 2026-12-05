@@ -77,14 +77,14 @@ func TestPrivacyBadgesOnStatusProjectsAndStats(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{red, green})
 	defer ts.Close()
 
-	body := okBody(t, ts.URL+"/p/redproj/status?classic=1")
-	assertContains(t, body, `data-testid="status.privacy.badge.work" data-level="red"`)
-	assertContains(t, body, `title="Work files are in the code repo: issues/ (1) is tracked by redproj"`)
-	assertContains(t, body, `data-testid="status.privacy.line.work" data-level="red"`)
-	assertContains(t, body, `href="/p/redproj/updates" data-testid="status.privacy.setup.work">Set up a private tracker on the Updates tab →`)
+	body := okBody(t, ts.URL+"/p/redproj/status")
+	assertContains(t, body, `class="wb-badge wb-badge--red" href="#unlock-tracker" title="Work files are in the code repo: issues/ (1) is tracked by redproj"`)
+	assertContains(t, body, `wb-unlock-item--risk" id="unlock-tracker"`)
+	assertContains(t, body, `href="/p/redproj/updates" data-testid="report.action.unlock_tracker"`)
 
-	body = okBody(t, ts.URL+"/p/greenproj/status?classic=1")
-	assertContains(t, body, `data-testid="status.privacy.badge.work" data-level="green"`)
+	body = okBody(t, ts.URL+"/p/greenproj/status")
+	assertContains(t, body, `class="wb-badge wb-badge--green" href="#unlock-tracker"`)
+	assertContains(t, body, `wb-unlock-item--on" id="unlock-tracker"`)
 	assertContains(t, body, `Work files private: remote, last backup just now`)
 
 	md := okBody(t, ts.URL+"/p/greenproj/status.md")

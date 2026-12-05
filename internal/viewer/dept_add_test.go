@@ -86,14 +86,13 @@ func TestCompanyNewDeptTileIsAFormOverTheTemplates(t *testing.T) {
 	_, proj := deptSandbox(t)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	code, body := getBody(t, ts.URL+"/p/acme/company?classic=1")
+	_, floor := getBody(t, ts.URL+"/p/acme/company")
+	assertContains(t, floor, `href="/p/acme/departments/new" data-testid="tile.new_department"`, `From a template: Legal · Marketing · Sales · Video · GTM`)
+	code, body := getBody(t, ts.URL+"/p/acme/departments/new")
 	if code != http.StatusOK {
 		t.Fatalf("status %d", code)
 	}
 	for _, want := range []string{
-		`data-testid="company.new_dept"`,
-		`data-testid="tile.new_department"`,
-		`From a template: Legal · Marketing · Sales · Video · GTM`,
 		`<form class="wb-newlot-how wb-newdept-form" method="get" action="/p/acme/departments/new" data-testid="company.new_dept.form">`,
 		`data-testid="company.new_dept.template.marketing"`,
 		`<input type="radio" name="template" value="legal" checked>`,
@@ -102,12 +101,12 @@ func TestCompanyNewDeptTileIsAFormOverTheTemplates(t *testing.T) {
 		`data-testid="company.new_dept.preview"`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("company page missing %q", want)
+			t.Errorf("the picker is missing %q", want)
 		}
 	}
 	for _, gone := range []string{"Add one under departments: in projects.yaml", "Custom", "A department of your own", `name="name"`} {
 		if strings.Contains(body, gone) {
-			t.Errorf("the tile offers more than the templates: %q", gone)
+			t.Errorf("the picker offers more than the templates: %q", gone)
 		}
 	}
 }

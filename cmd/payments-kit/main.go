@@ -20,6 +20,7 @@ import (
 
 	"github.com/kacperwerema/dark-factory/internal/buildversion"
 	"github.com/kacperwerema/dark-factory/internal/payments"
+	_ "github.com/kacperwerema/dark-factory/internal/payments/przelewy24"
 	_ "github.com/kacperwerema/dark-factory/internal/payments/standin"
 )
 
@@ -38,6 +39,7 @@ Calls to a running kit (the bearer token from $PAYMENTS_TOKEN, the kit at
 through issue-cli connector exec, which fills the token from Keychain:
 
   payments-kit payment <payment-id>            a payment's state (the read token is enough)
+  payments-kit subscription <subscription-id>  a subscription the kit renews: state, next charge, mandate (read token)
   payments-kit provider                        the provider and what it offers (read token)
   payments-kit refund <payment-id> --idempotency-key <key> [--amount <minor units>] [--reason "..."]
                                                refund all that is left, or --amount of it (the api token)
@@ -63,7 +65,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, n)
 		}
 		return 0
-	case "payment", "provider", "refund":
+	case "payment", "subscription", "provider", "refund":
 		return client(args, stdout, stderr)
 	case "check", "serve":
 	default:
@@ -105,6 +107,11 @@ func check(cfg payments.Config, path string, out io.Writer) int {
 			fmt.Fprintf(out, "consent: on, texts %s (%s)\n", t.Version, state)
 		}
 	}
+	if cfg.RenewedBy() == payments.RenewalsApp {
+		fmt.Fprintln(out, "renewals: run by the kit (it charges each subscription on its due date)")
+	} else {
+		fmt.Fprintln(out, "renewals: run by the provider")
+	}
 	ps := cfg.Validate()
 	for _, p := range ps {
 		fmt.Fprintf(out, "✗ %s\n", p)
@@ -141,6 +148,15 @@ func serve(cfg payments.Config, path string, stderr io.Writer) int {
 		sc, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		srv.Shutdown(sc)
+	}()
+	renewed := make(chan struct{})
+	go func() {
+		defer close(renewed)
+		svc.RunTicks(ctx, time.Minute)
+	}()
+	defer func() {
+		stop()
+		<-renewed // a charge under way ends and is written down
 	}()
 	logger.Printf("listening on %s: provider %s (%s), events to %s", cfg.Listen, cfg.Provider, cfg.Mode, cfg.EventsURL)
 	if cfg.Provider == "standin" {

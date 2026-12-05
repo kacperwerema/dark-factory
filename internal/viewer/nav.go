@@ -5,7 +5,6 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/codemap"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -43,8 +42,7 @@ var navViews = []navView{
 	{Key: "codemap", Label: "Code map", Path: "/codemap", Show: func(s *Server, p *tracker.Project) bool {
 		return codemap.Configured(p.LoadWorkflow().Workbench)
 	}},
-	// Board opens the hall; the old boards stay at ?classic=1 under More
-	// (factory/retire-board-canvas-graph#D-1).
+	// Board opens the hall (factory/retire-board-canvas-graph#D-1).
 	{Key: "hall", Label: "Board", Path: "/hall"},
 	{Key: "list", Label: "List", Path: "/"},
 	{Key: "balance", Label: "Balance", Path: "/balance", Show: func(s *Server, p *tracker.Project) bool {
@@ -60,8 +58,6 @@ var navViews = []navView{
 		return projectUpgradePlan(p) != nil
 	}},
 	{Key: "docs", Label: "Docs", Path: "/docs"},
-	{Key: "board", Label: "Classic board", Path: "/board?classic=1", More: true},
-	{Key: "workboard", Label: "Workboard", Path: "/workboard?classic=1", More: true},
 	{Key: "graph", Label: "Graph", Path: "/graph", More: true},
 	{Key: "canvas", Label: "Canvas", Path: "/canvas", More: true},
 	{Key: "agents", Label: "Agents", Path: "/agents", More: true},
@@ -87,15 +83,12 @@ type NavItem struct {
 	NoteHref string
 }
 
-// NavCount is a name with an open-issue count (the systems panel on the
-// Board and the systems pages).
+// NavCount is one row of a page's screen panel.
 type NavCount struct {
 	Name   string
 	Count  int
 	Href   string
 	Detail string // shown under the name in mono (a path) instead of a count
-	Family bool   // a family, listed indented under its system
-	Active bool
 }
 
 // NavPanel is a page's own screen panel in the sidebar: a label, rows, an
@@ -117,11 +110,8 @@ type Nav struct {
 	More           []NavItem
 	MoreActive     bool // the active view is in More, so the group starts open
 	ActiveBots     int
-	CreateInPage   bool // the page has the create modal; elsewhere New issue links to the list
 	ProjectActions []tracker.CustomAction
-	Systems        []NavCount // the screen panel on the Board and the systems pages
-	Legend         bool       // the workboard's card legend panel
-	Panel          *NavPanel  // another page's screen panel
+	Panel          *NavPanel // the page's screen panel
 	// Pages are the workbench.pages entries, indented under Status.
 	Pages []NavItem
 	// YOLO is the hazard line while YOLO is on, and the after-the-fact
@@ -134,7 +124,7 @@ type Nav struct {
 
 // sidebarNav builds the sidebar for the project behind prefix, with active
 // naming the current view (a navViews key, or "" for pages like issue detail).
-// Templates call it as {{template "sidebar" (sidebar .Prefix "board")}}.
+// Templates call it as {{template "sidebar" (sidebar .Prefix "graph")}}.
 func (s *Server) sidebarNav(prefix, active string) Nav {
 	proj := s.projectInFlight(strings.TrimPrefix(prefix, "/p/"))
 	if proj == nil {
@@ -144,7 +134,6 @@ func (s *Server) sidebarNav(prefix, active string) Nav {
 	_, activeBots := sessionsByIssueSlug(proj, issues)
 
 	open := 0
-	bySystem := map[string]int{}
 	var openIssues []*tracker.Issue
 	systemNames := map[string]bool{}
 	for _, issue := range issues {
@@ -155,7 +144,6 @@ func (s *Server) sidebarNav(prefix, active string) Nav {
 			continue
 		}
 		open++
-		bySystem[issue.System]++
 		openIssues = append(openIssues, issue)
 	}
 
@@ -169,7 +157,6 @@ func (s *Server) sidebarNav(prefix, active string) Nav {
 		Version:        proj.Version,
 		Open:           open,
 		ActiveBots:     activeBots,
-		CreateInPage:   active == "list" || active == "board",
 		ProjectActions: proj.LoadWorkflow().ProjectActions,
 		YOLO:           yoloBand(proj, issues, time.Now()),
 	}
@@ -205,7 +192,6 @@ func (s *Server) sidebarNav(prefix, active string) Nav {
 				item.Note, item.Attention = note, true
 			}
 		case "systems":
-			item.Active = active == "systems" || strings.HasPrefix(active, "systems/")
 			item.Note = fmt.Sprint(len(systemNames))
 		case "list":
 			item.Note = fmt.Sprint(open)
@@ -233,15 +219,6 @@ func (s *Server) sidebarNav(prefix, active string) Nav {
 		}
 	}
 
-	switch {
-	case active == "board":
-		nav.Systems = systemCounts(bySystem, func(name string) string { return prefix + "/board?classic=1&system=" + name })
-	case active == "workboard":
-		nav.Systems = systemCounts(bySystem, func(name string) string { return prefix + "/workboard?classic=1&system=" + name })
-		nav.Legend = true
-	case active == "systems" || strings.HasPrefix(active, "systems/"):
-		nav.Systems = systemsPanel(prefix, active, issues, proj.LoadWorkflow())
-	}
 	return nav
 }
 
@@ -257,28 +234,6 @@ func leadListed(proj *tracker.Project) bool {
 	return false
 }
 
-// systemCounts lists systems by open count (most first), each linking to
-// href(name), with issues that have no system last as "No system".
-func systemCounts(bySystem map[string]int, href func(name string) string) []NavCount {
-	var out []NavCount
-	for name, n := range bySystem {
-		if name == "" {
-			continue
-		}
-		out = append(out, NavCount{Name: name, Count: n, Href: href(name)})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Count != out[j].Count {
-			return out[i].Count > out[j].Count
-		}
-		return out[i].Name < out[j].Name
-	})
-	if n := bySystem[""]; n > 0 {
-		out = append(out, NavCount{Name: "No system", Count: n})
-	}
-	return out
-}
-
 func hasMetricsOrTuning(p *tracker.Project) bool {
 	wb := p.LoadWorkflow().Workbench
 	return wb.Metrics != (tracker.WorkbenchMetrics{}) || len(wb.Tuning) > 0
@@ -289,46 +244,4 @@ func hasMetricsOrTuning(p *tracker.Project) bool {
 func isGitCheckout(root string) bool {
 	_, err := os.Stat(filepath.Join(root, ".git"))
 	return err == nil
-}
-
-// systemsPanel is the screen panel on the systems pages: every system with
-// its open count, linking to its page, and its configured families indented
-// below it. active is "systems", "systems/<System>" or
-// "systems/<System>/<Family>".
-func systemsPanel(prefix, active string, issues []*tracker.Issue, wf *tracker.WorkflowConfig) []NavCount {
-	st := newStatusTones(wf)
-	groups, none := groupSystems(issues, wf.Workbench)
-	segs := splitSystemPath(strings.TrimPrefix(strings.TrimPrefix(active, "systems"), "/"))
-	type entry struct {
-		row  NavCount
-		fams []NavCount
-	}
-	var entries []entry
-	for _, g := range groups {
-		e := entry{row: NavCount{Name: g.Name, Count: len(openIssues(st, g.Members)), Href: systemHref(prefix, g.Name)}}
-		e.row.Active = len(segs) == 1 && strings.EqualFold(segs[0], g.Name)
-		for _, fname := range g.Config.FamilyNames() {
-			kids := childrenOf(g.Members, g.Config.Families[fname].Umbrella)
-			e.fams = append(e.fams, NavCount{
-				Name: fname, Count: len(openIssues(st, kids)), Href: familyHref(prefix, g.Name, fname), Family: true,
-				Active: len(segs) == 2 && strings.EqualFold(segs[0], g.Name) && strings.EqualFold(segs[1], fname),
-			})
-		}
-		entries = append(entries, e)
-	}
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].row.Count != entries[j].row.Count {
-			return entries[i].row.Count > entries[j].row.Count
-		}
-		return strings.ToLower(entries[i].row.Name) < strings.ToLower(entries[j].row.Name)
-	})
-	var out []NavCount
-	for _, e := range entries {
-		out = append(out, e.row)
-		out = append(out, e.fams...)
-	}
-	if n := len(openIssues(st, none)); n > 0 {
-		out = append(out, NavCount{Name: "No system", Count: n})
-	}
-	return out
 }

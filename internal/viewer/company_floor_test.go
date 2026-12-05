@@ -175,34 +175,30 @@ func hooks(page string) map[string]bool {
 	return out
 }
 
-// sameNewDept takes the classic tile's template form off classic when the
-// floor links to the same page: the floor's plot is a link to the picker
-// (GET …/departments/new), not the form a clipped <details> hid.
-func sameNewDept(t *testing.T, classic map[string]bool, floorPage string) {
-	t.Helper()
-	for h := range classic {
-		if p, ok := strings.CutPrefix(h, "action="); ok && strings.HasSuffix(p, "/departments/new") {
-			if !strings.Contains(floorPage, `href="`+p+`" data-testid="tile.new_department"`) {
-				t.Errorf("the classic page has the template form at %s, the floor's plot doesn't link there", p)
+// The floor carries every action a room has: start the CEO or a lead,
+// message the CEO, check connectors, the New department picker, and the YOLO
+// controls.
+func TestCompanyFloorKeepsItsActions(t *testing.T) {
+	want := func(page string, hooksWanted ...string) {
+		t.Helper()
+		got := hooks(page)
+		for _, h := range hooksWanted {
+			if !got[h] {
+				t.Errorf("the floor lacks %s", h)
 			}
-			delete(classic, h)
 		}
 	}
-}
-
-func TestCompanyFloorKeepsClassicActions(t *testing.T) {
-	for _, sc := range []string{"company-floor", "connectors", "nested-groups", "department-group"} {
+	for sc, extra := range map[string][]string{
+		"company-floor":    {"data-spawn-lead=/p/acme/lead/spawn?dept=gtm", "data-spawn-lead=/p/acme/lead/spawn?dept=marketing"},
+		"connectors":       {"action=/p/acme/connectors/check", "data-spawn-lead=/p/acme/lead/spawn?dept=marketing"},
+		"nested-groups":    {"data-spawn-lead=/p/acme/lead/spawn?dept=outbound", "data-spawn-lead=/p/acme/lead/spawn?dept=sales"},
+		"department-group": nil,
+	} {
 		t.Run(sc, func(t *testing.T) {
 			url, _, done := floorServer(t, sc)
 			defer done()
-			classicPage, floorPage := pageGet(t, url+"/p/acme/company?classic=1"), pageGet(t, url+"/p/acme/company")
-			classic, floor := hooks(classicPage), hooks(floorPage)
-			sameNewDept(t, classic, floorPage)
-			for h := range classic {
-				if !floor[h] {
-					t.Errorf("the classic page has %s, the floor doesn't", h)
-				}
-			}
+			page := pageGet(t, url+"/p/acme/company")
+			want(page, append([]string{"data-send=/p/acme/lead/send", "data-spawn-lead=/p/acme/lead/spawn", "data-yolo=dialog"}, extra...)...)
 		})
 	}
 	// With YOLO on: Extend and Turn off.
@@ -211,16 +207,67 @@ func TestCompanyFloorKeepsClassicActions(t *testing.T) {
 	if code, out := postJSON(t, url+"/p/shop/yolo/on", `{"until":"4h","words":"go"}`); code != 200 {
 		t.Fatalf("yolo on: %d %v", code, out)
 	}
-	classicPage, floorPage := pageGet(t, url+"/p/shop/company?classic=1"), pageGet(t, url+"/p/shop/company")
-	classic, floor := hooks(classicPage), hooks(floorPage)
-	sameNewDept(t, classic, floorPage)
-	// data-yolo="band" is the switch's own hook (it points at the band);
-	// on the floor the strip stands in for both.
-	delete(classic, "data-yolo=band")
-	for h := range classic {
-		if !floor[h] {
-			t.Errorf("YOLO on: the classic page has %s, the floor doesn't", h)
-		}
+	want(pageGet(t, url+"/p/shop/company"), "data-yolo=extend", "data-until=4h", "data-until=off", "data-yolo=off")
+}
+
+// The Radio is a tab of the rail: the CEO's lines and the comments.
+func TestCompanyFloorHasTheRadio(t *testing.T) {
+	a := setupAgentsProject(t)
+	stubAgentsGit(t)
+	stubLeadPane(t, "⏺ I sent two workers to Product.\n")
+	withMockTmuxSessions(t, []AgentSession{{Name: "lead-agents"}})
+	writeComments(t, a, "UI/child.md", [4]string{time.Now().Add(-time.Hour).Format(time.RFC3339), "progress: the Radio reads comments", "cli", "agent-ui-child"})
+	ts := newTestServer(t, []tracker.Project{a})
+	defer ts.Close()
+	page := pageGet(t, ts.URL+"/p/agents/company")
+	assertContains(t, page, `href="#radio" aria-selected="false" data-tab="radio" data-testid="floor.tab.radio">Radio</a>`)
+	panel := section(page, `data-testid="floor.radio.panel"`, `class="wb-fl-msg"`)
+	assertContains(t, panel, `data-testid="company.radio"`, "I sent two workers to Product.", "the Radio reads comments", `data-testid="company.radio.issue"`)
+}
+
+// Open traffic moves on a road as parcels, from the sender's box, in its
+// colour; a quiet road has none, and reduced motion hides them (the counter
+// on the road stays).
+func TestFloorRoadsCarryParcels(t *testing.T) {
+	pts := [][2]int{{0, 0}, {0, 40}, {200, 40}, {200, 80}}
+	road := WbRoad{A: "hq", B: "marketing", Traffic: []WbRoadFlow{{Dir: "ab", Kind: "request", N: 5, Color: "#F2B233"}, {Dir: "ba", Kind: "output", N: 1, Color: "#E2559B"}}}
+	budget := floorMaxParcels
+	got := floorParcels(road, pts, false, false, &budget)
+	if len(got) != 4 || budget != floorMaxParcels-4 {
+		t.Fatalf("parcels = %+v (budget %d), want 3 requests and 1 output", got, budget)
+	}
+	if got[0].Kind != "request" || got[0].Color != "#F2B233" || got[0].Path != "M0,0 L0,40 L200,40 L200,80" {
+		t.Errorf("request parcel = %+v, want HQ's colour from A to B", got[0])
+	}
+	if got[3].Kind != "output" || got[3].Path != "M200,80 L200,40 L0,40 L0,0" {
+		t.Errorf("output parcel = %+v, want B to A", got[3])
+	}
+	// A road drawn downwards from B's tile: A to B still starts at A's end.
+	budget = floorMaxParcels
+	if p := floorParcels(road, pts, true, false, &budget); p[0].Path != "M200,80 L200,40 L0,40 L0,0" {
+		t.Errorf("swapped road: the request starts at %s", p[0].Path)
+	}
+	budget = floorMaxParcels
+	if n := len(floorParcels(road, pts, false, true, &budget)); n != 2 {
+		t.Errorf("dense floor: %d parcels, want one per flow", n)
+	}
+	budget = 2
+	if n := len(floorParcels(road, pts, false, false, &budget)); n != 2 || budget != 0 {
+		t.Errorf("budget of 2: %d parcels, %d left", n, budget)
+	}
+	if p := floorParcels(WbRoad{A: "hq", B: "design"}, pts, false, false, &budget); len(p) != 0 {
+		t.Errorf("a quiet road moves %+v", p)
+	}
+
+	url, _, done := floorServer(t, "connections")
+	defer done()
+	page := pageGet(t, url+"/p/acme/company")
+	assertContains(t, page, `class="wb-fl-parcel" data-testid="floor.parcel"`, `<animateMotion dur="`, `href="/p/acme/connections" data-testid="floor.connections">All connections</a>`)
+	if strings.Contains(page, "ZgotmplZ") {
+		t.Error("html/template rejected a parcel's value")
+	}
+	if !regexp.MustCompile(`@media \(prefers-reduced-motion: reduce\) \{ \.wb-fl-parcel \{ display: none; \} \}`).MatchString(cssBundleText(t, "workshop")) {
+		t.Error("reduced motion still moves the parcels")
 	}
 }
 

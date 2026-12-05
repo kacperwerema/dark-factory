@@ -1,0 +1,20 @@
+{
+  "command": "outputs",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].added": "string",
+    "[].by": "string",
+    "[].department": "string",
+    "[].department_name": "string",
+    "[].id": "string",
+    "[].issue": "string",
+    "[].kind": "string",
+    "[].path": "string",
+    "[].published": "string",
+    "[].reviewed": "string",
+    "[].state": "string",
+    "[].title": "string",
+    "[].url": "string"
+  }
+}

@@ -48,3 +48,55 @@ func ProofOverlapWarnings(all []*Session, open func(issue string) bool) []string
 	sort.Strings(out)
 	return out
 }
+
+// OwnerProofWarnings names each judgement step (one with expect:) that
+// lists a criterion in proves:, as session-file:line. Such a step makes the
+// criterion the owner's (docs/Workflow/proof.md#owner-checks): only their
+// pass or their own tick closes it, so an agent meaning a test or trailer as
+// the proof finds out only at prove --run or the gate. A criterion a machine
+// step of the same issue also proves is left to ProofOverlapWarnings, which
+// says more.
+//
+// open limits it to issues still being worked on, as for
+// ProofOverlapWarnings; ticked, when set, leaves out a criterion whose box
+// is already ticked (the owner checked it: nothing left to warn about).
+func OwnerProofWarnings(all []*Session, open func(issue string) bool, ticked func(issue, id string) bool) []string {
+	type key struct{ issue, criterion string }
+	machine := map[key]bool{}
+	for _, s := range all {
+		for _, st := range s.Steps {
+			if !st.Judgement() {
+				for _, id := range st.Proves {
+					machine[key{s.Issue, strings.ToUpper(id)}] = true
+				}
+			}
+		}
+	}
+	var out []string
+	for _, s := range all {
+		if open != nil && !open(s.Issue) {
+			continue
+		}
+		for _, st := range s.Steps {
+			if !st.Judgement() {
+				continue
+			}
+			var ids []string
+			for _, id := range st.Proves {
+				if machine[key{s.Issue, strings.ToUpper(id)}] || (ticked != nil && ticked(s.Issue, id)) {
+					continue
+				}
+				ids = append(ids, id)
+			}
+			if len(ids) == 0 {
+				continue
+			}
+			list := strings.Join(ids, ", ")
+			out = append(out, fmt.Sprintf(
+				"%s:%d: judgement step %s proves %s: that makes %s the owner's to check (only their playtest pass or tick closes it; a test, Proves: trailer or prove --run never does). Meant for the owner: leave it. Proved by a test or machine step: drop proves: here, or drop do:/expect: if the step is automated",
+				s.File, st.Line, st.ID, list, list))
+		}
+	}
+	sort.Strings(out)
+	return out
+}

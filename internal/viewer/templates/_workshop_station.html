@@ -33,6 +33,7 @@ behaviour in static/station.js. templates/station.html composes them.
   wb/full-body     the body by section: boxes, the editor  data: WbBody
   wb/dispatch      the agent panel's primary + ⋯ More, steps data: WbStationAgent
   wb/dispatch-first the first Dispatch button (routed or Claude) data: WbDispatch
+  wb/issue-data    the body's data table                   data: *WbIssueData
   wb/station-missing sources the page could not read       data: []string
 */}}
 
@@ -45,7 +46,6 @@ behaviour in static/station.js. templates/station.html composes them.
             <details class="wb-menu" data-testid="station.menu"><summary class="wb-btn wb-btn--sm wb-menu-btn" aria-label="More on this issue">⋯ More</summary>
                 <div class="wb-menu-list" role="menu">
                     {{if .EditURL}}<button type="button" class="wb-btn" data-st-rename data-testid="station.rename">Rename</button>{{end}}
-                    <a href="{{.ClassicURL}}" data-testid="station.classic">Classic view</a>
                     {{with .NvimURL}}<button type="button" class="wb-btn" data-nvim="{{.}}" data-testid="station.body.nvim">Edit in nvim</button>{{end}}
                     {{if .DeleteURL}}<hr class="wb-menu-sep"><button type="button" class="wb-btn wb-menu-danger" data-st-delete="{{.DeleteURL}}" data-store="{{.StoreURL}}" data-testid="station.delete">Delete…</button>{{end}}
                 </div>
@@ -128,8 +128,8 @@ behaviour in static/station.js. templates/station.html composes them.
     {{if .CommentURL}}
     <form class="wb-step-form" data-answer="{{.CommentURL}}">
         <label class="wb-words-label" for="wb-answer">Your answer</label>
-        <textarea id="wb-answer" name="text" rows="3" class="wb-words" placeholder="Answer the agent"></textarea>
-        <div class="wb-step-actions"><button type="submit" class="wb-btn wb-btn--youshadow">Answer</button></div>
+        <textarea id="wb-answer" name="text" rows="3" class="wb-words" placeholder="Answer the agent" data-testid="station.move.answer"></textarea>
+        <div class="wb-step-actions"><button type="submit" class="wb-btn wb-btn--youshadow" data-testid="station.move.answer.send">Answer</button></div>
         <div class="wb-site-msg" role="status"></div>
     </form>
     {{end}}
@@ -144,7 +144,7 @@ behaviour in static/station.js. templates/station.html composes them.
     <button type="button" class="wb-btn wb-btn--youshadow" data-playtest-tick data-testid="station.move.playtest_tick" hidden>Tick passed boxes</button>
     <p class="wb-site-msg playtest-note" data-playtest-note hidden></p>
     </div>{{else if .Command}}<div class="wb-step-actions">
-        {{with .RunURL}}<button type="button" class="wb-btn wb-btn--youshadow" data-run-checks="{{.}}">Run the checks</button>{{end}}
+        {{with .RunURL}}<button type="button" class="wb-btn wb-btn--youshadow" data-run-checks="{{.}}" data-testid="station.move.run_checks">Run the checks</button>{{end}}
         <button type="button" class="wb-btn wb-btn--paper" data-copy="{{.Command}}">Copy the command</button>
     </div>
     <div class="wb-site-msg" role="status"></div>{{end}}
@@ -153,18 +153,26 @@ behaviour in static/station.js. templates/station.html composes them.
 
 {{define "wb/stamp"}}
 <form class="wb-step wb-stampcard" data-stamp="{{.ApproveURL}}" data-send-back="{{.SendBackURL}}" data-testid="station.stamp">
-    <div class="wb-step-head"><span class="wb-step-n">{{.N}}</span><span class="wb-step-title">Stamp it → {{index .Targets 0}}</span></div>
+    <div class="wb-step-head"><span class="wb-step-n">{{.N}}</span><span class="wb-step-title">{{if .Targets}}Stamp it → {{index .Targets 0}}{{else}}Optional moves{{end}}</span></div>
     {{if .Approved}}<div class="wb-stamped">{{template "wb/stamp-icon"}}Stamped → <b>{{.Approved}}</b>. The agent continues; take it back below if you change your mind.</div>{{end}}
     <div class="wb-stamp-targets">
-    {{range $i, $t := .Targets}}<label class="wb-stamp-target" id="approve-{{statusFragment $t}}">
-        <input type="{{if gt (len $.Targets) 1}}radio{{else}}checkbox{{end}}" name="status" value="{{$t}}"{{if eq $.Approved $t}} checked{{end}}>I approve the move to {{$t}}
-    </label>{{end}}
+    {{$one := .One}}{{range .Options}}{{if .Then}}<label class="wb-stamp-target" id="approve-then-{{statusFragment .Status}}" data-testid="station.stamp.then.{{tid .Status}}">
+        <input type="radio" name="status" value="{{.Status}}" data-then="{{.Then}}"{{if .Checked}} checked data-stamped{{end}}>{{.Label}}
+    </label>{{else}}<label class="wb-stamp-target" id="approve-{{statusFragment .Status}}" data-testid="station.stamp.option.{{tid .Status}}">
+        <input type="{{if $one}}checkbox{{else}}radio{{end}}" name="status" value="{{.Status}}"{{if .Checked}} checked data-stamped{{end}}>{{.Label}}
+    </label>{{end}}{{end}}
+    {{range .Optional}}<details class="wb-stamp-divert"{{if .Checked}} open{{end}} data-testid="station.stamp.optional.{{tid .Status}}">
+        <summary>{{.CTA}}</summary>
+        <label class="wb-stamp-target" id="approve-{{statusFragment .Status}}" data-testid="station.stamp.optional_pick.{{tid .Status}}">
+            <input type="{{if $one}}checkbox{{else}}radio{{end}}" name="status" value="{{.Status}}"{{if .Checked}} checked data-stamped{{end}}>{{.Label}}
+        </label>
+    </details>{{end}}
     </div>
     <label class="wb-words-label" for="approve-words-station">Your words <span>— saved with the approval and sent to the agent</span></label>
     <textarea id="approve-words-station" name="words" rows="3" class="wb-words" placeholder="Why you approve, or what to fix" data-testid="approve_words.station"></textarea>
     <div class="wb-step-actions">
         <button type="submit" class="wb-btn wb-btn--stamp" data-testid="station.stamp.go">{{if .Approved}}Take the stamp back{{else}}Stamp it{{end}}</button>
-        <button type="button" class="wb-btn wb-btn--link" data-testid="station.stamp.back">Send back for fixes</button>
+        {{if .Targets}}<button type="button" class="wb-btn wb-btn--link" data-testid="station.stamp.back">Send back for fixes</button>{{end}}
         {{with .Note}}<span class="wb-note">{{.}}</span>{{end}}
     </div>
     <div class="wb-site-msg" role="status"></div>
@@ -446,7 +454,7 @@ behaviour in static/station.js. templates/station.html composes them.
 {{end}}{{end}}
 
 {{define "wb/full-body"}}
-<section class="wb-panel" id="body" aria-labelledby="fullbody-h" data-testid="station.fullbody" data-st-body="{{.URL}}" data-checkbox-url="{{.CheckboxURL}}" data-body-hash="{{.Hash}}">
+<section class="wb-panel" id="body" aria-labelledby="fullbody-h" data-testid="station.fullbody" data-st-body="{{.URL}}" data-checkbox-url="{{.CheckboxURL}}" data-comments-url="{{.CommentsURL}}" data-body-hash="{{.Hash}}">
     <div class="wb-panel-head"><h2 class="wb-panel-h" id="fullbody-h">Body</h2>
         <span class="wb-panel-right wb-st-btns">
             <button type="button" class="wb-btn wb-btn--quiet wb-btn--sm" data-st-expand data-testid="station.fullbody.expand">Expand all</button>
@@ -456,8 +464,8 @@ behaviour in static/station.js. templates/station.html composes them.
     <div class="wb-st-body" data-st-body-view>
         {{range .Parts}}<details class="wb-st-sec" id="body-{{.ID}}"{{if .Intro}} open{{end}} data-testid="station.fullbody.section.{{.ID}}">
             <summary><span class="wb-st-sec-title">{{.Title}}</span>{{if .Count}}<span class="wb-chip wb-chip--{{.Tone}}">{{.Count}}</span>{{end}}</summary>
-            <div class="wb-md wb-st-md">{{.HTML}}</div>
-        </details>{{else}}<div class="wb-panel-empty">The body is empty.</div>{{end}}
+            <div class="wb-md wb-st-md" data-block-start="{{.Block}}">{{.HTML}}</div>
+        </details>{{end}}
     </div>
     <form class="wb-st-editor" data-st-editor data-hold-open hidden>
         <label class="wb-words-label" for="st-body">The body, as markdown</label>
@@ -465,8 +473,45 @@ behaviour in static/station.js. templates/station.html composes them.
         <div class="wb-step-actions"><button type="submit" class="wb-btn wb-btn--ink" data-testid="station.fullbody.save">Save</button><button type="button" class="wb-btn wb-btn--link" data-st-edit-cancel>Cancel</button></div>
     </form>
     <div class="wb-site-msg wb-st-bodymsg" role="status" data-st-body-msg></div>
-    <script nonce="{{cspNonce}}">document.querySelectorAll('[data-st-body] .wb-st-md input[type=checkbox][data-line]').forEach(function (cb, i) { cb.dataset.testid = 'station.fullbody.box.' + i; });</script>
+    <script nonce="{{cspNonce}}">document.querySelectorAll('[data-st-body] .wb-st-md input[type=checkbox][data-line]').forEach(function (cb, i) { cb.dataset.testid = 'station.fullbody.box.' + i; });
+    // The test ids of what static/station-body.js draws for block n.
+    window.wbBlockIds = {
+        block: function (e, n) { e.dataset.testid = 'station.block.' + n; },
+        open: function (e, n) { e.dataset.testid = 'station.comment.open.' + n; },
+        thread: function (e, n) { e.dataset.testid = 'station.comment.thread.' + n; },
+        input: function (e, n) { e.dataset.testid = 'station.comment.input.' + n; },
+        send: function (e, n) { e.dataset.testid = 'station.comment.send.' + n; }
+    };</script>
+    <template data-bc-item><div class="wb-bc-item" data-testid="station.comment.item">
+        <div class="wb-bc-head"><b data-bc-who></b><span class="wb-bc-date" data-bc-date></span>
+            <button type="button" class="wb-btn wb-btn--sm wb-btn--quiet" data-bc-toggle data-testid="station.comment.toggle">Done</button>
+            <button type="button" class="wb-btn wb-btn--sm wb-btn--quiet" data-bc-delete data-testid="station.comment.delete">Delete</button>
+        </div>
+        <div class="wb-bc-text" data-bc-text></div>
+    </div></template>
 </section>
+{{end}}
+
+{{define "wb/issue-data"}}
+<div class="wb-bd" data-bd="{{.URL}}" data-testid="station.data">
+    <div class="wb-bd-bar">
+        <select class="wb-st-input wb-bd-filter" data-bd-filter="status" aria-label="Filter by status" data-testid="station.data.filter"><option value="">All statuses</option></select>
+        {{if .HasTier}}<select class="wb-st-input wb-bd-filter" data-bd-filter="tier" aria-label="Filter by tier" data-testid="station.data.tier_filter"><option value="">All tiers</option></select>{{end}}
+    </div>
+    <div class="wb-table-scroll"><table class="wb-table wb-table--stack wb-bd-table">
+        <thead><tr><th>#</th><th>Description</th><th>Status</th>{{if .HasTier}}<th>Tier</th>{{end}}<th>Comment</th><th></th></tr></thead>
+        <tbody>
+        {{range .Rows}}<tr data-bd-row="{{.ID}}" data-testid="station.data.row.{{.ID}}">
+            <td data-label="#">{{.ID}}</td>
+            <td class="wb-bd-desc" data-label="Description">{{.Description}}</td>
+            <td data-label="Status"><select class="wb-st-input" data-bd-set="status" aria-label="Status of {{.ID}}" data-testid="station.data.status.{{.ID}}" disabled>{{$v := .Status}}{{range .Statuses}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select></td>
+            {{if $.HasTier}}<td data-label="Tier"><select class="wb-st-input" data-bd-set="tier" aria-label="Tier of {{.ID}}" data-testid="station.data.tier.{{.ID}}" disabled>{{$v := .Tier}}<option value=""{{if eq "" $v}} selected{{end}}>—</option>{{range .Tiers}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select></td>{{end}}
+            <td class="wb-bd-comment" data-label="Comment"><div class="wb-bd-text" contenteditable="true" role="textbox" aria-label="Comment on {{.ID}}" data-bd-comment data-original="{{.Comment}}" data-testid="station.data.comment.{{.ID}}">{{.CommentHTML}}</div></td>
+            <td><button type="button" class="wb-btn wb-btn--sm" data-bd-remove aria-label="Remove {{.ID}}" data-testid="station.data.remove.{{.ID}}" disabled>×</button></td>
+        </tr>{{else}}<tr><td class="wb-bd-empty" colspan="{{if .HasTier}}6{{else}}5{{end}}">No entries yet. Add some with <code>issue-cli data add &lt;slug&gt; --description "..."</code>.</td></tr>{{end}}
+        </tbody>
+    </table></div>
+</div>
 {{end}}
 
 {{define "wb/station-missing"}}{{if .}}

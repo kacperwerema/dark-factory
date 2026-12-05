@@ -1,0 +1,22 @@
+{
+  "tool": "kling",
+  "settings": "5 s, 9:16, 720p, no sound: one clip per shot, trimmed in the storyboard (start/end)",
+  "clips": {
+    "hook-basil": {
+      "path": "media/hook-basil.mp4",
+      "prompt": "Close-up of a wilted basil plant in a small pot on a kitchen windowsill, its leaves drooping over the rim. Full-frame handheld home-video footage, vertical, natural window light, a slight natural hand shake, an ordinary home, realistic. No faces, no text, no logos, no brand names, no camera app interface, no phone frame or screen overlay, no on-screen text or icons. Normal gravity: every object rests on a surface."
+    },
+    "hook-mint": {
+      "path": "media/hook-mint.mp4",
+      "prompt": "A pot of mint with dry brown leaves on a wooden shelf, a hand lifts one dry leaf and lets it fall. Full-frame handheld home-video footage, vertical, natural window light, a slight natural hand shake, an ordinary home, realistic. No faces, no text, no logos, no brand names, no camera app interface, no phone frame or screen overlay, no on-screen text or icons. Normal gravity: every object rests on a surface."
+    },
+    "hook-lavender": {
+      "path": "media/hook-lavender.mp4",
+      "prompt": "A pot of lavender on a balcony table, its stems grey and brittle, a few dry flowers fallen on the table. Full-frame handheld home-video footage, vertical, natural window light, a slight natural hand shake, an ordinary home, realistic. No faces, no text, no logos, no brand names, no camera app interface, no phone frame or screen overlay, no on-screen text or icons. Normal gravity: every object rests on a surface."
+    },
+    "app-windowsill": {
+      "path": "media/app-windowsill.mp4",
+      "prompt": "Over the shoulder of a person standing at a windowsill with three green potted plants, holding a phone up towards them; the phone's screen is not visible. Full-frame handheld home-video footage, vertical, natural window light, a slight natural hand shake, an ordinary home, realistic. No faces, no text, no logos, no brand names, no camera app interface, no phone frame or screen overlay, no on-screen text or icons. Normal gravity: every object rests on a surface."
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "command": "data list cli/sample",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].comment": "string",
+    "[].description": "string",
+    "[].id": "number",
+    "[].status": "string"
+  }
+}

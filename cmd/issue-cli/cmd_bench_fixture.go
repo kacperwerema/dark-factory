@@ -25,11 +25,8 @@ func runBenchFixture(ctx *Context, args []string) error {
 	}
 	fs := newFlagSet("bench fixture init", ctx)
 	config := fs.String("config", "", "add the fixture's entry to this projects.yaml (spliced as text; created when missing); default: print it")
-	if err := parseFlagsArgs(ctx, fs, args[1:]); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args[1:], exactArgs(1, &usageError{msg: "usage: issue-cli bench fixture init <dir> [--config <projects.yaml>]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli bench fixture init <dir> [--config <projects.yaml>]"}
 	}
 	if *config != "" {
 		if err := fixtureConfigFree(*config); err != nil {

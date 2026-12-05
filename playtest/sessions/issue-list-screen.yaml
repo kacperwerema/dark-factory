@@ -25,7 +25,7 @@ steps:
       - click: hall.tab.issues
       - wait_for: issues.page
     checks:
-      - visible: [issues.page, issues.count, search.issues, issues.classic, bars.issues_system]
+      - visible: [issues.page, issues.count, search.issues, bars.issues_system]
       - text_contains: { target: issues.count, text: "5" }
     targets:
       - { id: issues.shelves, note: "The shelves of crates" }
@@ -38,7 +38,7 @@ steps:
       The page looks like the other hall pages (Decisions, Systems): one
       crate per issue on shelves in workflow order, done at the bottom, and
       every crate tells you what it is and where it is without opening it.
-    why: ux-test checks the shelves and links; only you can judge whether it reads as the Workshop Board and whether you find issues faster than on the classic list.
+    why: ux-test checks the shelves and links; only you can judge whether it reads as the Workshop Board and whether you find issues faster than by scrolling the hall.
 
   - id: TP5
     title: Quick pills, facets and filter pills narrow the store; nothing matching offers Clear
@@ -64,17 +64,14 @@ steps:
       - count: { pattern: issues.crate.*, equals: 5 }
 
   - id: TP6
-    title: New issue opens the store's own create dialog; the classic list stays at ?classic=1
+    title: New issue opens the store's own create dialog; the sidebar's New issue link opens it too
     proves: [AC7, AC1]
     setup:
       - open: /p/{project}/
     act:
       - click: issues.new
       - wait_for: { visible: issues.create }
-      - open: /p/{project}/?classic=1
-      - check: { count: { pattern: list.row.*, equals: 5 } }
-      - select: { target: list.filter.status, value: backlog }
-      - wait_for: { url: { contains: status=backlog } }
+      - open: /p/{project}/canvas
+      - click: nav.create
     checks:
-      - count: { pattern: list.row.*, equals: 2 }
-      - visible: nav.sidebar
+      - visible: [issues.create, issues.page]

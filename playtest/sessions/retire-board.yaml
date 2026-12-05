@@ -1,10 +1,10 @@
 session: retire-board
 issue: factory/retire-board-canvas-graph
-title: The hall is the board; the classic board, workboard, canvas and graph stay at their classic URLs
+title: The hall is the board; canvas and graph stay
 scenario: basic
 
 # factory/retire-board-canvas-graph#D-1 (provisional): /board and /workboard
-# redirect to the hall unless ?classic=1; canvas and graph are unchanged.
+# redirect to the hall; canvas and graph are unchanged.
 
 session_checks:
   viewports: [1440x900, 1280x800]
@@ -26,16 +26,13 @@ steps:
       - visible: hall.line
 
   - id: TP5
-    title: The sidebar's Board opens the hall; the classic board and its filters stay classic
+    title: The sidebar's Board opens the hall
     proves: [AC2, AC3]
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/graph
     act:
-      - check: { selected: nav.tab.board }
-      - check: { visible: [nav.tab.hall, nav.tab.workboard, nav.tab.graph, nav.tab.canvas] }
-      - click: nav.panel.system.ui
-      - wait_for: { url: { contains: system=UI } }
-      - check: { visible: board.filters }
+      - check: { visible: [nav.tab.hall, nav.tab.graph, nav.tab.canvas] }
+      - check: { absent: [nav.tab.board, nav.tab.workboard] }
       - click: nav.tab.hall
       - wait_for: { url: { contains: /hall } }
     checks:

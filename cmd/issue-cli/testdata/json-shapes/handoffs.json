@@ -1,0 +1,14 @@
+{
+  "command": "handoffs --to marketing",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].from": "string",
+    "[].slug": "string",
+    "[].state": "string",
+    "[].status": "string",
+    "[].title": "string",
+    "[].to": "string",
+    "[].word": "string"
+  }
+}

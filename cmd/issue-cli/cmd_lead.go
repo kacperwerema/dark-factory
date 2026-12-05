@@ -165,7 +165,7 @@ func runLead(ctx *Context, args []string) error {
 	case "history":
 		return runLeadHistory(ctx, rest)
 	default:
-		return fmt.Errorf("unknown lead subcommand: %s\n\nValid: spawn, brief, whoami, list, message, flush, tick, watch, state, rotate, history", sub)
+		return fmt.Errorf("unknown lead subcommand: %s%s\n\nValid: spawn, brief, whoami, list, message, flush, tick, watch, state, rotate, history", sub, subcommandHint("lead", sub))
 	}
 }
 
@@ -593,13 +593,10 @@ func runLeadList(ctx *Context, args []string) error {
 
 func runLeadMessage(ctx *Context, args []string) error {
 	fs := newFlagSet("lead message", ctx)
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, minArgs(2, fmt.Errorf("lead message requires <target> and \"text\"\n\nExample:\n  issue-cli lead message <slug> \"please rebase on main\""))); err != nil {
 		return err
 	}
 	args = fs.Args()
-	if len(args) < 2 {
-		return fmt.Errorf("lead message requires <target> and \"text\"\n\nExample:\n  issue-cli lead message <slug> \"please rebase on main\"")
-	}
 	target := args[0]
 	text := normalizeEscapedText(strings.Join(args[1:], " "))
 	if strings.TrimSpace(text) == "" {

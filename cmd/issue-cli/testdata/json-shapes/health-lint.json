@@ -1,0 +1,22 @@
+{
+  "command": "health lint",
+  "keys": {
+    ".": "object",
+    "checks": "array",
+    "checks[]": "string",
+    "findings": "array",
+    "findings[]": "object",
+    "findings[].check": "string",
+    "findings[].fix": "string",
+    "findings[].message": "string",
+    "findings[].where": "string",
+    "notes": "array",
+    "notes[]": "object",
+    "notes[].check": "string",
+    "notes[].fix": "string",
+    "notes[].message": "string",
+    "notes[].where": "string",
+    "project": "string",
+    "warnings": "number"
+  }
+}

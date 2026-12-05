@@ -2,7 +2,7 @@ package viewer
 
 import (
 	"fmt"
-	"net/http"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -37,8 +37,8 @@ const companyRadioMax = 8
 // companyStationBots is how many robots a station draws before "+N".
 const companyStationBots = 3
 
-// companyQueueRows is how many "waiting on you" rows the panel lists; the
-// rest are on the map's queue.
+// companyQueueRows is how many "To review after YOLO" rows the panel lists;
+// the rest are on the review page.
 const companyQueueRows = 6
 
 // companyGoals is how many goals the header shows: HQ's configured goals,
@@ -61,11 +61,7 @@ type CompanyData struct {
 	NewDept WbNewDeptTile
 	// Added is the line after a department was added from the tile.
 	Added string
-	Queue []WbQueueCard
-	// QueueMore is how many more wait on the owner than the panel lists.
-	QueueMore int
-	// Shelf is the departments with outputs waiting for the owner's review.
-	Shelf   []WbShelfWait
+	// Waiting is how many rows wait on the owner.
 	Waiting int
 	// NeedsYou is needsYouRows: every row Waiting counts, in its order (the
 	// floor's rail lists its first rows).
@@ -85,155 +81,185 @@ type CompanyData struct {
 	Connections *WbConnections
 }
 
-func (s *Server) handleCompany(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
-	data := s.buildCompany(proj, prefix, time.Now())
-	if data.Added = addedFlash(r.URL.Query()); data.Added != "" {
-		for i := range data.Rooms {
-			if strings.EqualFold(data.Rooms[i].Head.Title, r.URL.Query().Get("added")) {
-				data.Rooms[i].Added = true
-			}
-		}
-	}
-	// After Check now the room polls until its checks are in.
-	if since, dept := r.URL.Query().Get("checking"), r.URL.Query().Get("dept"); since != "" {
-		for i := range data.Rooms {
-			if c := data.Rooms[i].Connectors; c != nil && c.Dept == dept {
-				c.Since = since
-			}
-		}
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "company.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
 // buildCompany reuses the project's lot from the map and adds the factory
 // line, the goals and the Radio.
 func (s *Server) buildCompany(p *tracker.Project, prefix string, now time.Time) CompanyData {
 	color := s.lotColor(p)
 	lot, all := s.buildLot(p, color, now)
-	// Outputs to review have their own rows in the panel (d.Shelf); they
-	// still count.
-	var queue []WbQueueCard
-	for _, row := range all {
-		if row.Kind != "outputs" {
-			queue = append(queue, row)
-		}
-	}
 	// The lot read the issues and the agents a moment ago.
-	issues, agents := lot.issues, lot.agents
+	agents := lot.agents
 	if prefix != "/p/"+p.Slug || agents == nil {
 		agents, _ = s.buildAgentsModel(p, prefix)
 	}
-	wf := p.LoadWorkflow()
-	// What waits on the owner, read once: Product, the groups and the
-	// departments' lines each take their share.
-	waits := lot.waits
-	// Whether each department's lead is live, from the session list the
-	// agents model read: a tmux has-session per room was 15 process starts
-	// a render.
-	var leadLive map[string]bool
-	if agents != nil {
-		leadLive = map[string]bool{}
-		for _, l := range agents.DepartmentLeads {
-			leadLive[l.Name] = l.Live
-		}
+	c := &companyBuild{
+		p: p, prefix: prefix, now: now, color: color, lot: lot,
+		issues: lot.issues, agents: agents, wf: p.LoadWorkflow(),
+		rep: goals.Resolve(p, now), flag: projectFlag(p),
 	}
+	c.sp = companySpend(p, c.issues, now)
+	d := CompanyData{Lot: lot, Departments: 2, Waiting: len(all), NeedsYou: all}
+	c.header(&d, len(all))
+	var hqShelf *WbHQShelf
+	c.shelf, hqShelf, _ = companyShelf(p, prefix, now)
+	d.HQ = c.hq(hqShelf)
+	workers, deptWorkers := c.splitWorkers()
+	d.Product = c.product(workers)
+	d.Rooms = c.rooms(deptWorkers)
+	c.connectionsAndHandoffs(&d)
+	d.Departments = 2 + len(p.Departments)
 
-	open, backlog := 0, 0
-	for _, issue := range issues {
-		if !p.IssueDone(issue) {
-			open++
-		}
-		if wf.HasRole(issue.Status, tracker.StatusRoleQueue) {
-			backlog++
+	d.NewDept = newDeptTile(p, prefix)
+	if lot.CEO.Live {
+		if pane, err := agentrun.CaptureHistory(agentrun.Target(p, tracker.LeadSessionName(p)), leadChatScrollback); err == nil {
+			d.Radio = leadRadio(cleanPane(pane), lot.CEO.Session, companyRadioMax)
 		}
 	}
-	rep := goals.Resolve(p, now)
-	sp := companySpend(p, issues, now)
-	flag := projectFlag(p)
-	d := CompanyData{Lot: lot, Departments: 2, Queue: queue, Waiting: len(all), NeedsYou: all}
-	if len(d.Queue) > companyQueueRows {
-		d.Queue, d.QueueMore = d.Queue[:companyQueueRows], len(queue)-companyQueueRows
-	}
+	// The CEO's pane lines have no time: they stay on top, live; the
+	// comments follow newest first.
+	d.Radio = append(d.Radio, radioComments(p, prefix, c.issues, now, companyRadioMax)...)
+	d.Message = ceoMessageBox(lot, prefix)
+	return d
+}
+
+// companyBuild is what buildCompany's steps share: the project, its lot,
+// issues, agents, workflow, goals and spend, read once.
+type companyBuild struct {
+	p      *tracker.Project
+	prefix string
+	now    time.Time
+	color  string
+	lot    MapLot
+	issues []*tracker.Issue
+	agents *AgentsModel
+	wf     *tracker.WorkflowConfig
+	rep    *goals.Report
+	sp     *spend.Report
+	flag   string
+	shelf  map[string]*WbShelfLink
+}
+
+// header fills the page's header, the Board | Report toggle, the YOLO
+// switch and the "To review after YOLO" rows.
+func (c *companyBuild) header(d *CompanyData, waiting int) {
+	p, prefix, lot := c.p, c.prefix, c.lot
 	d.Header = WbHeader{
 		Crumbs:  wbCrumbs(1, p.Name, prefix+"/company"),
-		Goals:   companyHeaderGoals(p, rep, issues, color),
-		Waiting: len(all), WaitingURL: prefix + "/needs-you", Working: lot.Working, Idle: lot.Idle, AgentWait: lot.AgentWait, OwnerWait: lot.You, DoneWeek: lot.DoneWeek,
+		Goals:   companyHeaderGoals(p, c.rep, c.issues, c.color),
+		Waiting: waiting, WaitingURL: prefix + "/needs-you", Working: lot.Working, Idle: lot.Idle, AgentWait: lot.AgentWait, OwnerWait: lot.You, DoneWeek: lot.DoneWeek,
 	}
-	d.Header.Crumbs[1].Color = color
+	d.Header.Crumbs[1].Color = c.color
 	d.Header.Crumbs[2] = WbCrumb{Label: "Hall", URL: prefix + "/hall"}
 	d.Toggle = wbViewToggle(prefix, "board")
 	d.Header.YOLO = wbYOLO(lot.YOLO, prefix)
 	if y := d.Header.YOLO; y != nil {
 		y.Switch = true
 		if !y.On {
-			y.Dialog = yoloDialog(p, wf)
+			y.Dialog = yoloDialog(p, c.wf)
 		}
 	}
 	d.YOLOQueue, d.YOLOMore = yoloQueueRows(lot.YOLO, prefix, companyQueueRows)
 	if len(d.YOLOQueue) > 0 {
 		d.YOLOReviewURL = prefix + "/yolo/review"
 	}
+}
 
-	d.HQ = WbRoomHQ{
+// hq is the HQ room: the CEO's desk, its counts, actions, goals and spend.
+func (c *companyBuild) hq(shelf *WbHQShelf) WbRoomHQ {
+	p, prefix := c.p, c.prefix
+	open, backlog := 0, 0
+	for _, issue := range c.issues {
+		if !p.IssueDone(issue) {
+			open++
+		}
+		if c.wf.HasRole(issue.Status, tracker.StatusRoleQueue) {
+			backlog++
+		}
+	}
+	hq := WbRoomHQ{
 		Box:  connections.HQ,
 		Head: WbRoomHead{Title: "HQ · CEO", Color: companyHQColor, Meta: "1/1 desk", ID: "hq"},
-		Desk: WbCEODesk{CEO: lot.CEO, Color: color, ChatURL: prefix + "/lead", SpawnURL: prefix + "/lead/spawn"},
+		Desk: WbCEODesk{CEO: c.lot.CEO, Color: c.color, ChatURL: prefix + "/lead", SpawnURL: prefix + "/lead/spawn"},
 		Open: open,
 		Foot: []WbFootItem{{Text: fmt.Sprintf("%d open", open)}, {Text: fmt.Sprintf("queue: %d in backlog", backlog)}, {Text: "Crew →", URL: prefix + "/agents"}, {Text: "Report →", URL: hqReportURL(prefix), Title: "HQ report: every department in one line"}, hqMemoryFoot(p, prefix)},
 	}
-	if rep.HQ != nil {
-		d.HQ.Mission = rep.HQ.Mission
-		d.HQ.Goals = companyRollUp(p, rep.HQ, color)
+	hq.Actions = projectActions(c.wf, prefix)
+	if c.rep.HQ != nil {
+		hq.Mission = c.rep.HQ.Mission
+		hq.Goals = companyRollUp(p, c.rep.HQ, c.color)
 	}
-	d.HQ.Spend = roomSpend(sp, spend.HQ, prefix, flag)
-	shelf, hqShelf, shelfWaits := companyShelf(p, prefix, now)
-	d.HQ.Shelf, d.Shelf = hqShelf, shelfWaits
+	hq.Spend = roomSpend(c.sp, spend.HQ, prefix, c.flag)
+	hq.Shelf = shelf
+	return hq
+}
 
-	// Workers by department: Product's go on its line, the others' sit in
-	// their department's room.
+// splitWorkers sorts the workers by department: Product's go on its line,
+// the others' (by lower-cased department name) sit in their department's
+// room.
+func (c *companyBuild) splitWorkers() ([]AgentNode, map[string][]AgentNode) {
 	var workers []AgentNode
 	deptWorkers := map[string][]AgentNode{}
-	if agents != nil {
-		for _, w := range agents.Workers {
-			dept := ""
-			if w.Issue != nil {
-				if issue := tracker.FindIssue(issues, w.Issue.Slug); issue != nil {
-					dept = strings.ToLower(p.DepartmentOf(issue))
-				}
-			}
-			if dept == "" {
-				workers = append(workers, w)
-			} else {
-				deptWorkers[dept] = append(deptWorkers[dept], w)
+	if c.agents == nil {
+		return workers, deptWorkers
+	}
+	for _, w := range c.agents.Workers {
+		dept := ""
+		if w.Issue != nil {
+			if issue := tracker.FindIssue(c.issues, w.Issue.Slug); issue != nil {
+				dept = strings.ToLower(c.p.DepartmentOf(issue))
 			}
 		}
+		if dept == "" {
+			workers = append(workers, w)
+		} else {
+			deptWorkers[dept] = append(deptWorkers[dept], w)
+		}
 	}
+	return workers, deptWorkers
+}
+
+// product is Product's room, the software factory with its line.
+func (c *companyBuild) product(workers []AgentNode) WbRoomFactory {
+	p, prefix, lot, issues := c.p, c.prefix, c.lot, c.issues
+	// What waits on the owner, read once: Product, the groups and the
+	// departments' lines each take their share.
 	product := WbRoomFactory{
 		Box:      connections.Product,
 		Head:     WbRoomHead{Title: "Product · software factory", Color: companyProductColor, Meta: ""},
-		Stations: companyStations(wf, productIssues(p, issues), workers, waitsOf(waits, func(i *tracker.Issue) bool { return len(p.Departments) == 0 || p.DepartmentOf(i) == "" })),
+		Stations: companyStations(c.wf, productIssues(p, issues), workers, waitsOf(lot.waits, func(i *tracker.Issue) bool { return len(p.Departments) == 0 || p.DepartmentOf(i) == "" })),
 		Waiting:  lot.Waiting,
 		Open:     openCount(p, productIssues(p, issues)),
 		YOLO:     lot.YOLO,
 		HallURL:  prefix + "/hall",
 		Foot:     []WbFootItem{{Text: fmt.Sprintf("✓ %d this week", lot.DoneWeek), Tone: "green"}},
 	}
-	if rep.Product != nil {
-		product.Mission, product.Goals = rep.Product.Mission, roomGoals(rep.Product, companyProductColor)
-		product.AllGoals = roomGoalsAll(rep.Product, companyProductColor)
+	if c.rep.Product != nil {
+		product.Mission, product.Goals = c.rep.Product.Mission, roomGoals(c.rep.Product, companyProductColor)
+		product.AllGoals = roomGoalsAll(c.rep.Product, companyProductColor)
 	}
-	product.Shelf = shelf[goals.ProductKey]
-	product.Spend = roomSpend(sp, spend.Product, prefix, flag)
-	if c := wbCIChip(lot.CI, lot.CILine); c != nil {
-		product.Head.Chips = append(product.Head.Chips, *c)
+	product.Shelf = c.shelf[goals.ProductKey]
+	product.Spend = roomSpend(c.sp, spend.Product, prefix, c.flag)
+	if chip := wbCIChip(lot.CI, lot.CILine); chip != nil {
+		product.Head.Chips = append(product.Head.Chips, *chip)
 	}
 	product.Head.Chips = append(product.Head.Chips, WbChip{Tone: "idle", Text: plural(len(workers), "worker", "workers")})
-	d.Product = product
+	return product
+}
 
-	allJobs := viewerJobs(p, issues, now)
+// rooms are the departments' rooms, a group's inside the group's, each
+// group with its week.
+func (c *companyBuild) rooms(deptWorkers map[string][]AgentNode) []WbRoomDept {
+	p, prefix, now := c.p, c.prefix, c.now
+	// Whether each department's lead is live, from the session list the
+	// agents model read: a tmux has-session per room was 15 process starts
+	// a render.
+	var leadLive map[string]bool
+	if c.agents != nil {
+		leadLive = map[string]bool{}
+		for _, l := range c.agents.DepartmentLeads {
+			leadLive[l.Name] = l.Live
+		}
+	}
+	allJobs := viewerJobs(p, c.issues, now)
 	// One goroutine per room: a room whose lead's liveness is unknown asks
 	// tmux, and one after another 15 departments waited on 15 tmux calls.
 	built := make([]WbRoomDept, len(p.Departments))
@@ -242,25 +268,25 @@ func (s *Server) buildCompany(p *tracker.Project, prefix string, now time.Time) 
 		wg.Add(1)
 		go func(i int, dept tracker.Department) {
 			defer wg.Done()
-			room := companyDeptRoom(p, prefix, dept, i, issues, deptWorkers[strings.ToLower(dept.Name)], waits, leadLive, now)
+			room := companyDeptRoom(p, prefix, dept, i, c.issues, deptWorkers[strings.ToLower(dept.Name)], c.lot.waits, leadLive, now)
 			room.Jobs = deptJobLines(prefix, dept.Name, allJobs, now)
-			if o := rep.Find(goals.DeptKey(dept.Name)); o != nil {
+			if o := c.rep.Find(goals.DeptKey(dept.Name)); o != nil {
 				room.Mission, room.Goals = o.Mission, roomGoals(o, deptColorOf(p, dept, i))
 				room.AllGoals = roomGoalsAll(o, deptColorOf(p, dept, i))
 			}
-			room.Shelf = shelf[outputs.DeptKey(dept.Name)]
+			room.Shelf = c.shelf[outputs.DeptKey(dept.Name)]
 			room.Connectors = roomConnectors(p, prefix, dept.Name, now)
 			room.Box = tracker.DepartmentKey(dept.Name)
-			room.Spend = roomSpend(sp, room.Box, prefix, flag)
+			room.Spend = roomSpend(c.sp, room.Box, prefix, c.flag)
 			built[i] = room
 		}(i, dept)
 	}
 	wg.Wait()
-	rooms := map[string]WbRoomDept{}
+	byName := map[string]WbRoomDept{}
 	for i, dept := range p.Departments {
-		rooms[dept.Name] = built[i]
+		byName[dept.Name] = built[i]
 	}
-	d.Rooms = companyGroupRooms(p, waits, rooms)
+	rooms := companyGroupRooms(p, c.lot.waits, byName)
 	var addWeek func(r *WbRoomDept)
 	addWeek = func(r *WbRoomDept) {
 		if len(r.Children) == 0 {
@@ -273,11 +299,17 @@ func (s *Server) buildCompany(p *tracker.Project, prefix string, now time.Time) 
 			addWeek(&r.Children[i])
 		}
 	}
-	for i := range d.Rooms {
-		addWeek(&d.Rooms[i])
+	for i := range rooms {
+		addWeek(&rooms[i])
 	}
+	return rooms
+}
 
-	edges := connections.Load(p, issues, now)
+// connectionsAndHandoffs adds the lines between the rooms, each room's
+// connection and health feet, and the handoffs.
+func (c *companyBuild) connectionsAndHandoffs(d *CompanyData) {
+	p, prefix, now := c.p, c.prefix, c.now
+	edges := connections.Load(p, c.issues, now)
 	d.Connections = companyConnections(p, prefix, edges)
 	counts := connections.CountsByBox(edges)
 	if f := connFoot(prefix, connections.HQ, counts); f != nil {
@@ -291,24 +323,24 @@ func (s *Server) buildCompany(p *tracker.Project, prefix string, now time.Time) 
 		addConnFoot(&d.Rooms[i], prefix, counts)
 		addDeptFoot(&d.Rooms[i], snap, prefix)
 	}
-	handoffs := roomHandoffs(p, prefix, issues, now)
+	handoffs := roomHandoffs(p, prefix, c.issues, now)
 	d.HQ.Handoffs, d.Product.Handoffs = handoffs[connections.HQ], handoffs[connections.Product]
 	for i := range d.Rooms {
 		addRoomHandoffs(&d.Rooms[i], handoffs)
 	}
-	d.Departments = 2 + len(p.Departments)
+}
 
-	d.NewDept = newDeptTile(p, prefix)
-	if lot.CEO.Live {
-		if pane, err := agentrun.CaptureHistory(agentrun.Target(p, tracker.LeadSessionName(p)), leadChatScrollback); err == nil {
-			d.Radio = leadRadio(cleanPane(pane), lot.CEO.Session, companyRadioMax)
+// projectActions are the workflow's project_actions as HQ shows them.
+func projectActions(wf *tracker.WorkflowConfig, prefix string) []WbProjectAction {
+	var out []WbProjectAction
+	for _, a := range wf.ProjectActions {
+		agent := strings.TrimSpace(a.Agent)
+		if agent == "" {
+			agent = "claude"
 		}
+		out = append(out, WbProjectAction{ID: a.ID, Label: a.Label, Agent: agent, URL: prefix + "/action/" + url.PathEscape(a.ID)})
 	}
-	// The CEO's pane lines have no time: they stay on top, live; the
-	// comments follow newest first.
-	d.Radio = append(d.Radio, radioComments(p, prefix, issues, now, companyRadioMax)...)
-	d.Message = ceoMessageBox(lot, prefix)
-	return d
+	return out
 }
 
 // ceoMessageBox is the box that writes to the lot's CEO.

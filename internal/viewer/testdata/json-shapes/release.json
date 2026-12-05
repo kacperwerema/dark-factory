@@ -1,0 +1,20 @@
+{
+  "command": "GET release.json",
+  "keys": {
+    ".": "object",
+    "milestone": "object",
+    "milestone.branch": "string",
+    "milestone.candidate": "string",
+    "milestone.checks": "array",
+    "milestone.checks[]": "object",
+    "milestone.checks[].key": "string",
+    "milestone.checks[].meta": "string",
+    "milestone.checks[].ok": "bool",
+    "milestone.checks[].text": "string",
+    "milestone.cut": "string",
+    "milestone.rc": "bool",
+    "milestone.ready": "bool",
+    "milestone.soaking": "bool",
+    "milestone.version": "string"
+  }
+}

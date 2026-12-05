@@ -17,6 +17,16 @@ var (
 	fieldWord = regexp.MustCompile(`(?i)\b(?:fields?|param(?:eter)?s?|headers?|keys?|attributes?|propert(?:y|ies)|query string|request body|payload)\b`)
 	backticks = regexp.MustCompile("`[^`\n]+`")
 	anyURL    = regexp.MustCompile(`https?://[^\s)>\]]+`)
+	// What our own agents' tokens cost is no vendor price. A line says so when
+	// it names them (ownCostWord) and either counts their use (usageCount) or
+	// stands in a report measured from the transcripts (measuredReport).
+	ownCostWord    = regexp.MustCompile(`(?i)\b(?:tokens?|turns?|sessions?|workers?|subagents?|leads?|post-mortems?|cache (?:reads?|writes?)|issue-cli spend)\b`)
+	usageCount     = regexp.MustCompile(`(?i)\b\d[\d.,]*\s?[kmb]?\s+(?:tokens|turns)\b`)
+	measuredReport = regexp.MustCompile(`(?i)\bclaude code transcripts\b|\bissue-cli spend\b`)
+	// What makes such a line a vendor's all the same: a rate or an offer.
+	vendorRate = regexp.MustCompile(`(?i)(?:[$€£¥]\s?\d[\d.,]*|\d\s?(?:zł|€|£|USD|EUR|GBP|PLN|CHF|JPY|CAD|AUD))[*_]*\s*(?:/\s?|(?:per|an?|each|every)\s+)(?:month|mo|year|yr|seat|user|tokens?|million|m|k|mtok|requests?|calls?|gb|mails?|tasks?|minutes?|hours?|\d[\d.,]*)`)
+	tokenRate  = regexp.MustCompile(`(?i)\b(?:per|for|an?|each|every)\s+(?:\d[\d.,]*\s?[kmb]?|million|thousand)\s+(?:\w+\s+)?tokens?\b|\b1(?:\s?[km]|,000|,000,000|\smillion)\s+(?:\w+\s+)?tokens?\b|/\s?mtok\b`)
+	offerWord  = regexp.MustCompile(`(?i)\b(?:plans?|tiers?|subscriptions?|includes?|included|list prices?|pricing|one-time|monthly|for \d[\d.,]* (?:sessions|leads)|(?:input|output|cached) tokens? (?:is|are|costs?|at))\b`)
 	// The UNVERIFIED list: a heading, or a lead-in from the margin
 	// ("UNVERIFIED:", "**Unverified** facts:"), that starts with the word.
 	unverifiedHead = regexp.MustCompile(`(?i)^[*_]*unverified\b`)
@@ -24,8 +34,10 @@ var (
 
 // VendorFacts is what makes a report one that cites vendor facts: the first
 // price and the first API field line it holds, outside fenced code. Both are
-// empty for a report that cites neither.
+// empty for a report that cites neither. A line on what our own agents'
+// tokens cost holds no vendor price (ownTokenCost).
 func VendorFacts(markdown string) (price, api string) {
+	measured := measuredReport.MatchString(markdown)
 	fenced := false
 	for _, line := range strings.Split(markdown, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -36,7 +48,7 @@ func VendorFacts(markdown string) (price, api string) {
 		if fenced || trimmed == "" {
 			continue
 		}
-		if price == "" && (priceSign.MatchString(trimmed) || priceCode.MatchString(trimmed)) {
+		if price == "" && (priceSign.MatchString(trimmed) || priceCode.MatchString(trimmed)) && !ownTokenCost(trimmed, measured) {
 			price = trimmed
 		}
 		if api == "" && apiWord.MatchString(trimmed) && fieldWord.MatchString(trimmed) && backticks.MatchString(trimmed) {
@@ -47,6 +59,17 @@ func VendorFacts(markdown string) (price, api string) {
 		}
 	}
 	return price, api
+}
+
+// ownTokenCost reports whether a line's money is what our own agents' tokens
+// cost ("138M tokens, about $70"), not what a vendor charges. It doubts: a
+// line with a rate ($5 per million) or an offer (a plan, a one-time price)
+// stays a vendor's.
+func ownTokenCost(line string, measured bool) bool {
+	if vendorRate.MatchString(line) || tokenRate.MatchString(line) || offerWord.MatchString(line) {
+		return false
+	}
+	return ownCostWord.MatchString(line) && (measured || usageCount.MatchString(line))
 }
 
 // HasSourceURL reports whether the report links any http(s) page.

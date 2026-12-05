@@ -2,12 +2,13 @@
 # D-1 project-wide and hard, D-2 replaced by D-3 (issue scope, no quote),
 # D-4 system:UI and provisional, D-5 type:bugfix expired on 2026-01-01.
 # In force: 3 (issue 1, system 1, project 1), hard 1, soft 2, provisional 1,
-# no quote 1. The audit log (tracker/.decisions/log.jsonl, 2026-10-2x)
+# no quote 1. The audit log (tracker/.decisions/log.jsonl, dated
+# {{at -Nd HH:MM}}: 2 to 25 days before the run, so it stays in the window)
 # has four holds (rules#D-1 three times on two issues, one passed under
 # YOLO; rules#D-3 once), three briefings (start 2, dispatch 1) and two
 # challenges, one resolved. One fixture snapshot from 2026-10-20 has the
 # decisions family; steps take a second with `cli: [health, snapshot]` and
-# open ?range=all so the fixed dates stay in range.
+# open ?range=all so the fixed snapshot stays in range.
 title: Decision ledger counted on the Stats page
 project:
   name: Ledger Demo

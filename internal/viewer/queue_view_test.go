@@ -65,7 +65,7 @@ func TestQueueCard(t *testing.T) {
 		}
 	}
 	md := pageGet(t, ts.URL+"/p/yp/status.md")
-	if !strings.Contains(md, "Queue: 2 active · 1 blocked · 2 done today · next shop · now: start shop (item 1) (issue-cli --project yp queue next --start)") {
+	if !strings.Contains(md, "Queue: 2 open (1 blocked) · 0 started · 0 parked · 2 done today · next shop · now: start shop (item 1) (issue-cli --project yp queue next --start)") {
 		t.Errorf("status.md lacks the Queue: line:\n%s", md)
 	}
 	after, _ := os.ReadFile(queue.Path(proj.IssueDir))

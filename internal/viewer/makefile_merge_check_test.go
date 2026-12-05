@@ -45,7 +45,7 @@ func runValidate(t *testing.T, dir string, args ...string) (string, bool) {
 	// The cover profiles go in a test folder, not TMPDIR, which the guard holds to
 	// empty (internal/tmuxguard).
 	args = append(args, "CLI_COVER_PROFILE="+filepath.Join(t.TempDir(), "cover.out"))
-	cmd := exec.Command("make", append([]string{"--no-print-directory", "validate"}, args...)...)
+	cmd := exec.Command("make", append([]string{"--no-print-directory", "validate", "VALIDATE_OUTPUT=full"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.CombinedOutput()
@@ -161,7 +161,7 @@ func TestMergeCheckIsCheapOnThisRepo(t *testing.T) {
 	}
 	step := func() time.Duration { return timed("make", "--no-print-directory", "merge-check") }
 	plain := func() time.Duration { return timed("git", "grep", "-n", "-I", "-E", "^no-such-line-anywhere$") }
-	if r := (timing.Check{Limit: time.Second, Ratio: 4}).Run(step, plain); r.Slow {
+	if r := (timing.Check{Limit: time.Second, Ratio: 4}).Run(step, plain).SkipSaturated(t); r.Slow {
 		t.Errorf("make merge-check against a plain git grep: %v", r)
 	}
 }

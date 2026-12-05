@@ -17,7 +17,6 @@ import (
 // health and what to enable for a richer report. It is built from the
 // Status model (status.go), so it, status.md and status.json say the same
 // thing. Design: issues/Factory/designs/workshop-board/L1-status-report.
-// The classic page stays at ?classic=1.
 
 // reportShippedRows is how many systems the Shipped card lists.
 const reportShippedRows = 6
@@ -27,9 +26,6 @@ const reportNextSteps = 3
 
 // reportVersions is how many upcoming versions Where we are lists.
 const reportVersions = 4
-
-// reportEpics is how many open epics Where we are lists.
-const reportEpics = 4
 
 // Swatch colours of the Waiting and Agents cards (the design's): orange for
 // gates, light orange for the owner's testing, ink for questions.
@@ -54,8 +50,10 @@ type ReportData struct {
 	Next       WbCountCard
 	Bottleneck WbBottleneck
 	Where      WbWhere
-	Shipped    WbShipped
-	Health     WbHealth
+	// Epics is nil without an open epic (To unlock suggests them).
+	Epics   *WbEpics
+	Shipped WbShipped
+	Health  WbHealth
 	// Bench is the Benchmark card; nil without a benchmark for the project.
 	Bench *WbBench
 	// Nightly is the "Factory last night" card; nil without a benchmark.
@@ -67,8 +65,8 @@ type ReportData struct {
 	Active WbActiveList
 	// Released is Recently released.
 	Released WbReleased
-	// Status is the model the classic Status page renders; wb/release and
-	// wb/ci read its ReleaseWait and CI (the release flow).
+	// Status is the Status model; wb/release and wb/ci read its ReleaseWait
+	// and CI (the release flow).
 	Status *StatusModel
 }
 
@@ -103,7 +101,6 @@ type WbReportTitle struct {
 	Live    bool
 	AsOf    string
 	MDURL   string
-	Classic string
 	// Views is Project page | Report when workbench.status_page is set.
 	Views []WbViewTab
 }
@@ -234,7 +231,7 @@ func (b WbBar) Pct() int {
 }
 
 // WbWhere is Where we are: every issue, then milestones (or why there are
-// none) and open epics.
+// none). The open epics have their own card (WbEpics).
 type WbWhere struct {
 	All        WbBar
 	Milestones []WbBar
@@ -251,10 +248,25 @@ type WbWhere struct {
 	// Locked is the note shown instead of milestones; "" when there are some.
 	Locked    string
 	LockedWhy string
-	Epics     []WbBar
-	MoreEpics int
 	HallURL   string
 }
+
+// WbEpics is the Epics card: every open epic by area, one panel per version
+// (EpicsView). It opens on every version, so a finished epic of another
+// version still shows its close hint.
+type WbEpics struct {
+	EpicsView
+	// Project keys the remembered tab, version, filter and folds.
+	Project, Prefix string
+	// Cap is how many epics an area lists before "+K more".
+	Cap int
+}
+
+// First is the panel shown first: every version.
+func (e WbEpics) First() EpicsPanel { return e.Panels[len(e.Panels)-1] }
+
+// IssueURL is an epic's page.
+func (e WbEpics) IssueURL(slug string) string { return e.Prefix + "/issue/" + slug }
 
 // WbShipped is Shipped in 7 days, by system.
 type WbShipped struct {
@@ -323,7 +335,6 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, proj *trac
 			{Label: "Project page", URL: prefix + "/status", TestID: "project"},
 			{Label: "Report", URL: prefix + "/status?view=builtin", TestID: "builtin", Current: true},
 		}
-		data.Title.Classic = prefix + "/status?view=builtin&classic=1"
 	}
 	if proj.SupportsGitHub && proj.Repo != "" {
 		data.Released.URL = "https://github.com/" + proj.Repo + "/releases"
@@ -364,7 +375,7 @@ func buildReport(p *tracker.Project, color string, m *StatusModel, issues []*tra
 
 	d.Title = WbReportTitle{
 		Title: "Report · " + p.Name, Session: session, Live: live,
-		AsOf: m.AsOf.Format("Mon 2 Jan, 15:04"), MDURL: prefix + "/status.md", Classic: prefix + "/status?classic=1",
+		AsOf: m.AsOf.Format("Mon 2 Jan, 15:04"), MDURL: prefix + "/status.md",
 		Sub: fmt.Sprintf("%d/%d done", m.All.Done, m.All.Total),
 	}
 	if p.Kind != "" {
@@ -392,6 +403,7 @@ func buildReport(p *tracker.Project, color string, m *StatusModel, issues []*tra
 	d.Released = reportReleased(m)
 	d.Bottleneck = reportBottleneck(m, robots, prefix, live)
 	d.Where = reportWhere(m, issues, prefix)
+	d.Epics = reportEpics(m, p.Slug, prefix)
 	d.Shipped = reportShipped(m, prefix)
 	d.Health = reportHealth(m, p, prefix)
 	d.Bench = reportBench(p, m.AsOf)

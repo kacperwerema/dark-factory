@@ -1,5 +1,6 @@
 session: workbench-approvals
-issue: ui/workbench-redesign-inbox-system-pages-balance-board-and-decisions-index
+issue: ui/remove-the-classic-decisions-updates-health-stats-retros-docs-and-systems-pages-classic1
+issue_was: ui/workbench-redesign-inbox-system-pages-balance-board-and-decisions-index
 title: Queued approvals and lead-relayed questions (what stays after the inbox was dropped)
 scenario: workbench
 
@@ -7,21 +8,23 @@ session_checks:
   viewports: [1440x900]
   layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
   console: no_errors
+  # wb-stampcard is a JS hook on the station's stamp form (not this issue's).
+  layout_ignore: [station.stamp]
 
 steps:
   - id: TP4
-    title: Approved for backlog and in progress sets both approvals; a second click clears both
+    title: Backlog, and then in progress sets both approvals; taking the stamp back clears both
     setup:
-      - open: /p/{project}/issue/economy/shop-prices-per-stage?classic=1
+      - open: /p/{project}/issue/economy/shop-prices-per-stage
     act:
-      - check: { text_contains: { target: detail.approve_then.backlog, text: Approved for backlog and in progress } }
-      - click: detail.approve_then.backlog
-      - wait_for: { selected: detail.approve_then.backlog }
-      - check: { selected: detail.approve.backlog }
+      - check: { text_contains: { target: station.stamp.then.backlog, text: "I approve backlog, and then in progress" } }
+      - click: station.stamp.then.backlog
+      - click: station.stamp.go
+      - wait_for: { text_contains: { target: station.stamp, text: "Take the stamp back" }, ms: 8000 }
       - check: { issue: { slug: economy/shop-prices-per-stage, field: human_approval, equals: backlog } }
       - check: { issue: { slug: economy/shop-prices-per-stage, field: queued_approval, equals: in progress } }
-      - click: detail.approve_then.backlog
-      - wait_for: { text_contains: { target: detail.toast, text: Human approval removed } }
+      - click: station.stamp.go
+      - wait_for: { text_contains: { target: station.stamp, text: "Stamp it" }, ms: 8000 }
     checks:
       - issue: { slug: economy/shop-prices-per-stage, field: human_approval, equals: "" }
       - issue: { slug: economy/shop-prices-per-stage, field: queued_approval, equals: "" }
@@ -29,9 +32,10 @@ steps:
   - id: TP5
     title: With the queued approval, transition to backlog and start reach in progress without a second approval
     setup:
-      - open: /p/{project}/issue/economy/shop-prices-per-stage?classic=1
-      - click: detail.approve_then.backlog
-      - wait_for: { selected: detail.approve_then.backlog }
+      - open: /p/{project}/issue/economy/shop-prices-per-stage
+      - click: station.stamp.then.backlog
+      - click: station.stamp.go
+      - wait_for: { text_contains: { target: station.stamp, text: "Take the stamp back" }, ms: 8000 }
     act:
       - cli: [transition, economy/shop-prices-per-stage, --to, backlog]
       - check: { issue: { slug: economy/shop-prices-per-stage, field: human_approval, equals: in progress } }
@@ -43,30 +47,30 @@ steps:
   - id: TP6
     title: decide records a decision that the Decisions tab lists
     setup:
-      - open: /p/{project}/decisions?classic=1
+      - open: /p/{project}/decisions
     act:
       - cli: [decide, economy/shop-prices-per-stage, --text, "Prices stay at the current stage's level when a team loses a stage", --how, lead chat, --quote, "losing should hurt"]
+      - reload: true
       - wait_for: { visible: decisions.row.economy/shop-prices-per-stage.d-1, ms: 12000 }
     checks:
-      - text_contains: { target: decisions.row.economy/shop-prices-per-stage.d-1.how, text: lead chat }
+      - text_contains: { target: decisions.row.economy/shop-prices-per-stage.d-1.quote, text: losing should hurt }
       - text_contains: { target: decisions.row.economy/shop-prices-per-stage.d-1.text, text: "Prices stay at the current stage's level" }
       - issue: { slug: economy/shop-prices-per-stage, body_contains: "**D-1**" }
 
   - id: TP7
-    title: The two approval buttons say clearly what each one approves
+    title: The stamp says clearly what each move approves
     setup:
-      - open: /p/{project}/issue/economy/shop-prices-per-stage?classic=1
+      - open: /p/{project}/issue/economy/shop-prices-per-stage
     targets:
-      - { id: detail.approve.backlog, note: Approves backlog only }
-      - { id: detail.approve_then.backlog, note: Approves backlog and queues in progress }
+      - { id: station.stamp.option.backlog, note: Approves backlog only }
+      - { id: station.stamp.then.backlog, note: Approves backlog and queues in progress }
     do: |
-      1. Read the Human Approval box in the sidebar and hover the second
-         button for its tooltip.
-      2. Click "Approved for backlog and in progress", then click it again.
-      3. Click "Human-approved for backlog".
+      1. Read the moves the stamp offers.
+      2. Pick "I approve backlog, and then in progress" and press Stamp it,
+         then Take the stamp back.
+      3. Pick the move to backlog alone and press Stamp it.
     expect: |
-      Without reading docs you can tell that the first button approves
-      backlog only and the second also lets the agent start work. Ticks
-      and toasts match what you clicked, and the two buttons never look
-      ticked at odds with each other.
+      Without reading docs you can tell that one move approves
+      backlog only and the other also lets the agent start work. The pick
+      and the message match what you stamped.
     why: ux-test checks the frontmatter each click writes; only you can say whether the wording is clear.

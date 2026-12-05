@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -54,7 +53,7 @@ func tmuxNames() (session, window string) {
 	if pane := os.Getenv("TMUX_PANE"); pane != "" {
 		args = append(args, "-t", pane)
 	}
-	out, err := exec.Command("tmux", append(args, agentrun.Format("session_name", "window_name"))...).Output()
+	out, err := agentrun.ReadOutput("tmux", append(args, agentrun.Format("session_name", "window_name"))...)
 	if err != nil {
 		return "", ""
 	}

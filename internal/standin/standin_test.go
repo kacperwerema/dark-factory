@@ -1,6 +1,7 @@
 package standin
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -120,6 +121,30 @@ func TestACachedFileThatDiffersIsMadeAgain(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(log); string(got) != "one\n" {
 		t.Errorf("ran %q", got)
+	}
+}
+
+// A cache hit runs the warm no-op too: macOS can drop a file's first-exec
+// result while the file stays in the cache, and the wait for the next check
+// then belongs to Write, not to the test that times its stand-in. The
+// interpreter reads BASH_ENV before the script, so every run is seen.
+func TestACacheHitIsWarmedToo(t *testing.T) {
+	privateCache(t)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "runs")
+	rc := filepath.Join(dir, "rc")
+	if err := os.WriteFile(rc, []byte("echo \"$STANDIN_WARM\" >> "+strconv.Quote(log)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BASH_ENV", rc)
+	body := "#!/bin/bash\nexit 0\n"
+	Write(t, filepath.Join(dir, "a"), body)
+	Write(t, filepath.Join(dir, "b"), body)
+	if inode(t, filepath.Join(dir, "a")) != inode(t, filepath.Join(dir, "b")) {
+		t.Fatal("the second Write was no cache hit")
+	}
+	if got, _ := os.ReadFile(log); string(got) != "1\n1\n" {
+		t.Errorf("runs, by STANDIN_WARM: %q, want two warm runs", got)
 	}
 }
 
@@ -244,5 +269,61 @@ func TestAdoptedTestsWriteStandInsThroughTheHelper(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+// fatalTB records Write's Fatalf instead of ending the test, so a test can
+// see the refusal.
+type fatalTB struct {
+	testing.TB
+	failed string
+}
+
+func (f *fatalTB) Fatalf(format string, args ...any) { f.failed = fmt.Sprintf(format, args...) }
+
+// A body holding a t.TempDir() path changes every run, so it is never
+// cached: Write refuses it and names the env var way out. A constant body
+// that reads the same path from the environment is written.
+func TestABodyHoldingATempDirIsRefused(t *testing.T) {
+	privateCache(t)
+	rec := filepath.Join(t.TempDir(), "gh.rec")
+	for _, body := range []string{
+		"echo hi > \"" + rec + "\"\n",
+		"echo hi > '" + mustReal(t, filepath.Dir(rec)) + "/gh.rec'\n",
+	} {
+		tb := &fatalTB{TB: t}
+		path := filepath.Join(t.TempDir(), "gh")
+		Write(tb, path, body)
+		if !strings.Contains(tb.failed, "env var") {
+			t.Errorf("body %q: Write did not refuse it (failed = %q)", body, tb.failed)
+		}
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("body %q: refused, yet written", body)
+		}
+	}
+	tb := &fatalTB{TB: t}
+	path := filepath.Join(t.TempDir(), "gh")
+	Write(tb, path, "echo hi > \"$GH_REC\"\n")
+	if tb.failed != "" {
+		t.Errorf("a constant body was refused: %s", tb.failed)
+	}
+}
+
+func mustReal(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
+// Every file on knownTempBodies is still there: one deleted or renamed
+// comes off the list, so the list only shrinks to what is left to fix.
+func TestKnownTempBodiesStillExist(t *testing.T) {
+	for _, f := range knownTempBodies {
+		if _, err := os.Stat(filepath.Join("../..", f)); err != nil {
+			t.Errorf("knownTempBodies names %s: %v; take it off the list", f, err)
+		}
 	}
 }

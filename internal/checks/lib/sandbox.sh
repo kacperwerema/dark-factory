@@ -93,6 +93,10 @@ _ck_sandbox_opts() {
 		shift
 	fi
 	while [ $# -gt 0 ]; do
+		if [ $# -lt 2 ]; then
+			echo "sandbox_project: $1 needs a value" >&2
+			exit 2
+		fi
 		case "$1" in
 		--template) template=${2:-} ;;
 		--workflow) workflow=${2:-} ;;
@@ -198,8 +202,25 @@ sandbox_git_repo() {
 	printf -v "$_ck_gr_var" '%s' "$_ck_gr_dir"
 }
 # is_worker: 0 when issue-cli's worker guard takes this shell for a worker,
-# 1 when not, 2 when issue-cli couldn't say. It reports only.
+# 1 when not, 2 when issue-cli couldn't say. It reports only. Because of the
+# 2, "! is_worker" is true when issue-cli is broken: use is_not_worker.
 is_worker() {
+	_ck_is_worker
+	local _ck_iw_rc=$?
+	[ "$_ck_iw_rc" != 2 ] || echo "is_worker: issue-cli couldn't answer (lead whoami failed)" >&2
+	return "$_ck_iw_rc"
+}
+# is_not_worker: 0 only when issue-cli says this shell is not a worker, 1 when
+# it is one, 2 when it couldn't say.
+is_not_worker() {
+	is_worker
+	case $? in
+	0) return 1 ;;
+	1) return 0 ;;
+	*) return 2 ;;
+	esac
+}
+_ck_is_worker() {
 	local _ck_iw_cli=${SANDBOX_ISSUE_CLI:-${ISSUE_CLI:-${CHECKS_ISSUE_CLI:-issue-cli}}} _ck_iw_out _ck_iw_rc _ck_iw_probe=''
 	local _ck_iw_args=()
 	if [ -n "${SANDBOX_CONFIG:-}" ]; then

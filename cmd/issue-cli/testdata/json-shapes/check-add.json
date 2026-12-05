@@ -1,0 +1,10 @@
+{
+  "command": "check-add cli/sample --section Design --text fourth",
+  "keys": {
+    ".": "object",
+    "id": "string",
+    "index": "number",
+    "section": "string",
+    "text": "string"
+  }
+}

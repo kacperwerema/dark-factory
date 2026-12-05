@@ -19,13 +19,9 @@ func init() {
 		"nav.yolo.review_all",
 		"nav.yolo.row.*",
 		"nav.panel",
-		"nav.panel.system.*",
-		"nav.panel.legend",
-		"nav.panel.family.*",
 		"nav.panel.row.*",
 		"nav.page.#",
 		"nav.actions",
 		"nav.theme.*",
-		"header.count",
 	)
 }

@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/kacperwerema/dark-factory/internal/procs"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
@@ -31,6 +34,14 @@ var leadWatchSleep = func(d time.Duration) bool {
 	return true
 }
 
+// leadWatchProbes is the probe running now, in a process group of its own,
+// so a stopped watch stops it and whatever it started (stopLeadWatch).
+var leadWatchProbes procs.Groups
+
+// leadWatchStopGrace is how long a stopped watch gives its probe after
+// SIGTERM (a `lead tick --watch` says its stop) before SIGKILL.
+const leadWatchStopGrace = time.Second
+
 // leadWatchRun runs cmd with /bin/sh -c in dir and returns its stdout and
 // stderr together, with "exit N" appended when it failed: a probe that
 // starts failing is a change too. A var for tests.
@@ -38,8 +49,15 @@ var leadWatchRun = func(dir, cmd string) string {
 	c := exec.Command("/bin/sh", "-c", cmd)
 	c.Dir = dir
 	c.Env = os.Environ()
-	out, err := c.CombinedOutput()
-	s := strings.TrimRight(string(out), "\n")
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var buf bytes.Buffer
+	c.Stdout, c.Stderr = &buf, &buf
+	err := leadWatchProbes.Start(c)
+	if err == nil {
+		err = c.Wait()
+		leadWatchProbes.Done(c)
+	}
+	s := strings.TrimRight(buf.String(), "\n")
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit):
@@ -86,9 +104,38 @@ func runLeadWatch(ctx *Context, args []string) error {
 			return fmt.Errorf("workers don't wait on probes (you are %s): finish your step or post a question: comment, and stop", valueOr(me.Name, "a worker"))
 		}
 		dir = projectRoot(proj)
-		defer registerLeadWatch(ctx, whoAmI(proj, issues))()
+		unregister := registerLeadWatch(ctx, whoAmI(proj, issues))
+		defer unregister()
+		defer stopChildrenOnSignal(&leadWatchProbes, leadWatchStopGrace, unregister)()
+	} else {
+		defer stopChildrenOnSignal(&leadWatchProbes, leadWatchStopGrace, func() {})()
 	}
 	return leadWatch(ctx, dir, *run, *every, re)
+}
+
+// stopChildrenOnSignal makes a SIGTERM, SIGINT or SIGHUP to this process
+// (a kill, Ctrl-C, its terminal closed) stop the process groups in g
+// before it exits: a child in a group of its own never gets the signal and
+// would run on with parent pid 1 (a lead watch's `lead tick --watch` probe
+// ticking for a lead nobody reads). cleanup runs after them (a watch drops
+// itself from its lead's store). The returned func stops listening.
+func stopChildrenOnSignal(g *procs.Groups, grace time.Duration, cleanup func()) func() {
+	sigs, stop := leadTickSignals()
+	quit := make(chan struct{})
+	go func() {
+		select {
+		case sig := <-sigs:
+			g.Stop(grace)
+			cleanup()
+			code := 1
+			if s, ok := sig.(syscall.Signal); ok {
+				code = 128 + int(s)
+			}
+			leadTickExit(code)
+		case <-quit:
+		}
+	}()
+	return func() { stop(); close(quit) }
 }
 
 // leadWatch runs cmd every every until its output changes from the first

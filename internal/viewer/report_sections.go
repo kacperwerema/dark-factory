@@ -10,8 +10,8 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
 
-// reportWhere is Where we are: every issue, the upcoming versions (or why
-// there are none) and the open epics furthest along.
+// reportWhere is Where we are: every issue and the upcoming versions (or why
+// there are none).
 func reportWhere(m *StatusModel, issues []*tracker.Issue, prefix string) WbWhere {
 	w := WbWhere{All: WbBar{Label: "All issues", Done: m.All.Done, Total: m.All.Total}, HallURL: prefix + "/hall"}
 	versioned := false
@@ -76,19 +76,15 @@ func reportWhere(m *StatusModel, issues []*tracker.Issue, prefix string) WbWhere
 		w.Locked = "No upcoming milestone."
 		w.LockedWhy = "Every version on the board is released: set a version on new work for the next one."
 	}
-	epics := append([]EpicProgress(nil), m.Epics...)
-	sort.SliceStable(epics, func(i, j int) bool {
-		a, b := epics[i].Progress, epics[j].Progress
-		return a.Done*b.Total > b.Done*a.Total
-	})
-	for i, e := range epics {
-		if i == reportEpics {
-			w.MoreEpics = len(epics) - i
-			break
-		}
-		w.Epics = append(w.Epics, WbBar{Label: e.Issue.Title, Note: e.Note(), URL: prefix + "/issue/" + e.Issue.Slug, Done: e.Progress.Done, Total: e.Progress.Total})
-	}
 	return w
+}
+
+// reportEpics is the Epics card; nil without an open epic.
+func reportEpics(m *StatusModel, project, prefix string) *WbEpics {
+	if len(m.EpicsByArea.Panels) == 0 {
+		return nil
+	}
+	return &WbEpics{EpicsView: m.EpicsByArea, Project: project, Prefix: prefix, Cap: capAreaEpics}
 }
 
 // reportShipped is Shipped in 7 days by system: each system's newest issue.

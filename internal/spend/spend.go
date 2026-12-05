@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -82,6 +83,9 @@ type IssueSpend struct {
 	Slug  string `json:"slug"`
 	Title string `json:"title"`
 	Tally
+	// points are the tokens of each record counted, by time, for
+	// IssueTokenPoints.
+	points []tracker.TokenPoint
 }
 
 // Box is one box's spend.
@@ -163,6 +167,19 @@ func (r *Report) IssueTokens() map[string]int64 {
 	for _, b := range r.Boxes {
 		for slug, is := range b.ownTop {
 			out[slug] += is.Tokens()
+		}
+	}
+	return out
+}
+
+// IssueTokenPoints is IssueTokens record by record: each issue's points
+// since r.Since, so a caller can split an issue's tokens by time (the stage
+// model that ran then). Missing as in IssueTokens.
+func (r *Report) IssueTokenPoints() map[string][]tracker.TokenPoint {
+	out := map[string][]tracker.TokenPoint{}
+	for _, b := range r.Boxes {
+		for slug, is := range b.ownTop {
+			out[slug] = append(out[slug], is.points...)
 		}
 	}
 	return out
@@ -285,31 +302,35 @@ func Load(p *tracker.Project, issues []*tracker.Issue, now time.Time, opt Option
 					b.ownTop[o.issue.Slug] = is
 				}
 				is.Add(t)
+				is.points = append(is.points, tracker.TokenPoint{At: r.at, Tokens: t.Tokens()})
 			}
 		}
 	}
 
 	root := p.Root()
 	// Workers in their issue's worktree: every session there is the issue's.
+	// Then the project folder: leads, workers without a worktree, the owner.
+	var folders []folderRead
 	for _, issue := range issues {
 		wt := filepath.Join(root, ".worktrees", issue.Slug)
 		for _, folder := range bench.TranscriptFolders(opt.ProjectsDir, wt) {
-			if recs, ok := folderRecords(folder, since, false); ok {
-				rep.Folders++
-				for _, s := range recs {
-					count(owner{box: boxOf(issue), issue: issue}, s.recs)
-				}
-			}
+			folders = append(folders, folderRead{path: folder, issue: issue})
 		}
 	}
-	// The project folder: leads, workers without a worktree, the owner.
 	for _, folder := range bench.TranscriptFolders(opt.ProjectsDir, root) {
-		recs, ok := folderRecords(folder, since, true)
-		if !ok {
+		folders = append(folders, folderRead{path: folder})
+	}
+	readFolders(folders, since)
+	for _, f := range folders {
+		if !f.ok {
 			continue
 		}
 		rep.Folders++
-		for _, s := range recs {
+		for _, s := range f.sessions {
+			if f.issue != nil {
+				count(owner{box: boxOf(f.issue), issue: f.issue}, s.recs)
+				continue
+			}
 			o, known := names[s.agent]
 			switch {
 			case known:
@@ -547,6 +568,36 @@ type session struct {
 	recs  []record
 }
 
+// folderRead is one transcript folder Load reads: an issue's worktree, or
+// the project folder (issue nil), whose sessions' agent names are read too.
+type folderRead struct {
+	path     string
+	issue    *tracker.Issue
+	sessions []session
+	ok       bool
+}
+
+// readFolders fills each folder's sessions, several folders at once; the
+// order of folders, and so what is counted, stays the caller's.
+func readFolders(folders []folderRead, since time.Time) {
+	next := make(chan *folderRead)
+	var wg sync.WaitGroup
+	for range min(maxReads, len(folders)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range next {
+				f.sessions, f.ok = folderRecords(f.path, since, f.issue == nil)
+			}
+		}()
+	}
+	for i := range folders {
+		next <- &folders[i]
+	}
+	close(next)
+	wg.Wait()
+}
+
 // folderRecords reads a transcript folder's sessions changed since since,
 // each message id once across the folder (a resumed session repeats the
 // messages it carries over). named also reads each session's agent name.
@@ -562,6 +613,7 @@ func folderRecords(folder string, since time.Time, named bool) ([]session, bool)
 		tops = append(tops, top)
 	}
 	sort.Strings(tops)
+	warmFiles(files, since)
 	var out []session
 	for _, top := range tops {
 		var s session
@@ -620,10 +672,62 @@ func (fr *fileRead) floorChars(path string) *floorChars {
 	return fr.chars
 }
 
+// maxReads is how many transcript files are read at once. A viewer's first
+// page after a start reads every file of the weeks it shows: one after
+// another that was 3 of its 4 seconds.
+var maxReads = min(8, runtime.NumCPU())
+
 var (
 	cacheMu sync.Mutex
 	cache   = map[string]*fileRead{}
+	// reading is the file reads under way, so two loads at once (a page and
+	// the stats warm-up) read a file once.
+	reading = map[string]*pendingRead{}
+	// readSlots holds maxReads tokens.
+	readSlots = make(chan struct{}, maxReads)
 )
+
+// pendingRead is a read under way: fr is set when done closes.
+type pendingRead struct {
+	size int64
+	mod  time.Time
+	done chan struct{}
+	fr   *fileRead
+}
+
+func (p *pendingRead) is(st os.FileInfo) bool {
+	return p.size == st.Size() && p.mod.Equal(st.ModTime())
+}
+
+// warmFiles reads a folder's files changed since since into the cache,
+// several at once, so the in-order pass after it finds them there.
+func warmFiles(files map[string][]string, since time.Time) {
+	var wg sync.WaitGroup
+	for _, group := range files {
+		for _, f := range group {
+			st, err := os.Stat(f)
+			if err != nil || st.ModTime().Before(since) || cached(f, st) != nil {
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				readFile(f, st)
+			}()
+		}
+	}
+	wg.Wait()
+}
+
+// cached is the kept read of path when the file is as it was then, or nil.
+func cached(path string, st os.FileInfo) *fileRead {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	if c := cache[path]; c != nil && c.size == st.Size() && c.mod.Equal(st.ModTime()) {
+		return c
+	}
+	return nil
+}
 
 func readFile(path string, st os.FileInfo) *fileRead {
 	cacheMu.Lock()
@@ -631,7 +735,36 @@ func readFile(path string, st os.FileInfo) *fileRead {
 		cacheMu.Unlock()
 		return c
 	}
+	if p := reading[path]; p != nil && p.is(st) {
+		cacheMu.Unlock()
+		<-p.done
+		return p.fr
+	}
+	p := &pendingRead{size: st.Size(), mod: st.ModTime(), done: make(chan struct{})}
+	reading[path] = p
 	cacheMu.Unlock()
+	readSlots <- struct{}{}
+	defer func() {
+		<-readSlots
+		cacheMu.Lock()
+		if p.fr != nil {
+			cache[path] = p.fr
+		} else {
+			p.fr = &fileRead{} // a panic while reading: waiters get nothing read
+		}
+		if reading[path] == p {
+			delete(reading, path)
+		}
+		cacheMu.Unlock()
+		close(p.done)
+	}()
+	fr := parseFile(path, st)
+	p.fr = fr
+	return fr
+}
+
+// parseFile reads one transcript file.
+func parseFile(path string, st os.FileInfo) *fileRead {
 	fr := &fileRead{size: st.Size(), mod: st.ModTime()}
 	// Each message id once within the file; the folder dedups across files.
 	bench.EachMessage(path, nil, func(m bench.Message) {
@@ -642,9 +775,6 @@ func readFile(path string, st os.FileInfo) *fileRead {
 			in: m.Input, out: m.Output, cacheRead: m.CacheRead, cacheWrite: m.CacheWrite})
 	})
 	fr.agent, fr.compactions = scanMeta(path)
-	cacheMu.Lock()
-	cache[path] = fr
-	cacheMu.Unlock()
 	return fr
 }
 

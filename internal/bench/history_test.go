@@ -57,37 +57,43 @@ func buildDoneBoard(dir string) (boardBase, error) {
 	b.git(bb.repo, "config", "maintenance.auto", "false")
 	b.git(bb.repo, "config", "gc.auto", "0")
 	at := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	commit := func(msg string, files ...string) {
-		at = at.Add(time.Minute)
+	var s fastImport
+	commit := func(c fiCommit, files ...string) int {
+		c.files = map[string]string{}
 		for _, f := range files {
-			b.write(filepath.Join(bb.repo, f), "package a\n\nimport \"testing\"\n\nfunc Test"+strings.NewReplacer("/", "", ".", "", "_", "").Replace(f)+"(t *testing.T) {}\n")
+			c.files[f] = "package a\n\nimport \"testing\"\n\nfunc Test" + strings.NewReplacer("/", "", ".", "", "_", "").Replace(f) + "(t *testing.T) {}\n"
 		}
-		b.env = nil
-		b.git(bb.repo, "add", "-A")
-		b.env = gitDateEnv(at.Format(time.RFC3339))
-		b.git(bb.repo, "commit", "-q", "--allow-empty", "-m", msg)
-		b.env = nil
+		return s.commit(c)
 	}
-	commit("start", "go.go")
+	// One minute between commits; a merge takes the time of the main
+	// commit before it.
+	tick := func() time.Time { at = at.Add(time.Minute); return at }
+	type done struct {
+		start      time.Time
+		head, merg int
+		at         time.Time
+	}
+	var dones []done
+	mainTip := commit(fiCommit{ref: "refs/heads/main", at: tick(), msg: "start"}, "go.go")
 	for i := 0; i < maxBoard; i++ {
-		start := at
-		b.git(bb.repo, "checkout", "-q", "-b", fmt.Sprintf("work/%d", i))
-		commit("code", fmt.Sprintf("c%d.go", i))
-		commit("test", fmt.Sprintf("c%d_test.go", i))
-		head := b.git(bb.repo, "rev-parse", "HEAD")
-		b.git(bb.repo, "checkout", "-q", "main")
-		commit(fmt.Sprintf("main moves %d", i), fmt.Sprintf("m%d.go", i))
-		b.env = gitDateEnv(at.Format(time.RFC3339))
-		b.git(bb.repo, "merge", "-q", "--no-ff", "-m", "merge", head)
-		b.env = nil
-		merged := b.git(bb.repo, "rev-parse", "HEAD")
-
+		d := done{start: at}
+		work := fmt.Sprintf("refs/heads/work/%d", i)
+		code, test := fmt.Sprintf("c%d.go", i), fmt.Sprintf("c%d_test.go", i)
+		commit(fiCommit{ref: work, at: tick(), msg: "code", from: mainTip}, code)
+		d.head = commit(fiCommit{ref: work, at: tick(), msg: "test"}, test)
+		mainTip = commit(fiCommit{ref: "refs/heads/main", at: tick(), msg: fmt.Sprintf("main moves %d", i)}, fmt.Sprintf("m%d.go", i))
+		mainTip = commit(fiCommit{ref: "refs/heads/main", at: at, msg: "merge", merge: d.head}, code, test)
+		d.merg, d.at = mainTip, at
+		dones = append(dones, d)
+	}
+	sha := b.fastImport(bb.repo, &s)
+	for i, d := range dones {
 		path := filepath.Join(bb.issues, fmt.Sprintf("i%03d.md", i))
 		b.write(path, fmt.Sprintf("---\ntitle: \"I %03d\"\nstatus: \"done\"\ntype: \"bugfix\"\n---\n\nBody.\n", i))
 		if b.err == nil {
 			b.err = tracker.SaveStats(path, tracker.StatsStore{
-				Dispatches:  []tracker.Dispatch{{At: start.Add(time.Second)}},
-				Transitions: []tracker.TransitionStat{{To: "done", TS: at, BranchHead: head, MergeSHA: merged}},
+				Dispatches:  []tracker.Dispatch{{At: d.start.Add(time.Second)}},
+				Transitions: []tracker.TransitionStat{{To: "done", TS: d.at, BranchHead: sha[d.head], MergeSHA: sha[d.merg]}},
 			})
 		}
 	}
@@ -148,7 +154,7 @@ func TestCandidatesRunsNoGitPerIssue(t *testing.T) {
 
 // A candidate's row says what the one-issue path says of the same issue.
 func TestCandidatesAgreeWithFindRange(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	p := doneBoard(t, 4)
 	issues, err := tracker.LoadIssues(p.IssueDir)
 	if err != nil {
@@ -185,7 +191,7 @@ func TestCandidatesAgreeWithFindRange(t *testing.T) {
 
 // A commit gone from the repo costs that issue alone, and it says why.
 func TestCandidatesNameACommitThatIsGone(t *testing.T) {
-	parallel(t)
+	standinParallel(t)
 	p := doneBoard(t, 2)
 	issues, err := tracker.LoadIssues(p.IssueDir)
 	if err != nil {

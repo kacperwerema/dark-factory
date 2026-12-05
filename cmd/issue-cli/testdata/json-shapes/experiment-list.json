@@ -1,0 +1,11 @@
+{
+  "command": "experiment list",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].line": "string",
+    "[].slug": "string",
+    "[].status": "string",
+    "[].verdict": "string"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "file": "<issue>.data.json",
+  "type": "tracker.DataStore",
+  "keys": {
+    ".": "object",
+    "entries": "array",
+    "entries[]": "object",
+    "entries[].comment": "string",
+    "entries[].description": "string",
+    "entries[].id": "number",
+    "entries[].status": "string",
+    "entries[].tier": "string",
+    "experiment": "object",
+    "lead_runs": "array",
+    "lead_runs[]": "object",
+    "lead_runs[].at": "string",
+    "lead_runs[].by": "string",
+    "lead_runs[].command": "string",
+    "lead_runs[].exit": "number",
+    "lead_runs[].head": "string",
+    "lead_runs[].ok": "bool",
+    "lead_runs[].tail": "array",
+    "lead_runs[].tail[]": "string",
+    "next_id": "number",
+    "proofs": "object",
+    "proofs.*": "array",
+    "proofs.*[]": "object",
+    "proofs.*[].at": "string",
+    "proofs.*[].criterion": "string",
+    "proofs.*[].kind": "string",
+    "proofs.*[].ref": "string"
+  }
+}

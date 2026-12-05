@@ -1,0 +1,12 @@
+{
+  "command": "POST issue/<slug>/approve",
+  "keys": {
+    ".": "object",
+    "human_approval": "string",
+    "label": "string",
+    "notification_message": "string",
+    "notified_session": "string",
+    "status": "string",
+    "words_saved": "bool"
+  }
+}

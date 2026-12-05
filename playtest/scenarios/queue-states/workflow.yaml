@@ -1,0 +1,17 @@
+statuses:
+  - name: "backlog"
+    description: "Ready to work on"
+  - name: "in progress"
+    description: "Being built"
+  - name: "done"
+    description: "Finished"
+  - name: "parked"
+    description: "Set aside"
+    optional: true
+    global: true
+
+transitions:
+  - from: "backlog"
+    to: "in progress"
+  - from: "in progress"
+    to: "done"

@@ -53,11 +53,8 @@ func runBenchReport(ctx *Context, args []string) error {
 func runBenchCompare(ctx *Context, args []string) error {
 	fs := newFlagSet("bench compare", ctx)
 	branch := fs.String("branch", "", "mark the workflows this ref changed since main (the rest are controls)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, rangeArgs(1, 2, &usageError{msg: "usage: issue-cli bench compare <benchmark>/<run> (by agent) or <benchmark>/<runA> <benchmark>/<runB> [--branch <ref>]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 && fs.NArg() != 2 {
-		return &usageError{msg: "usage: issue-cli bench compare <benchmark>/<run> (by agent) or <benchmark>/<runA> <benchmark>/<runB> [--branch <ref>]"}
 	}
 	a, err := bench.FindRun("", fs.Arg(0))
 	if err != nil {

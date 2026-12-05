@@ -14,7 +14,10 @@ type SHASwap struct {
 	Slug    string `json:"slug"`
 	Old     string `json:"old"`
 	New     string `json:"new"`
-	Subject string `json:"subject"`
+	Subject string `json:"subject"` // the landed commit's
+	// By is "patch-id" when the landed commit was found by its patch, ""
+	// when it names the slug with the stale commit's subject.
+	By string `json:"by,omitempty"`
 }
 
 // SHAKept is one stale ref FixSHAs left as it was, and why.
@@ -39,11 +42,14 @@ type SHAFix struct {
 
 // FixSHAs swaps each stale ref the shas check finds for the commit that
 // landed, when that is mechanical: of the commits on main whose message
-// names the issue's slug, exactly one has the stale commit's subject. The
-// rest are kept with the reason. Only whole words equal to the ref in
+// names the issue's slug, exactly one has the stale commit's subject; or
+// none has and exactly one commit on main has the stale one's patch-id, with
+// nothing saying it is another issue's (otherOwner). The rest are kept with
+// the reason. Only whole words equal to the ref in
 // ## Implementation change, and each issue with a swap is written once,
-// under its lock (tracker.UpdateIssueBody). The slug must be named: an
-// issue that quotes another issue's stale SHA as an example keeps it.
+// under its lock (tracker.UpdateIssueBody). An issue that quotes another
+// issue's stale SHA as an example keeps it: its slug finds nothing, and the
+// other issue names that commit too.
 func FixSHAs(env *Env) (*SHAFix, error) {
 	fix := &SHAFix{Swaps: []SHASwap{}, Kept: []SHAKept{}}
 	scan := staleSHAs(env)
@@ -86,22 +92,60 @@ func FixSHAs(env *Env) (*SHAFix, error) {
 		var swaps []SHASwap
 		for _, st := range scan.Stale[slug] {
 			subj := subject[st.Full]
+			take := func(landed, subject, by string) error {
+				short, err := gitmain.Git(scan.Root, "rev-parse", "--short="+strconv.Itoa(max(len(st.Ref), 7)), landed)
+				if err != nil {
+					return err
+				}
+				swap[st.Ref] = short
+				swaps = append(swaps, SHASwap{Slug: slug, Old: st.Ref, New: short, Subject: subject, By: by})
+				return nil
+			}
 			switch cands := named[subj]; {
 			case subj == "":
 				fix.Kept = append(fix.Kept, SHAKept{Slug: slug, Ref: st.Ref, Reason: "git gives the commit no subject"})
 			case len(cands) == 1:
-				short, err := gitmain.Git(scan.Root, "rev-parse", "--short="+strconv.Itoa(max(len(st.Ref), 7)), cands[0])
-				if err != nil {
+				if err := take(cands[0], subj, ""); err != nil {
 					return nil, err
 				}
-				swap[st.Ref] = short
-				swaps = append(swaps, SHASwap{Slug: slug, Old: st.Ref, New: short, Subject: subj})
 			case len(cands) > 1:
 				fix.Kept = append(fix.Kept, SHAKept{Slug: slug, Ref: st.Ref, Subject: subj,
 					Reason: fmt.Sprintf("%d commits on %s name %s with this subject: pick one by hand", len(cands), scan.Branch, slug)})
 			default:
 				k := SHAKept{Slug: slug, Ref: st.Ref, Subject: subj,
 					Reason: fmt.Sprintf("no commit on %s names %s with this subject", scan.Branch, slug)}
+				landed, ok, err := landedPatches(scan.Root, main, st.Full)
+				if err != nil {
+					return nil, err
+				}
+				switch {
+				case !ok:
+					k.Reason += ", and its change has no patch-id to match by (a merge, or a file without a text change)"
+				case len(landed) == 0:
+					k.Reason += ", and none has its patch-id"
+				case len(landed) > 1:
+					k.Reason += fmt.Sprintf(", and %d commits on %s have its patch-id (%s): pick one by hand", len(landed), scan.Branch, shortSHAs(landed))
+					fix.Kept = append(fix.Kept, k)
+					continue
+				default:
+					why, err := otherOwner(env, scan, slug, st, landed[0])
+					if err != nil {
+						return nil, err
+					}
+					if why == "" {
+						subj, err := gitmain.Git(scan.Root, "log", "--no-walk", "--format=%s", landed[0])
+						if err != nil {
+							return nil, err
+						}
+						if err := take(landed[0], subj, "patch-id"); err != nil {
+							return nil, err
+						}
+						continue
+					}
+					k.Reason += fmt.Sprintf(", and %s, the one with its patch-id, may be another issue's: %s", shortSHAs(landed), why)
+					fix.Kept = append(fix.Kept, k)
+					continue
+				}
 				if bySubject == nil {
 					all, err := gitmain.Git(scan.Root, "log", "--format=%H%x00%s", main)
 					if err != nil {
@@ -145,6 +189,15 @@ func FixSHAs(env *Env) (*SHAFix, error) {
 		}
 	}
 	return fix, nil
+}
+
+// shortSHAs is shas at 12 characters, comma-separated.
+func shortSHAs(shas []string) string {
+	var out []string
+	for _, s := range shas {
+		out = append(out, s[:min(len(s), 12)])
+	}
+	return strings.Join(out, ", ")
 }
 
 // parseSubjects reads "<sha>\x00<subject>" lines.

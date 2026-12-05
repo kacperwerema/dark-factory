@@ -34,7 +34,10 @@ names it and its dispatch-prompt.txt is there), start leaves out what that
 briefing already holds: the status guidance, the decisions and memories it
 carried, the open branches. It prints the claim, the checklist, Next and
 what came since: new comments, new decisions, memories the briefing lacks.
---full prints everything, as start does anywhere else.
+The lead's "lead:" comments from before the briefing print too, under
+"Lead comments": the briefing holds the body, not the comments.
+--full prints everything, as start does anywhere else, with every "lead:"
+comment.
 
 Examples:
   issue-cli start <slug>
@@ -126,6 +129,11 @@ func runStart(ctx *Context, args []string) error {
 
 	if advanced {
 		printYOLOGate(ctx.Stdout, gate, started.FromStatus, started.ToStatus, ctx.now())
+		// routing: stages: start out of the queue into build_from hands the
+		// build to a fresh session unless this one runs on the build model.
+		if wf.BuildHandoverOnly(started.ToStatus) {
+			markFreshSession(ctx, wf, issue, started.FromStatus, started.ToStatus)
+		}
 	}
 
 	if started.Claimed {
@@ -157,6 +165,7 @@ func runStart(ctx *Context, args []string) error {
 	if brief != nil {
 		printBriefOverlaps(ctx, brief, issue, issues)
 		printStartMainHolds(ctx, brief, issue)
+		printStartLeadComments(ctx, brief, issue)
 		printBriefComments(ctx.Stdout, brief, issue)
 		refs = printBriefDecisions(ctx, brief, issue, issues, started.ToStatus, wf)
 		mems = printBriefMemories(ctx.Stdout, ctx, brief, issue)
@@ -165,6 +174,7 @@ func runStart(ctx *Context, args []string) error {
 	} else {
 		printStartOverlaps(ctx, issue, issues)
 		printStartMainHolds(ctx, nil, issue)
+		printStartLeadComments(ctx, nil, issue)
 		refs = printStartDecisions(ctx, issue, issues, started.ToStatus, wf)
 		mems = printStartMemories(ctx.Stdout, ctx, issue)
 		printStartRules(ctx)
@@ -300,6 +310,9 @@ func printWorkflowNextSteps(ctx *Context, wf *tracker.WorkflowConfig, issue *tra
 		cmd, note := nextStepCommand(wf, issue.Slug, issue.Status, next)
 		cmd, note = yoloNextStep(ctx, wf, issue, issue.Status, next, cmd, note)
 		fmt.Fprintf(w, "  %s%s\n", cmd, suffix)
+		if strings.HasPrefix(cmd, "issue-cli transition ") {
+			printCheckHint(w, nextMoveBoxes(wf, issue, next, boxOwners(ctx, issue)), false)
+		}
 		if note != "" {
 			fmt.Fprintf(w, "  %s\n", note)
 		}

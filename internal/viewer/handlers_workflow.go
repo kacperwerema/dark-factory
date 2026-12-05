@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -51,27 +50,6 @@ type ToolBugReportView struct {
 	Status      string
 }
 
-type RetrosData struct {
-	Retros      []*RetroEntry
-	Bugs        []*ToolBugReportView
-	RetroStatus string
-	BugStatus   string
-	RetroCounts map[string]int
-	BugCounts   map[string]int
-	Prefix      string
-	ProjectName string
-	// Total is how many retros the filter keeps; Retros is one page of them
-	// (classicRetroPage), Range "51–100 of 535" when there are more pages,
-	// NewerURL and OlderURL the pages either side.
-	Total              int
-	Range              string
-	NewerURL, OlderURL string
-}
-
-// classicRetroPage is how many retros, each with its body, one page of the
-// classic retros page shows.
-const classicRetroPage = 50
-
 type statusUpdateResponse struct {
 	Status string `json:"status"`
 }
@@ -95,71 +73,32 @@ func (s *Server) handleRetros(w http.ResponseWriter, r *http.Request, proj *trac
 		return
 	}
 
-	// The Workshop Board Retro page; the classic one stays at ?classic=1.
-	if r.URL.Query().Get("classic") == "" {
-		s.handleRetroWb(w, r, proj, prefix, retros, bugs)
-		return
-	}
-
-	retroCounts := countRetrosByStatus(retros)
-	bugCounts := countBugsByStatus(bugs)
-
-	retroStatus := normalizeRetroReviewStatus(r.URL.Query().Get("retro_status"))
-	if retroStatus != "" {
-		retros = filterRetrosByStatus(retros, retroStatus)
-	}
-
-	bugStatus := normalizeBugStatus(r.URL.Query().Get("bug_status"))
-	if bugStatus != "" {
-		bugs = filterBugsByStatus(bugs, bugStatus)
-	}
-
-	data := RetrosData{Total: len(retros)}
-	if len(retros) > classicRetroPage {
-		last := (len(retros) + classicRetroPage - 1) / classicRetroPage
-		page, err := strconv.Atoi(r.URL.Query().Get("page"))
-		if err != nil || page < 1 {
-			page = 1
-		}
-		page = min(page, last)
-		from, to := (page-1)*classicRetroPage, min(page*classicRetroPage, len(retros))
-		data.Range = fmt.Sprintf("%d–%d of %d", from+1, to, len(retros))
-		pageURL := func(n int) string {
-			q := r.URL.Query()
-			q.Set("page", strconv.Itoa(n))
-			return prefix + "/retros?" + q.Encode()
-		}
-		if page > 1 {
-			data.NewerURL = pageURL(page - 1)
-		}
-		if page < last {
-			data.OlderURL = pageURL(page + 1)
-		}
-		retros = retros[from:to]
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	data.Retros, data.Bugs = retros, bugs
-	data.RetroStatus, data.BugStatus = retroStatus, bugStatus
-	data.RetroCounts, data.BugCounts = retroCounts, bugCounts
-	data.Prefix, data.ProjectName = prefix, proj.Name
-	if err := s.tmpl.ExecuteTemplate(w, "retros.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	s.handleRetroWb(w, r, proj, prefix, retros, bugs)
 }
 
 // retroCache keeps parsed retros: every agents model lists them all, and a
 // body rendered to HTML is the expensive part.
 var retroCache tracker.FileCache[*RetroEntry]
 
+// retroFileText is the string parseRetroFile makes of a file; a test swaps
+// it to watch that string get collected.
+var retroFileText = func(data []byte) string { return string(data) }
+
 func parseRetroFile(path string, info os.FileInfo) (*RetroEntry, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	meta, body := retro.Parse(string(data))
+	text := retroFileText(data)
+	meta, body := retro.Parse(text)
 	if strings.TrimSpace(body) == "" {
-		body = strings.TrimSpace(string(data))
+		body = strings.TrimSpace(text)
+	}
+	// body and meta are substrings of text: a kept one would pin the whole
+	// file copy for as long as the entry is cached.
+	body = strings.Clone(body)
+	for k, v := range meta {
+		meta[k] = strings.Clone(v)
 	}
 	page, err := tracker.ParseDocPage(filepath.Base(path), []byte(body))
 	if err != nil {
@@ -185,10 +124,12 @@ func loadRetrospectives(proj *tracker.Project) ([]*RetroEntry, error) {
 	retroDir := filepath.Join(projectRoot(proj), "retros")
 	info, err := os.Stat(retroDir)
 	if err != nil || !info.IsDir() {
+		retroCache.Prune(retroDir, nil)
 		return nil, nil
 	}
 
 	var retros []*RetroEntry
+	seen := map[string]bool{}
 	err = filepath.WalkDir(retroDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -204,6 +145,7 @@ func loadRetrospectives(proj *tracker.Project) ([]*RetroEntry, error) {
 		if err != nil {
 			return err
 		}
+		seen[path] = true
 		entry, err := retroCache.Get(path, fileInfo, func() (*RetroEntry, error) { return parseRetroFile(path, fileInfo) })
 		if err != nil {
 			return err
@@ -215,6 +157,8 @@ func loadRetrospectives(proj *tracker.Project) ([]*RetroEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("walking retros directory %s: %w", retroDir, err)
 	}
+	// A retro deleted or archived since the last walk leaves the cache.
+	retroCache.Prune(retroDir, seen)
 
 	sort.Slice(retros, func(i, j int) bool {
 		return retros[i].ModTime.After(retros[j].ModTime)
@@ -316,37 +260,6 @@ func normalizeBugStatus(status string) string {
 	default:
 		return "open"
 	}
-}
-
-func filterRetrosByStatus(retros []*RetroEntry, status string) []*RetroEntry {
-	var filtered []*RetroEntry
-	for _, retro := range retros {
-		if normalizeRetroReviewStatus(retro.ReviewStatus) == status {
-			filtered = append(filtered, retro)
-		}
-	}
-	return filtered
-}
-
-func filterBugsByStatus(bugs []*ToolBugReportView, status string) []*ToolBugReportView {
-	var filtered []*ToolBugReportView
-	for _, bug := range bugs {
-		if normalizeBugStatus(bug.Status) == status {
-			filtered = append(filtered, bug)
-		}
-	}
-	return filtered
-}
-
-func countRetrosByStatus(retros []*RetroEntry) map[string]int {
-	counts := map[string]int{
-		"open":      0,
-		"processed": 0,
-	}
-	for _, retro := range retros {
-		counts[normalizeRetroReviewStatus(retro.ReviewStatus)]++
-	}
-	return counts
 }
 
 func countBugsByStatus(bugs []*ToolBugReportView) map[string]int {
@@ -525,68 +438,4 @@ func writeBugStatus(path string, status string) error {
 		return err
 	}
 	return os.WriteFile(path, append(encoded, '\n'), 0644)
-}
-
-// --- Docs ---
-
-type DocsData struct {
-	Page        *tracker.DocPage
-	Pages       []*tracker.DocPage
-	Sections    []tracker.DocSection
-	Prefix      string
-	ProjectName string
-}
-
-func (s *Server) handleDocs(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
-	pages, err := tracker.LoadDocs(proj.DocsDir)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	if len(pages) > 0 {
-		http.Redirect(w, r, fmt.Sprintf("%s/docs/%s?classic=1", prefix, pages[0].Slug), http.StatusFound)
-		return
-	}
-
-	sections := tracker.GroupDocSections(pages)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "docs.html", DocsData{Pages: pages, Sections: sections, Prefix: prefix, ProjectName: proj.Name}); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
-func (s *Server) handleDocPage(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
-	slug := strings.TrimPrefix(r.URL.Path, prefix+"/docs/")
-	if slug == "" {
-		s.handleDocs(w, r, proj, prefix)
-		return
-	}
-
-	pages, err := tracker.LoadDocs(proj.DocsDir)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	var found *tracker.DocPage
-	for _, p := range pages {
-		if p.Slug == slug {
-			found = p
-			break
-		}
-	}
-
-	if found == nil {
-		http.NotFound(w, r)
-		return
-	}
-
-	found.BodyHTML = rewriteRelativeImages(found.BodyHTML, prefix, filepath.Join(proj.DocsDir, filepath.Dir(found.RelPath)), projectRoot(proj))
-
-	sections := tracker.GroupDocSections(pages)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "docs.html", DocsData{Page: found, Pages: pages, Sections: sections, Prefix: prefix, ProjectName: proj.Name}); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
 }

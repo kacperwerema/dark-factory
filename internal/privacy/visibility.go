@@ -31,7 +31,10 @@ const (
 // githubAPI is GitHub's API base; tests point it at a local server.
 var githubAPI = "https://api.github.com"
 
-type visibilityCache struct {
+// VisibilityCache is issue-cli-visibility.json in the repo's git folder. It
+// travels with the repo, so an older and a newer issue-cli read each other's
+// (exported for its shape test, internal/jsonfile/statefiles_test.go).
+type VisibilityCache struct {
 	URL        string    `json:"url"`
 	Visibility string    `json:"visibility"`
 	Checked    time.Time `json:"checked"`
@@ -48,8 +51,8 @@ func visibilityPath(root string) string {
 	return filepath.Join(dir, "issue-cli-visibility.json")
 }
 
-func readVisibility(root string) (visibilityCache, bool) {
-	var c visibilityCache
+func readVisibility(root string) (VisibilityCache, bool) {
+	var c VisibilityCache
 	p := visibilityPath(root)
 	if p == "" {
 		return c, false
@@ -130,7 +133,7 @@ func RefreshVisibility(ctx context.Context, root string, now time.Time, maxAge t
 	default:
 		return "", true, fmt.Errorf("GitHub answered %s about %s", resp.Status, repo)
 	}
-	data, _ := json.Marshal(visibilityCache{URL: url, Visibility: vis, Checked: now})
+	data, _ := json.Marshal(VisibilityCache{URL: url, Visibility: vis, Checked: now})
 	if p := visibilityPath(root); p != "" {
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			return vis, true, err

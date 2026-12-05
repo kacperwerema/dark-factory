@@ -225,8 +225,8 @@ func (s *Service) cancelPage(form bool) http.HandlerFunc {
 	}
 }
 
-// cancelSubmit cancels at the provider; the provider's
-// subscription.cancelled event then carries the receipt (handle).
+// cancelSubmit cancels the subscription (cancelSub); the
+// subscription.cancelled event then carries the receipt (send).
 func (s *Service) cancelSubmit(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil {
@@ -240,9 +240,9 @@ func (s *Service) cancelSubmit(w http.ResponseWriter, r *http.Request) {
 	f := s.Consent
 	t := f.Texts.Langs[f.lang(rec.Lang)]
 	v := f.vals(rec)
-	if _, err := s.Provider.CancelSubscription(r.Context(), rec.SubscriptionID); err != nil && !errors.Is(err, ErrNotFound) {
+	if _, err := s.cancelSub(r.Context(), rec.SubscriptionID); err != nil && !errors.Is(err, ErrNotFound) {
 		s.logf("cancel %s: %v", rec.SubscriptionID, err)
-		http.Error(w, "the provider did not cancel it: try again", http.StatusBadGateway)
+		http.Error(w, "it was not cancelled: try again", http.StatusBadGateway)
 		return
 	}
 	v["requested_at"] = s.now().UTC().Format("2006-01-02 15:04 MST")

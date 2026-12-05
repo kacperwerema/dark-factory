@@ -1,0 +1,17 @@
+{
+  "command": "memory list --all",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].author": "string",
+    "[].created": "string",
+    "[].expires": "string",
+    "[].hash": "string",
+    "[].id": "string",
+    "[].kind": "string",
+    "[].project": "string",
+    "[].scope": "string",
+    "[].source": "object",
+    "[].text": "string"
+  }
+}

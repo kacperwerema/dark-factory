@@ -140,11 +140,8 @@ func runDepartmentAdd(ctx *Context, args []string) error {
 	mission := fs.String("mission", "", "this project's mission for the department (default: the template's sample, marked)")
 	var goalFlags multiFlag
 	fs.Var(&goalFlags, "goal", "a goal of this project's, <id>=<name>/<target>/<period> (repeatable; given, they are the department's goals)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli department add <template> [--mission \"…\"] [--goal \"<id>=<name>/<target>/<period>\"]... [--parent <group>] [--partner-path <dir>] [--commit] [--dry-run]\nTemplates: " + strings.Join(depttemplate.Keys(), ", ")})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli department add <template> [--mission \"…\"] [--goal \"<id>=<name>/<target>/<period>\"]... [--parent <group>] [--partner-path <dir>] [--commit] [--dry-run]\nTemplates: " + strings.Join(depttemplate.Keys(), ", ")}
 	}
 	proj := ctx.Project
 	tmpl, err := depttemplate.Load(fs.Arg(0))
@@ -430,11 +427,8 @@ func indentLines(s, pad string) string {
 func runDepartmentRemove(ctx *Context, args []string) error {
 	fs := newFlagSet("department remove", ctx)
 	dry := fs.Bool("dry-run", false, "say what would change, change nothing")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli department remove <name> [--dry-run]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli department remove <name> [--dry-run]"}
 	}
 	proj := ctx.Project
 	arg := fs.Arg(0)
@@ -529,11 +523,8 @@ func runDepartmentUpdate(ctx *Context, args []string) error {
 	var goalFlags, dropFlags multiFlag
 	fs.Var(&goalFlags, "goal", "set or add a goal, <id>=<name>/<target>/<period> (repeatable)")
 	fs.Var(&dropFlags, "drop-goal", "remove the goal with this id (repeatable)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli department update <name> [--dry-run] [--side]\n       issue-cli department update <name> [--mission \"…\"] [--goal \"<id>=<name>/<target>/<period>\"]... [--drop-goal <id>]... [--dry-run]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli department update <name> [--dry-run] [--side]\n       issue-cli department update <name> [--mission \"…\"] [--goal \"<id>=<name>/<target>/<period>\"]... [--drop-goal <id>]... [--dry-run]"}
 	}
 	proj := ctx.Project
 	d := proj.DepartmentByKey(fs.Arg(0))
@@ -615,6 +606,11 @@ func runDepartmentUpdate(ctx *Context, args []string) error {
 			if !it.File {
 				word += fmt.Sprintf(": %q → %q", it.Have, it.Want)
 			}
+		case depttemplate.UpdateMissing:
+			word = "added: a new starter from the template (yours to edit)"
+			if *dry {
+				word = "would add: a new starter from the template (yours to edit)"
+			}
 		case depttemplate.UpdateEdited:
 			word = "kept: not an earlier template's text (you or workflow upgrade changed it)"
 		default:
@@ -639,7 +635,7 @@ func runDepartmentUpdate(ctx *Context, args []string) error {
 	if !*dry && u.Pending() > 0 {
 		var files []string
 		for _, it := range u.Items {
-			if it.File && it.State == depttemplate.UpdateOld {
+			if it.File && (it.State == depttemplate.UpdateOld || it.State == depttemplate.UpdateMissing) {
 				files = append(files, it.What)
 			}
 		}

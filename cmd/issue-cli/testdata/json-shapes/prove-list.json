@@ -1,0 +1,19 @@
+{
+  "command": "prove cli/sample --list",
+  "keys": {
+    ".": "object",
+    "criteria": "array",
+    "criteria[]": "object",
+    "criteria[].checked": "bool",
+    "criteria[].id": "string",
+    "criteria[].links": "array",
+    "criteria[].text": "string",
+    "criteria[].visual": "bool",
+    "missing": "array",
+    "missing[]": "string",
+    "proven": "number",
+    "slug": "string",
+    "ticked": "array",
+    "total": "number"
+  }
+}

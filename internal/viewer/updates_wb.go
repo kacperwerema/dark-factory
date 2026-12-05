@@ -16,7 +16,7 @@ import (
 // The hall's Updates screen (L2, Workshop Board design): the workflow
 // features the engine ships that the project's workflow.yaml does not use
 // yet, as an upgrade tree and a card per feature. It reads the same upgrade
-// plan as the classic tab (updates.go, still at ?classic=1) and posts to the
+// plan as buildUpdatesData (updates.go) and posts to the
 // same endpoints: updates/install, updates/decline, updates/reopen.
 // Design: issues/Factory/designs/workshop-board/L2-updates.
 
@@ -26,15 +26,13 @@ const updatesFeatured = 3
 
 // UpdatesWbData is the whole page.
 type UpdatesWbData struct {
-	Header  WbHeader
-	Prefix  string
-	Project string
-	// ClassicURL is the classic Updates tab (?classic=1).
-	ClassicURL string
-	Flash      WbUpgradeFlash
-	Delivery   WbDelivery
-	Tree       WbUpgradeTree
-	Filters    []WbFilterChip
+	Header   WbHeader
+	Prefix   string
+	Project  string
+	Flash    WbUpgradeFlash
+	Delivery WbDelivery
+	Tree     WbUpgradeTree
+	Filters  []WbFilterChip
 	// Featured are the cards drawn first: the features that unlock
 	// something the board shows locked, else the newest few.
 	Featured      []WbUpgradeCard
@@ -63,7 +61,8 @@ type UpdatesWbData struct {
 type WbDeptUpdate struct {
 	Key, Name, Template, Color string
 	// Replace are the files and projects.yaml values still holding an
-	// earlier template's text; Keep the ones the owner edited.
+	// earlier template's text, and the new starters the update adds; Keep
+	// the ones the owner edited.
 	Replace, Keep    []string
 	Command, Preview string
 }
@@ -83,6 +82,8 @@ func updatesDeptUpdates(proj *tracker.Project) []WbDeptUpdate {
 			switch it.State {
 			case depttemplate.UpdateOld:
 				w.Replace = append(w.Replace, what)
+			case depttemplate.UpdateMissing:
+				w.Replace = append(w.Replace, what+" (new starter)")
 			case depttemplate.UpdateEdited:
 				w.Keep = append(w.Keep, what)
 			}
@@ -133,7 +134,7 @@ type WbUpgradeFlash struct {
 // workflow.yaml was made from, and the engine's version of it.
 type WbDelivery struct {
 	Template, From, To string
-	// State is the classic tab's word for it (behind, up to date, …) as a
+	// State is updates.go's word for it (behind, up to date, …) as a
 	// chip; nil while it would only repeat the count to decide.
 	State *WbChip
 }
@@ -281,13 +282,12 @@ func (s *Server) updatesHeader(p *tracker.Project, prefix string, now time.Time)
 
 func (s *Server) buildUpdatesWb(p *tracker.Project, prefix string, plan *workflowupgrade.Plan, q url.Values, now time.Time) UpdatesWbData {
 	category := q.Get("category")
-	classic := buildUpdatesData(p, prefix, plan, "", q.Get("install"))
+	u := buildUpdatesData(p, prefix, plan, "", q.Get("install"))
 	d := UpdatesWbData{
 		Header:      s.updatesHeader(p, prefix, now),
 		Prefix:      prefix,
 		Project:     p.Name,
-		ClassicURL:  prefix + "/updates?classic=1",
-		ToDecide:    classic.Total,
+		ToDecide:    u.Total,
 		Expanded:    q.Get("all") == "1" || category != "",
 		Departments: updatesDepartments(p, prefix),
 		DeptUpdates: updatesDeptUpdates(p),
@@ -302,9 +302,9 @@ func (s *Server) buildUpdatesWb(p *tracker.Project, prefix string, plan *workflo
 	if plan.Current != "" {
 		d.Delivery.From = plan.Template + "@" + plan.Current
 	}
-	if !strings.HasSuffix(classic.State, "undecided") {
-		chip := WbChip{Text: classic.State, Tone: "idle", TestID: "upd_state"}
-		switch classic.StateClass {
+	if !strings.HasSuffix(u.State, "undecided") {
+		chip := WbChip{Text: u.State, Tone: "idle", TestID: "upd_state"}
+		switch u.StateClass {
 		case "chip-amber":
 			chip.Tone = "you"
 		case "chip-green":
@@ -313,22 +313,22 @@ func (s *Server) buildUpdatesWb(p *tracker.Project, prefix string, plan *workflo
 		d.Delivery.State = &chip
 	}
 
-	d.Tree = WbUpgradeTree{Installed: len(classic.Installed), Declined: len(classic.Declined), ToDecide: classic.Total, Recorded: classic.HasRecord,
-		Pill: WbChip{Tone: "you", Text: fmt.Sprintf("%d to decide", classic.Total), TestID: "to_decide"}}
-	for _, id := range classic.Installed {
+	d.Tree = WbUpgradeTree{Installed: len(u.Installed), Declined: len(u.Declined), ToDecide: u.Total, Recorded: u.HasRecord,
+		Pill: WbChip{Tone: "you", Text: fmt.Sprintf("%d to decide", u.Total), TestID: "to_decide"}}
+	for _, id := range u.Installed {
 		d.Tree.Squares = append(d.Tree.Squares, WbTreeSquare{ID: id, State: "installed"})
 	}
-	d.Tree.InstalledIDs = classic.Installed
-	for _, row := range classic.Declined {
+	d.Tree.InstalledIDs = u.Installed
+	for _, row := range u.Declined {
 		d.Tree.Squares = append(d.Tree.Squares, WbTreeSquare{ID: row.ID, State: "declined"})
 	}
-	for _, c := range classic.Cards {
+	for _, c := range u.Cards {
 		d.Tree.Squares = append(d.Tree.Squares, WbTreeSquare{ID: c.ID, State: "decide"})
 	}
 
 	// Group filters: the catalog's categories with something to decide.
 	base := prefix + "/updates"
-	for _, chip := range classic.Chips {
+	for _, chip := range u.Chips {
 		f := WbFilterChip{Label: updatesGroupName(chip.Name), Count: chip.Count, URL: base, TestID: chip.Name, Active: chip.Name == category}
 		if chip.Name == "all" {
 			f.Label, f.Active = "All", category == ""
@@ -348,7 +348,7 @@ func (s *Server) buildUpdatesWb(p *tracker.Project, prefix string, plan *workflo
 		unlocks[e.ID] = e.Unlocks
 	}
 	var unlocking, other []WbUpgradeCard
-	for _, c := range classic.Cards {
+	for _, c := range u.Cards {
 		if category != "" && c.Category != category {
 			continue
 		}
@@ -397,7 +397,7 @@ func (s *Server) buildUpdatesWb(p *tracker.Project, prefix string, plan *workflo
 		}
 	}
 
-	for _, row := range classic.Declined {
+	for _, row := range u.Declined {
 		row.Just = row.ID == q.Get("declined")
 		d.Declined = append(d.Declined, WbDeclinedRow{UpdateRecordRow: row, Prefix: prefix})
 	}

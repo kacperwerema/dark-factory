@@ -65,7 +65,7 @@ func TestLoadTurnsSplitsTurnsByCause(t *testing.T) {
 		t.Fatalf("issues: %+v", rep.Issues)
 	}
 	it := rep.Issues[0]
-	want := map[string]int{CauseTransition: 2, CauseValidate: 3, CauseRead: 2, CauseRedRound: 2, CauseRest: 3}
+	want := map[string]int{CauseTransition: 2, CauseValidate: 3, CauseRead: 2, CauseRedRound: 2, CauseExplore: 2, CauseGit: 1, CauseRest: 0}
 	for c, n := range want {
 		if it.By[c].Turns != n {
 			t.Errorf("%s: %d turns, want %d (%+v)", c, it.By[c].Turns, n, it.By)
@@ -86,6 +86,84 @@ func TestLoadTurnsSplitsTurnsByCause(t *testing.T) {
 	}
 	if one := LoadTurns(f.p, f.issues, "seo/blog", kSince, kUntil, Options{ProjectsDir: f.projects}); len(one.Issues) != 0 {
 		t.Errorf("another issue: %+v", one.Issues)
+	}
+}
+
+func TestShellCauseNamesTheRestOfTheTurns(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"python3 - <<'EOF'\nopen('a').write('b')\nEOF":   CauseEdit,
+		"cd /repo && python3 -I /tmp/x.py && gofmt -l .": CauseRest,
+		"cat > a.go <<'EOF'\npackage a\nEOF":             CauseEdit,
+		"sed -i '' 's/a/b/' a.go":                        CauseEdit,
+		"gofmt -w internal/spend":                        CauseEdit,
+		"go test ./internal/spend/":                      CauseRun,
+		"rtk go test -run X ./cmd/issue-cli/":            CauseRun,
+		"GOFLAGS=-count=1 make test-fast":                CauseRun,
+		"mem-guard check && make lint":                   CauseRun,
+		"/usr/bin/git -C /repo log --oneline -5":         CauseGit,
+		"rtk git diff --stat":                            CauseGit,
+		"./issue-cli --project dark-factory checklist":   CauseIssueRead,
+		"issue-cli --project acme memory search spend":   CauseIssueRead,
+		"issue-cli show factory/x":                       CauseIssueRead,
+		"./issue-cli --project acme check AC1":           CauseRest,
+		"issue-cli comment \"progress: x\"":              CauseRest,
+		"grep -rn foo internal | head":                   CauseExplore,
+		"cd /repo && ls internal/spend":                  CauseExplore,
+		"find . -name '*.go' | wc -l":                    CauseExplore,
+		"sed -n '1,8p' a.go; sed -n '1,8p' b.go":         CauseExplore,
+		"sleep 30":                                       CauseRest,
+		"tmux ls":                                        CauseRest,
+	} {
+		if got := toolCause("Bash", cmd); got != want {
+			t.Errorf("%q: %s, want %s", cmd, got, want)
+		}
+	}
+	for name, want := range map[string]string{"Edit": CauseEdit, "Write": CauseEdit, "Grep": CauseExplore, "Glob": CauseExplore, "ToolSearch": CauseRest} {
+		if got := toolCause(name, ""); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}
+
+func TestLoadTurnsCountsFollowOnExploreAndTextOnly(t *testing.T) {
+	f := kindsFixture(t)
+	at := func(m int) time.Time { return time.Date(2026, 10, 28, 9, m, 0, 0, time.UTC) }
+	is := f.issues[0]
+	text := func(id string, m int) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"id":%q,"usage":{"input_tokens":50},"content":[{"type":"text","text":"done"}]}}`, at(m).Format(time.RFC3339Nano), id)
+	}
+	two := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"id":"m2","usage":{"input_tokens":100},"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","id":"b","name":"Bash","input":{"command":"git status"}}]}}`, at(9).Format(time.RFC3339Nano))
+	f.write(f.worktree(is.Slug), "w.jsonl", "agent-seo-page-refresh",
+		toolTurn("t1", "Read", at(1), 100, "/repo/a.go"),
+		toolTurn("t2", "Bash", at(2), 30, `grep -rn foo internal`), // follow-on explore (after a read)
+		toolTurn("t3", "Bash", at(3), 40, `git log -3`),            // follow-on explore
+		toolTurn("t4", "Read", at(4), 100, "/repo/b.go"),           // a read: not counted here
+		toolTurn("t5", "Bash", at(5), 100, `python3 - <<'EOF'
+x
+EOF`),
+		toolTurn("t6", "Bash", at(6), 100, `issue-cli checklist`), // after an edit: not follow-on
+		toolTurn("t7", "Bash", at(7), 50, `issue-cli ref cli`),    // follow-on explore
+		text("m1", 8),
+		toolTurn("t8", "Bash", at(8), 100, `ls internal`), // after text: not follow-on
+		two, // two calls: explore by rank, never follow-on
+		toolTurn("t10", "Bash", at(10), 100, `ls cmd`), // after a turn of two calls: not follow-on
+	)
+	rep := LoadTurns(f.p, f.issues, "", kSince, kUntil, Options{ProjectsDir: f.projects})
+	if len(rep.Issues) != 1 {
+		t.Fatalf("issues: %+v", rep.Issues)
+	}
+	it := rep.Issues[0]
+	want := map[string]int{CauseRead: 2, CauseExplore: 3, CauseGit: 2, CauseEdit: 1, CauseIssueRead: 2, CauseTextOnly: 1, CauseRest: 0}
+	for c, n := range want {
+		if it.By[c].Turns != n {
+			t.Errorf("%s: %d turns, want %d (%+v)", c, it.By[c].Turns, n, it.By)
+		}
+	}
+	if it.FollowOnExplore != 3 || it.FollowOnExploreContext != 120 || it.FollowOnReads != 0 {
+		t.Errorf("follow-on explore %d (%d tokens), follow-on reads %d", it.FollowOnExplore, it.FollowOnExploreContext, it.FollowOnReads)
+	}
+	if rep.Total.FollowOnExplore != 3 {
+		t.Errorf("total: %+v", rep.Total)
 	}
 }
 
@@ -123,13 +201,13 @@ func TestToolCause(t *testing.T) {
 	for _, c := range []struct{ tool, cmd, want string }{
 		{"Bash", "./issue-cli --project p transition --to x", CauseTransition},
 		{"Bash", "rtk issue-cli transition s --to x --check A1", CauseTransition},
-		{"Bash", "issue-cli process transitions", CauseRest},
+		{"Bash", "issue-cli process transitions", CauseIssueRead},
 		{"Bash", "make validate > /tmp/x 2>&1", CauseValidate},
 		{"Bash", "VALIDATE_STEPS=vet make validate", CauseValidate},
 		{"Bash", "grep -c FAIL /tmp/validate-run.log", CauseValidate},
 		{"Read", "", CauseRead},
-		{"Edit", "", CauseRest},
-		{"Bash", "go build ./...", CauseRest},
+		{"Edit", "", CauseEdit},
+		{"Bash", "go build ./...", CauseRun},
 	} {
 		if got := toolCause(c.tool, c.cmd); got != c.want {
 			t.Errorf("%s %q: %s, want %s", c.tool, c.cmd, got, c.want)

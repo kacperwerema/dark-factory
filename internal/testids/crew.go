@@ -2,9 +2,7 @@ package testids
 
 func init() {
 	IDs = append(IDs,
-		// Crew (Workshop Board L1, templates/crew.html and _workshop_crew.html);
-		// the old agents canvas stays at ?classic=1.
-		"crew.classic",
+		// Crew (Workshop Board L1, templates/crew.html and _workshop_crew.html).
 		"crew.all_projects",
 		"crew.count",
 		"crew.chart",

@@ -201,3 +201,17 @@ func TestByStageAndTable(t *testing.T) {
 		}
 	}
 }
+
+// A ship run goes on the span it started in, with its seconds per phase.
+func TestBuildPutsShipRunsOnTheirSpan(t *testing.T) {
+	landed := 300.0
+	run := tracker.ShipRun{At: at(50), Landed: true, MergeSec: 2, Rounds: []tracker.ShipRound{{Check: "check", Sec: 400}}, LandedCheckSec: &landed, TotalSec: 702}
+	spans := Build(In{
+		Statuses: statuses, Status: "done", Start: at(0), End: at(60),
+		Transitions: []tracker.TransitionStat{{From: "in progress", To: "testing", TS: at(30)}, {From: "testing", To: "done", TS: at(60)}},
+		Ships:       []tracker.ShipRun{run},
+	})
+	if len(spans) != 2 || len(spans[0].Ships) != 0 || len(spans[1].Ships) != 1 || spans[1].Ships[0].Line() != run.Line() {
+		t.Fatalf("spans %+v", spans)
+	}
+}

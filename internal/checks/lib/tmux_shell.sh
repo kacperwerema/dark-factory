@@ -81,7 +81,10 @@ $body
 # names another folder: the Go tests share internal/standin's) was run once (as a no-op,
 # STANDIN_WARM=1) when made, so macOS's first-run check is paid once per
 # distinct script; <file> is a hard link to it. With no checksum tool or a
-# link that fails (another file system), a fresh file as before.
+# link that fails (another file system), a fresh file. Either way <file> is
+# run once more as a no-op here: macOS can forget a cached file's check, and
+# the queue it then waits in (over 10 s beside a suite of new binaries) is
+# paid in setup, not inside what the script times next.
 _ck_put_stand_in() {
 	local f=$1 script=$2 cache sum tmp
 	rm -f -- "$f"
@@ -96,10 +99,12 @@ _ck_put_stand_in() {
 				STANDIN_WARM=1 "$tmp" > /dev/null 2>&1 && mv -f "$tmp" "$cache/$sum"
 			rm -f -- "$tmp"
 		fi
-		ln "$cache/$sum" "$f" 2> /dev/null && return 0
+		if ln "$cache/$sum" "$f" 2> /dev/null; then
+			STANDIN_WARM=1 "$f" > /dev/null 2>&1
+			return 0
+		fi
 	fi
-	printf '%s' "$script" > "$f"
-	chmod +x "$f"
+	printf '%s' "$script" > "$f" && chmod +x "$f" && STANDIN_WARM=1 "$f" > /dev/null 2>&1
 }
 
 expect_stand_in_ran() {
@@ -187,12 +192,41 @@ free_port() {
 	return 1
 }
 
+# wait_for_url [--any-status] <url> [seconds]: 0 once <url> answers with an
+# HTTP status below 400 (any status with --any-status), 1 when it never does
+# in [seconds] (whole or decimal, default 60), 2 on bad arguments.
 wait_for_url() {
-	local url=${1:?wait_for_url needs a url} tries=$((${2:-60} * 5))
-	while [ "$tries" -gt 0 ]; do
-		curl -s -o /dev/null --max-time 1 "$url" && return 0
-		sleep 0.2
-		tries=$((tries - 1))
+	local _ck_wu_any=0 _ck_wu_args=() _ck_wu_tries _ck_wu_status=''
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--any-status) _ck_wu_any=1 ;;
+		*) _ck_wu_args+=("$1") ;;
+		esac
+		shift
 	done
+	local _ck_wu_url=${_ck_wu_args[0]:-} _ck_wu_secs=${_ck_wu_args[1]:-60}
+	if [ -z "$_ck_wu_url" ]; then
+		echo "wait_for_url: needs a url" >&2
+		return 2
+	fi
+	if ! _ck_wu_tries=$(_ck_tries "$_ck_wu_secs"); then
+		echo "wait_for_url: seconds must be a number like 10 or 0.5, not '$_ck_wu_secs'" >&2
+		return 2
+	fi
+	while [ "$_ck_wu_tries" -gt 0 ]; do
+		# Without -f, curl exits 0 on a 404 or 500 page: read the status.
+		if _ck_wu_status=$(curl -s -o /dev/null --max-time 1 -w '%{http_code}' "$_ck_wu_url"); then
+			if [ "$_ck_wu_any" = 1 ] || { [[ $_ck_wu_status =~ ^[0-9]+$ ]] && [ "$_ck_wu_status" -lt 400 ]; }; then
+				return 0
+			fi
+		fi
+		sleep 0.2
+		_ck_wu_tries=$((_ck_wu_tries - 1))
+	done
+	if [[ $_ck_wu_status =~ ^[1-9][0-9]*$ ]]; then
+		echo "wait_for_url: $_ck_wu_url answered HTTP $_ck_wu_status (--any-status takes it)" >&2
+	else
+		echo "wait_for_url: $_ck_wu_url never answered" >&2
+	fi
 	return 1
 }

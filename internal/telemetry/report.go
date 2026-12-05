@@ -50,7 +50,21 @@ type Report struct {
 	Errors         []ErrorStat   `json:"errors"`
 	Unknown        []UnknownStat `json:"unknown"`
 	RetrySequences []RetryStat   `json:"retry_sequences"`
+	// RefusingRules are the rules that refused calls most in the last
+	// RefusingRulesDays days, from the clilog (clilog.TopRules): the
+	// telemetry events carry no rule.
+	RefusingRules []RuleCount `json:"refusing_rules"`
 }
+
+// RuleCount is how many calls one rule refused.
+type RuleCount struct {
+	Rule  string `json:"rule"`
+	Count int    `json:"count"`
+}
+
+// RefusingRulesDays is the window telemetry report and stats count
+// refusing rules over.
+const RefusingRulesDays = 7
 
 type Summary struct {
 	Events   int     `json:"events"`
@@ -120,100 +134,137 @@ func Aggregate(events []Event, m Manifest, opt Options) Report {
 	}
 	r.Summary.Callers = map[string]int{}
 
-	type cmdAgg struct {
-		calls, fails, holds int
-		durs                []int64
-	}
-	cmds := map[string]*cmdAgg{}
-	seenCmd := map[string]bool{}
-	seenAlias := map[string]bool{}
-	seenKey := map[string]bool{}
-	seenTopic := map[string]bool{}
-	seenFlag := map[string]map[string]bool{} // key -> flag
-	seenGlobal := map[string]bool{}
-	errs := map[[2]string]int{}
-	unknown := map[[2]string]int{}
-	assignees := map[string]bool{}
-
 	globals := toSet(m.GlobalFlags)
-	topics := toSet(m.Topics)
-
-	markFlag := func(key, flag string) {
-		if seenFlag[key] == nil {
-			seenFlag[key] = map[string]bool{}
-		}
-		seenFlag[key][flag] = true
-	}
-
+	t := newEventTally(globals, toSet(m.Topics))
 	for _, e := range events {
-		r.Summary.Events++
-		if r.Summary.First == "" || e.TS < r.Summary.First {
-			r.Summary.First = e.TS
-		}
-		if e.TS > r.Summary.Last {
-			r.Summary.Last = e.TS
-		}
-		r.Summary.Callers[e.Caller]++
-		if e.Assignee != "" {
-			assignees[e.Assignee] = true
-		}
-		held := e.Exit != 0 && e.ErrClass == ErrHold
-		failed := e.Exit != 0 && !held
-		if failed {
-			r.Summary.Failures++
-		}
-		if held {
-			r.Summary.Holds++
-		}
-
-		if e.Cmd != "" {
-			key := e.CommandKey()
-			a := cmds[key]
-			if a == nil {
-				a = &cmdAgg{}
-				cmds[key] = a
-			}
-			a.calls++
-			a.durs = append(a.durs, e.DurMS)
-			if failed {
-				a.fails++
-			}
-			if held {
-				a.holds++
-			}
-			seenCmd[e.Cmd] = true
-			seenKey[key] = true
-			if e.Alias != "" {
-				seenAlias[e.Alias] = true
-			}
-			if (e.Cmd == "help" || e.Cmd == "process") && topics[e.Sub] {
-				seenTopic[e.Sub] = true
-			}
-			for _, f := range e.Flags {
-				if globals[f] {
-					seenGlobal[f] = true
-					continue
-				}
-				markFlag(key, f)
-				markFlag(e.Cmd, f)
-			}
-		}
-		if failed {
-			class := e.ErrClass
-			if class == "" {
-				class = ErrOther
-			}
-			errs[[2]string{class, displayCmd(e)}]++
-		}
-		if e.Unknown != "" {
-			unknown[[2]string{e.ErrClass, e.Unknown}]++
-		}
+		t.count(&r.Summary, e)
 	}
-	r.Summary.Assignees = len(assignees)
+	r.Summary.Assignees = len(t.assignees)
 	r.Summary.ErrorPct = pct(r.Summary.Failures, r.Summary.Events)
 
-	for key, a := range cmds {
-		r.Commands = append(r.Commands, CommandStat{
+	r.Commands = t.commandStats()
+	r.NeverUsed = t.neverUsed(m)
+	r.Errors = capLen(t.errorStats(), top)
+	r.Unknown = capLen(t.unknownStats(), top)
+	r.RetrySequences = capLen(retrySequences(events, globals), top)
+	r.fillEmpty()
+	return r
+}
+
+// cmdAgg is one command key's calls, failures, holds and durations.
+type cmdAgg struct {
+	calls, fails, holds int
+	durs                []int64
+}
+
+// eventTally is what Aggregate counts across the events.
+type eventTally struct {
+	globals, topics map[string]bool
+	cmds            map[string]*cmdAgg
+	seenCmd         map[string]bool
+	seenAlias       map[string]bool
+	seenKey         map[string]bool
+	seenTopic       map[string]bool
+	seenFlag        map[string]map[string]bool // key -> flag
+	seenGlobal      map[string]bool
+	errs            map[[2]string]int
+	unknown         map[[2]string]int
+	assignees       map[string]bool
+}
+
+func newEventTally(globals, topics map[string]bool) *eventTally {
+	return &eventTally{
+		globals: globals, topics: topics,
+		cmds:    map[string]*cmdAgg{},
+		seenCmd: map[string]bool{}, seenAlias: map[string]bool{}, seenKey: map[string]bool{},
+		seenTopic: map[string]bool{}, seenFlag: map[string]map[string]bool{}, seenGlobal: map[string]bool{},
+		errs: map[[2]string]int{}, unknown: map[[2]string]int{}, assignees: map[string]bool{},
+	}
+}
+
+func (t *eventTally) markFlag(key, flag string) {
+	if t.seenFlag[key] == nil {
+		t.seenFlag[key] = map[string]bool{}
+	}
+	t.seenFlag[key][flag] = true
+}
+
+// count adds one event to the summary and the tallies.
+func (t *eventTally) count(s *Summary, e Event) {
+	s.Events++
+	if s.First == "" || e.TS < s.First {
+		s.First = e.TS
+	}
+	if e.TS > s.Last {
+		s.Last = e.TS
+	}
+	s.Callers[e.Caller]++
+	if e.Assignee != "" {
+		t.assignees[e.Assignee] = true
+	}
+	held := e.Exit != 0 && e.ErrClass == ErrHold
+	failed := e.Exit != 0 && !held
+	if failed {
+		s.Failures++
+	}
+	if held {
+		s.Holds++
+	}
+	if e.Cmd != "" {
+		t.countCommand(e, failed, held)
+	}
+	if failed {
+		class := e.ErrClass
+		if class == "" {
+			class = ErrOther
+		}
+		t.errs[[2]string{class, displayCmd(e)}]++
+	}
+	if e.Unknown != "" {
+		t.unknown[[2]string{e.ErrClass, e.Unknown}]++
+	}
+}
+
+// countCommand adds an event with a command to its key's tally and marks
+// the command, alias, topic and flags it used.
+func (t *eventTally) countCommand(e Event, failed, held bool) {
+	key := e.CommandKey()
+	a := t.cmds[key]
+	if a == nil {
+		a = &cmdAgg{}
+		t.cmds[key] = a
+	}
+	a.calls++
+	a.durs = append(a.durs, e.DurMS)
+	if failed {
+		a.fails++
+	}
+	if held {
+		a.holds++
+	}
+	t.seenCmd[e.Cmd] = true
+	t.seenKey[key] = true
+	if e.Alias != "" {
+		t.seenAlias[e.Alias] = true
+	}
+	if (e.Cmd == "help" || e.Cmd == "process") && t.topics[e.Sub] {
+		t.seenTopic[e.Sub] = true
+	}
+	for _, f := range e.Flags {
+		if t.globals[f] {
+			t.seenGlobal[f] = true
+			continue
+		}
+		t.markFlag(key, f)
+		t.markFlag(e.Cmd, f)
+	}
+}
+
+// commandStats is one row per command key, most calls first.
+func (t *eventTally) commandStats() []CommandStat {
+	var out []CommandStat
+	for key, a := range t.cmds {
+		out = append(out, CommandStat{
 			Command:  key,
 			Calls:    a.calls,
 			Failures: a.fails,
@@ -222,46 +273,51 @@ func Aggregate(events []Event, m Manifest, opt Options) Report {
 			P50MS:    median(a.durs),
 		})
 	}
-	sort.Slice(r.Commands, func(i, j int) bool {
-		if r.Commands[i].Calls != r.Commands[j].Calls {
-			return r.Commands[i].Calls > r.Commands[j].Calls
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Calls != out[j].Calls {
+			return out[i].Calls > out[j].Calls
 		}
-		return r.Commands[i].Command < r.Commands[j].Command
+		return out[i].Command < out[j].Command
 	})
+	return out
+}
 
+// neverUsed is the manifest's commands, aliases, subcommands, topics and
+// flags no event used.
+func (t *eventTally) neverUsed(m Manifest) NeverUsed {
 	nu := NeverUsed{Flags: map[string][]string{}}
 	for _, c := range m.Commands {
-		if !seenCmd[c.Name] {
+		if !t.seenCmd[c.Name] {
 			nu.Commands = append(nu.Commands, c.Name)
 		}
 		for _, a := range c.Aliases {
-			if !seenAlias[a] {
+			if !t.seenAlias[a] {
 				nu.Aliases = append(nu.Aliases, a)
 			}
 		}
 		if c.Name != "help" && c.Name != "process" {
 			for _, s := range c.Subcommands {
-				if !seenKey[c.Name+" "+s] {
+				if !t.seenKey[c.Name+" "+s] {
 					nu.Subcommands = append(nu.Subcommands, c.Name+" "+s)
 				}
 			}
 		}
 		for key, flags := range c.Flags {
 			for _, f := range flags {
-				if !seenFlag[key][f] {
+				if !t.seenFlag[key][f] {
 					nu.Flags[key] = append(nu.Flags[key], f)
 				}
 			}
 			sort.Strings(nu.Flags[key])
 		}
 	}
-	for _, t := range m.Topics {
-		if !seenTopic[t] {
-			nu.Topics = append(nu.Topics, t)
+	for _, tp := range m.Topics {
+		if !t.seenTopic[tp] {
+			nu.Topics = append(nu.Topics, tp)
 		}
 	}
 	for _, g := range m.GlobalFlags {
-		if !seenGlobal[g] {
+		if !t.seenGlobal[g] {
 			nu.GlobalFlags = append(nu.GlobalFlags, g)
 		}
 	}
@@ -269,13 +325,17 @@ func Aggregate(events []Event, m Manifest, opt Options) Report {
 	sort.Strings(nu.Aliases)
 	sort.Strings(nu.Subcommands)
 	sort.Strings(nu.Topics)
-	r.NeverUsed = nu
+	return nu
+}
 
-	for k, n := range errs {
-		r.Errors = append(r.Errors, ErrorStat{Class: k[0], Command: k[1], Count: n})
+// errorStats is one row per error class and command, most first.
+func (t *eventTally) errorStats() []ErrorStat {
+	var out []ErrorStat
+	for k, n := range t.errs {
+		out = append(out, ErrorStat{Class: k[0], Command: k[1], Count: n})
 	}
-	sort.Slice(r.Errors, func(i, j int) bool {
-		a, b := r.Errors[i], r.Errors[j]
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
 		if a.Count != b.Count {
 			return a.Count > b.Count
 		}
@@ -284,23 +344,27 @@ func Aggregate(events []Event, m Manifest, opt Options) Report {
 		}
 		return a.Command < b.Command
 	})
-	r.Errors = capLen(r.Errors, top)
+	return out
+}
 
-	for k, n := range unknown {
-		r.Unknown = append(r.Unknown, UnknownStat{Class: k[0], Token: k[1], Count: n})
+// unknownStats is one row per unknown-token class and token, most first.
+func (t *eventTally) unknownStats() []UnknownStat {
+	var out []UnknownStat
+	for k, n := range t.unknown {
+		out = append(out, UnknownStat{Class: k[0], Token: k[1], Count: n})
 	}
-	sort.Slice(r.Unknown, func(i, j int) bool {
-		a, b := r.Unknown[i], r.Unknown[j]
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
 		if a.Count != b.Count {
 			return a.Count > b.Count
 		}
 		return a.Token < b.Token
 	})
-	r.Unknown = capLen(r.Unknown, top)
+	return out
+}
 
-	r.RetrySequences = capLen(retrySequences(events, globals), top)
-
-	// Stable empty slices so --json consumers never see null.
+// fillEmpty sets stable empty slices so --json consumers never see null.
+func (r *Report) fillEmpty() {
 	if r.Commands == nil {
 		r.Commands = []CommandStat{}
 	}
@@ -313,12 +377,14 @@ func Aggregate(events []Event, m Manifest, opt Options) Report {
 	if r.RetrySequences == nil {
 		r.RetrySequences = []RetryStat{}
 	}
+	if r.RefusingRules == nil {
+		r.RefusingRules = []RuleCount{}
+	}
 	for _, s := range []*[]string{&r.NeverUsed.Commands, &r.NeverUsed.Aliases, &r.NeverUsed.Subcommands, &r.NeverUsed.Topics, &r.NeverUsed.GlobalFlags} {
 		if *s == nil {
 			*s = []string{}
 		}
 	}
-	return r
 }
 
 // retrySequences pairs each failed call with the next call from the same
@@ -544,4 +610,21 @@ func heldNote(n int) string {
 		return ""
 	}
 	return fmt.Sprintf(", %d held", n)
+}
+
+// RenderRefusingRules prints the "Top refusing rules" section: each rule
+// with how many calls it refused, most first; "(none)" for no refusal.
+func RenderRefusingRules(w io.Writer, rules []RuleCount) {
+	fmt.Fprintf(w, "== Top refusing rules (last %d days) ==\n", RefusingRulesDays)
+	if len(rules) == 0 {
+		fmt.Fprintln(w, "  (none)")
+		return
+	}
+	width := 0
+	for _, r := range rules {
+		width = max(width, len(r.Rule))
+	}
+	for _, r := range rules {
+		fmt.Fprintf(w, "  %-*s  %5d refused\n", width, r.Rule, r.Count)
+	}
 }

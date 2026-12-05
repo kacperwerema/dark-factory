@@ -1,0 +1,6 @@
+go test fuzz v1
+string("Keep $1 and ${x} as written")
+string("owner")
+string("")
+string("")
+string("## Decisions\n\n- **D-1** · 2026-11-29 · owner: keep $1 {hard}\r\n- **D-2** · 2026-11-29 · recorded by agent: b, \"q\" (ref N-26) (replaces D-1)\n")

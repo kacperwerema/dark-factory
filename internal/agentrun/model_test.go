@@ -122,3 +122,33 @@ func TestInvalidModelNameNeverReachesTheLaunch(t *testing.T) {
 		t.Fatalf("no warning step:\n%s", stepNames(steps))
 	}
 }
+
+// routing: stages: a stand-in claude started at the build status gets
+// --model build_model, the launch line names the stage and the sidecar
+// records model and stage; at a plan status it gets plan_model.
+func TestBuildStageStartsOnTheBuildModel(t *testing.T) {
+	const wf = "statuses:\n  - name: \"in design\"\n  - name: \"backlog\"\n  - name: \"in progress\"\n  - name: \"done\"\nrouting:\n  stages:\n    plan_model: claude-opus-5-5\n    build_model: claude-sonnet-5-5\n    build_from: in progress\n"
+	staged := func(dir string) *tracker.Project {
+		p := plainProject(dir)
+		p.WorkflowFile = filepath.Join(dir, "workflow.yaml")
+		if err := os.WriteFile(p.WorkflowFile, []byte(wf), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	var cfg *tracker.RoutingConfig
+	{
+		p := staged(t.TempDir())
+		cfg = p.LoadWorkflow().Routing
+	}
+	argv, steps, d := startRouted(t, cfg, "feature", staged)
+	if i := slices.Index(argv, "--model"); i < 0 || argv[i+1] != "claude-sonnet-5-5" {
+		t.Fatalf("argv %q, want --model claude-sonnet-5-5", argv)
+	}
+	if !strings.Contains(stepNames(steps), "Agent: claude · claude-sonnet-5-5 (default → claude; build stage (from in progress))") {
+		t.Fatalf("launch line:\n%s", stepNames(steps))
+	}
+	if d.Model != "claude-sonnet-5-5" || d.Stage != tracker.StageBuild {
+		t.Fatalf("dispatch record %+v", d)
+	}
+}

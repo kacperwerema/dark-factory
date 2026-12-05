@@ -189,15 +189,8 @@ func proofRunHint(ctx *Context, slug, rule, msg string) string {
 // several ids), else one call per box text. Other rules already embed their
 // fix in the message.
 func checkboxFixes(slug, body, rule string) []string {
-	name, arg := tracker.SplitRule(rule)
-	if name != "section_checkboxes_checked" && name != "all_checkboxes_checked" {
-		return nil
-	}
 	var ids, byText []string
-	for _, item := range tracker.ListCheckboxes(body) {
-		if item.Checked || (name == "section_checkboxes_checked" && !strings.EqualFold(item.Section, arg)) {
-			continue
-		}
+	for _, item := range tracker.RuleOpenBoxes(rule, body) {
 		if item.ID == "" {
 			byText = append(byText, fmt.Sprintf("issue-cli check %s %s", slug, shell.Quote(item.Text)))
 			continue
@@ -222,6 +215,9 @@ type dryRunOutput struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// LeadComments are the lead: comments posted since the previous move.
 	LeadComments []leadComment `json:"lead_comments,omitempty"`
+	// OpenQuestions are the worker's questions a move to the last status
+	// leaves unanswered.
+	OpenQuestions []openQuestion `json:"open_questions,omitempty"`
 }
 
 // printProblemReport renders problems for --dry-run. Messages from checkRule

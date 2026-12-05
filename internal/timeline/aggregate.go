@@ -28,12 +28,15 @@ type IssueStat struct {
 	DoneAt            time.Time
 	// Known: the issue had CLI calls, so its time is split. Without them
 	// only Cycle and each status's Total count.
-	Known      bool
-	Cycle      time.Duration
-	Statuses   map[string]StatusTime
-	Working    time.Duration
-	Rework     time.Duration
-	Waits      []tracker.GateWait
+	Known    bool
+	Cycle    time.Duration
+	Statuses map[string]StatusTime
+	Working  time.Duration
+	Rework   time.Duration
+	Waits    []tracker.GateWait
+	// Bands are the status visits that held waiting, each with the status
+	// it left to (WaitingByGate, WaitingWithout).
+	Bands      []BandWait
 	Loops      int
 	Backward   int
 	Failures   []GateFailure
@@ -43,6 +46,17 @@ type IssueStat struct {
 	// transcript tokens when TokensKnown (WithTokens), never a guessed 0.
 	Model       string
 	RedRounds   int
+	Tokens      int64
+	TokensKnown bool
+	// Parts split the issue by stage model when routing: stages: ran it
+	// (tracker.StageParts): each part is its own row in the model table,
+	// with its own red rounds and, after WithTokenPoints, its own tokens.
+	Parts []StageStat
+}
+
+// StageStat is one stage model's share of an issue.
+type StageStat struct {
+	tracker.StagePart
 	Tokens      int64
 	TokensKnown bool
 }
@@ -141,10 +155,13 @@ type Report struct {
 // and the tokens of the ones whose transcripts were read.
 type ModelRow struct {
 	Type, Model string
-	N           int
-	Reopened    int
-	RedRounds   int
-	RedP50      float64
+	// Stage is the routing: stages: stage the row's work ran in, "" for
+	// an issue on one model throughout.
+	Stage     string
+	N         int
+	Reopened  int
+	RedRounds int
+	RedP50    float64
 	// Tokens is the p50 over TokensKnown issues; none known is "unknown".
 	Tokens      float64
 	TokensKnown int
@@ -190,10 +207,45 @@ func (r Report) WithTokens(bySlug map[string]int64, since time.Time) Report {
 	return out
 }
 
+// WithTokenPoints is the report with each stage part's tokens: the points
+// of its issue (bySlug, records since since) that fall in the part's spans.
+// An issue whose work started before since keeps its parts' tokens
+// unknown, as WithTokens does.
+func (r Report) WithTokenPoints(bySlug map[string][]tracker.TokenPoint, since time.Time) Report {
+	out := r
+	out.Issues = append([]IssueStat(nil), r.Issues...)
+	for i := range out.Issues {
+		s := &out.Issues[i]
+		if len(s.Parts) == 0 || s.DoneAt.Add(-s.Cycle).Before(since) {
+			continue
+		}
+		pts, ok := bySlug[s.Slug]
+		if !ok {
+			continue
+		}
+		parts := append([]StageStat(nil), s.Parts...)
+		for j := range parts {
+			parts[j].Tokens, parts[j].TokensKnown = 0, true
+			for _, p := range pts {
+				for _, sp := range parts[j].Spans {
+					if sp.Contains(p.At) {
+						parts[j].Tokens += p.Tokens
+						break
+					}
+				}
+			}
+		}
+		s.Parts = parts
+	}
+	out.Types, out.Statuses, out.Approvals, out.Failures, out.Models = nil, nil, nil, nil, nil
+	out.summarize(r.wf)
+	return out
+}
+
 // modelRows groups issues by type and model, types in order, then models
 // by name; an issue never dispatched has no model and no row.
 func modelRows(issues []IssueStat, types []string) []ModelRow {
-	type key struct{ typ, model string }
+	type key struct{ typ, model, stage string }
 	rows := map[key]*ModelRow{}
 	reds := map[key][]float64{}
 	toks := map[key][]float64{}
@@ -202,23 +254,30 @@ func modelRows(issues []IssueStat, types []string) []ModelRow {
 		if s.Model == "" {
 			continue
 		}
-		for _, typ := range []string{All, s.Type} {
-			k := key{typ, s.Model}
-			row := rows[k]
-			if row == nil {
-				row = &ModelRow{Type: typ, Model: s.Model}
-				rows[k] = row
-				keys = append(keys, k)
-			}
-			row.N++
-			if s.Backward > 0 {
-				row.Reopened++
-			}
-			row.RedRounds += s.RedRounds
-			reds[k] = append(reds[k], float64(s.RedRounds))
-			if s.TokensKnown {
-				row.TokensKnown++
-				toks[k] = append(toks[k], float64(s.Tokens))
+		// An issue the stages ran counts once in each stage model's row.
+		parts := s.Parts
+		if len(parts) == 0 {
+			parts = []StageStat{{StagePart: tracker.StagePart{Model: s.Model, RedRounds: s.RedRounds}, Tokens: s.Tokens, TokensKnown: s.TokensKnown}}
+		}
+		for _, p := range parts {
+			for _, typ := range []string{All, s.Type} {
+				k := key{typ, p.Model, p.Stage}
+				row := rows[k]
+				if row == nil {
+					row = &ModelRow{Type: typ, Model: p.Model, Stage: p.Stage}
+					rows[k] = row
+					keys = append(keys, k)
+				}
+				row.N++
+				if s.Backward > 0 {
+					row.Reopened++
+				}
+				row.RedRounds += p.RedRounds
+				reds[k] = append(reds[k], float64(p.RedRounds))
+				if p.TokensKnown {
+					row.TokensKnown++
+					toks[k] = append(toks[k], float64(p.Tokens))
+				}
 			}
 		}
 	}
@@ -230,7 +289,10 @@ func modelRows(issues []IssueStat, types []string) []ModelRow {
 		if keys[i].typ != keys[j].typ {
 			return rank[keys[i].typ] < rank[keys[j].typ]
 		}
-		return keys[i].model < keys[j].model
+		if keys[i].model != keys[j].model {
+			return keys[i].model < keys[j].model
+		}
+		return keys[i].stage < keys[j].stage
 	})
 	out := make([]ModelRow, 0, len(keys))
 	for _, k := range keys {
@@ -320,10 +382,22 @@ func issueStat(issue *tracker.Issue, src Sources, r Result, wf *tracker.Workflow
 		Waits: r.Waits, Loops: len(r.Loops), Dispatches: len(src.Dispatches),
 		Model: src.Model, RedRounds: src.RedRounds,
 	}
+	for _, p := range src.Parts {
+		s.Parts = append(s.Parts, StageStat{StagePart: p})
+	}
 	if s.Type == "" {
 		s.Type = NoType
 	}
-	for _, b := range r.Bands {
+	for i, b := range r.Bands {
+		if b.Waiting > 0 {
+			exit := ""
+			if i+1 < len(r.Bands) {
+				exit = r.Bands[i+1].Status
+			} else if n := len(src.Transitions); n > 0 && strings.EqualFold(src.Transitions[n-1].From, b.Status) {
+				exit = src.Transitions[n-1].To // the done transition ends the life, no band after it
+			}
+			s.Bands = append(s.Bands, BandWait{Status: b.Status, Exit: exit, Waiting: b.Waiting})
+		}
 		st := s.Statuses[b.Status]
 		st.Total += b.To.Sub(b.From)
 		st.Working += b.Working

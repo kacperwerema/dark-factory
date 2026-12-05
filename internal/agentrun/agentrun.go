@@ -6,6 +6,7 @@ package agentrun
 
 import (
 	"fmt"
+	"github.com/kacperwerema/dark-factory/internal/leadstate"
 	"github.com/kacperwerema/dark-factory/internal/tokens"
 	"os"
 	"os/exec"
@@ -166,6 +167,27 @@ func AgentCommand(launch string) []string {
 	return []string{login, "-lic", "trap : INT; " + launch + "; exec " + shell.Quote(login) + " -l"}
 }
 
+// LeadAgentCommand is AgentCommand for a lead: when the CLI exits, the
+// wrapper appends "<status> <unix seconds>" to exitFile (the lead's exit
+// trail, leadstate.ExitPath; skipped when "") and prints that the lead
+// exited, that what is typed there goes to the shell, and restart, the
+// command that starts the lead again. Then it drops to the login shell as
+// AgentCommand does, which the viewer's respawn watch reads as a dead lead.
+func LeadAgentCommand(launch, exitFile, restart string) []string {
+	argv := AgentCommand(launch)
+	login := argv[0]
+	trail := ""
+	if exitFile != "" {
+		trail = "mkdir -p " + shell.Quote(filepath.Dir(exitFile)) + " 2>/dev/null; printf '%s %s\\n' \"$s\" \"$(date +%s)\" >> " + shell.Quote(exitFile) + " 2>/dev/null; "
+	}
+	said := shell.Quote(LeadExitedMark+" (status ") + "\"$s\"" + shell.Quote("). What you type here goes to the shell, not the lead; the viewer starts a fresh lead in a few minutes. Restart it now: "+restart)
+	argv[2] = "trap : INT; " + launch + "; s=$?; " + trail + "printf '\\n%s\\n' " + said + "; exec " + shell.Quote(login) + " -l"
+	return argv
+}
+
+// LeadExitedMark opens the line a lead's pane prints when its CLI exited.
+const LeadExitedMark = "The lead exited"
+
 // WritePrompt persists prompt as <sessionLogDir>/dispatch-prompt.txt and
 // returns its path.
 func WritePrompt(sessionLogDir, prompt string) (string, error) {
@@ -192,129 +214,192 @@ func ProjectWorkDir(proj *tracker.Project) string {
 // only a shell (BareShell) is not live: it is removed and the agent starts.
 // "dispatched" means an agent is running: a launch that dies at once comes
 // back as an error with its session removed (reportDeadLaunch).
+// Each step of the launch is its own method on launch, in the order they run.
 func Start(proj *tracker.Project, spec Spec) Response {
 	EndReadings() // a dispatch watches its own session and pane change
-	session, prompt := spec.Session, spec.Prompt
 	// No agent named means the window would run an empty command: the
 	// shell says "permission denied" and an idle session is left behind.
 	// The caller routes (RouteAgent) or names the agent first.
 	if strings.TrimSpace(spec.AgentType) == "" {
-		return Response{Status: "error", Prompt: prompt, Session: session, Steps: []Step{{
+		return Response{Status: "error", Prompt: spec.Prompt, Session: spec.Session, Steps: []Step{{
 			Name: "Pick the agent", Status: "error",
-			Detail: "no agent named for " + session + ": nothing was started (the caller routes with routing: or names claude / codex)"}}}
+			Detail: "no agent named for " + spec.Session + ": nothing was started (the caller routes with routing: or names claude / codex)"}}}
 	}
+	l, failed := newLaunch(proj, spec)
+	if failed != nil {
+		return *failed
+	}
+	l.removeDeadSession()
+	if HasSession(l.target) {
+		return l.reattach()
+	}
+	// Persist the exact prompt the bot is briefed with. The agent is launched
+	// with this file as its argument, and the timeline view replays it later
+	// instead of reconstructing an approximation.
+	promptPath, err := WritePrompt(l.sessionLogDir, spec.Prompt)
+	if err != nil {
+		l.steps = append(l.steps, Step{Name: "Write prompt file", Status: "error", Detail: err.Error()})
+		return l.fail()
+	}
+	if spec.Route != nil {
+		l.steps = append(l.steps, RouteStep(*spec.Route))
+	}
+	env := l.environment()
+	extra, env := l.agentFlags(env)
+	model := l.model()
+	if !l.createSession(model, promptPath, extra, env) {
+		return l.fail()
+	}
+	if !l.openTerminal() {
+		return l.fail()
+	}
+	if l.diedAtLaunch() {
+		reportDeadLaunch(proj, spec, l.target, &l.response, &l.steps)
+		return l.response
+	}
+	l.recordLaunched()
+	return l.done()
+}
+
+// launch is one Start in progress: what its steps share.
+type launch struct {
+	proj *tracker.Project
+	spec Spec
+	// projRoot is the project checkout; workDir is where the agent runs
+	// (its worktree, or projRoot itself).
+	projRoot, workDir string
+	// sessionLogDir holds the session's logs (clilog, prompt, messages).
+	sessionLogDir string
+	// base is the branch and commit the worktree was cut from.
+	base tracker.Dispatch
+	// target is what every tmux command addresses: the agent's own
+	// session, or its window inside the project's shared session.
+	target string
+	// lead is a lead's launch (spec.LeadScope set); headless opens no
+	// terminal.
+	lead, headless bool
+	steps          []Step
+	response       Response
+}
+
+// newLaunch creates or reuses the worktree and works out where the agent
+// runs and how it is shown. A worktree that can't be made returns the
+// error response: falling back to the primary checkout would defeat the
+// isolation it gives.
+func newLaunch(proj *tracker.Project, spec Spec) (*launch, *Response) {
 	workDir := spec.WorkDir
 	if workDir == "" {
 		workDir = ProjectWorkDir(proj)
 	}
 	// Create / reuse the worktree before opening the tmux session so the agent
 	// lands in an isolated working tree. Concurrent issues then cannot stomp
-	// on each other's uncommitted state. On failure we abort: silently falling
-	// back to the primary checkout would defeat the safety guarantee.
+	// on each other's uncommitted state.
 	// Read the base before the branch exists: afterwards it can't be told
 	// from a redispatch onto the same branch.
-	var base tracker.Dispatch
-	base.BaseBranch, base.BaseSHA, _ = WorktreeBase(workDir, spec.Worktree)
+	l := &launch{proj: proj, spec: spec, projRoot: workDir}
+	l.base.BaseBranch, l.base.BaseSHA, _ = WorktreeBase(workDir, spec.Worktree)
 	newDir, worktreeSteps, worktreeOK := EnsureWorktree(workDir, spec.Worktree, spec.Workflow)
 	if !worktreeOK {
-		return Response{Status: "error", Prompt: prompt, Session: session, Steps: worktreeSteps}
+		return nil, &Response{Status: "error", Prompt: spec.Prompt, Session: spec.Session, Steps: worktreeSteps}
 	}
 	if spec.Worktree.Path != "" {
 		ExcludeHandoff(newDir)
 	}
-	// The session's logs (clilog, prompt, messages) stay in the project
-	// checkout, not the worktree, so removing a worktree loses no history.
-	sessionLogDir := filepath.Join(workDir, ".agent-logs", session)
-	cliLog := filepath.Join(sessionLogDir, session+".clilog")
-	projRoot := workDir
-	workDir = newDir
-
-	steps := append([]Step{}, worktreeSteps...)
-
-	// target is what every tmux command below addresses: the agent's own
-	// session, or its window inside the project's shared session.
-	target := Target(proj, session)
-
-	response := Response{
+	// The session's logs stay in the project checkout, not the worktree, so
+	// removing a worktree loses no history.
+	l.sessionLogDir = filepath.Join(workDir, ".agent-logs", spec.Session)
+	l.workDir = newDir
+	l.steps = append([]Step{}, worktreeSteps...)
+	l.target = Target(proj, spec.Session)
+	l.response = Response{
 		Status:  "dispatched",
-		Prompt:  prompt,
-		Session: tracker.AgentDisplayName(proj, session),
-		Steps:   steps,
+		Prompt:  spec.Prompt,
+		Session: tracker.AgentDisplayName(proj, spec.Session),
+		Steps:   l.steps,
 	}
 	// Headless (spec.Headless, or terminal: none) opens no terminal; the
 	// response carries the attach hints instead. No launch selects the new
 	// window, so whoever is looking at the shared session (usually the lead)
 	// keeps it. Leads follow lead_terminal: instead, headless when it is
 	// unset.
-	lead := spec.LeadScope != ""
-	headless := spec.Headless || TerminalNone(proj)
-	if lead {
-		headless = spec.Headless || LeadHeadless(proj)
+	l.lead = spec.LeadScope != ""
+	l.headless = spec.Headless || TerminalNone(proj)
+	if l.lead {
+		l.headless = spec.Headless || LeadHeadless(proj)
 	}
-	setHints := func() {
-		response.AttachCmd = AttachCmd(proj, session)
-		response.SwitchCmd = SwitchCmd(proj, session)
-	}
-	// showLead runs lead_terminal; a tab it could not add leaves the hints.
-	showLead := func() bool {
-		ok, shown := LeadTerminalStep(proj, session, &steps)
-		if !shown {
-			setHints()
-		}
-		return ok
-	}
+	return l, nil
+}
 
-	// An agent that exited leaves its window as a shell. Re-attaching to it
-	// would call a dead worker live, and nothing would restart it.
-	if HasSession(target) && BareShell(target) {
-		if err := KillTmux(proj, session); err != nil {
-			steps = append(steps, Step{Name: "Remove dead session", Status: "warning", Detail: err.Error()})
-		} else {
-			steps = append(steps, Step{Name: "Removed dead session", Status: "ok", Detail: session + " was only a shell: its agent had exited"})
-		}
-	}
+// done is the response with every step so far.
+func (l *launch) done() Response {
+	l.response.Steps = l.steps
+	return l.response
+}
 
-	if HasSession(target) {
-		// A session with this name already exists — most often the same agent is
-		// still running. Re-running new-session would start a second agent
-		// next to it with the prompt again, so skip all setup and just
-		// open a terminal attached to the existing session.
-		steps = append(steps, Step{Name: "Existing session — attaching", Status: "reattached"})
-		if spec.RepromptHint != "" {
-			steps = append(steps, Step{Name: "Prompt not re-sent", Status: "reattached", Detail: "to re-send the current briefing use Re-send prompt or run: " + spec.RepromptHint})
-		}
-		response.Status = "reattached"
-		switch {
-		case headless:
-			steps = append(steps, Step{Name: "Terminal: headless — attach manually", Status: "ok"})
-			setHints()
-		case lead:
-			showLead()
-		default:
-			AttachStep(proj, session, &steps)
-		}
-		response.Steps = steps
-		return response
-	}
+// fail is done as an error.
+func (l *launch) fail() Response {
+	l.response.Status = "error"
+	return l.done()
+}
 
-	// Persist the exact prompt the bot is briefed with. The agent is launched
-	// with this file as its argument, and the timeline view replays it later
-	// instead of reconstructing an approximation.
-	promptPath, err := WritePrompt(sessionLogDir, prompt)
-	if err != nil {
-		steps = append(steps, Step{Name: "Write prompt file", Status: "error", Detail: err.Error()})
-		response.Status = "error"
-		response.Steps = steps
-		return response
-	}
+// setHints puts the attach and switch commands in the response.
+func (l *launch) setHints() {
+	l.response.AttachCmd = AttachCmd(l.proj, l.spec.Session)
+	l.response.SwitchCmd = SwitchCmd(l.proj, l.spec.Session)
+}
 
-	if spec.Route != nil {
-		steps = append(steps, RouteStep(*spec.Route))
+// showLead runs lead_terminal; a tab it could not add leaves the hints.
+func (l *launch) showLead() bool {
+	ok, shown := LeadTerminalStep(l.proj, l.spec.Session, &l.steps)
+	if !shown {
+		l.setHints()
 	}
+	return ok
+}
 
+// removeDeadSession removes a session whose agent exited and left its
+// window as a shell. Re-attaching to it would call a dead worker live, and
+// nothing would restart it.
+func (l *launch) removeDeadSession() {
+	if !HasSession(l.target) || !BareShell(l.target) {
+		return
+	}
+	if err := KillTmux(l.proj, l.spec.Session); err != nil {
+		l.steps = append(l.steps, Step{Name: "Remove dead session", Status: "warning", Detail: err.Error()})
+	} else {
+		l.steps = append(l.steps, Step{Name: "Removed dead session", Status: "ok", Detail: l.spec.Session + " was only a shell: its agent had exited"})
+	}
+}
+
+// reattach answers a launch whose session already exists, most often the
+// same agent still running. Re-running new-session would start a second
+// agent next to it with the prompt again, so it skips all setup and just
+// opens a terminal attached to the existing session.
+func (l *launch) reattach() Response {
+	l.steps = append(l.steps, Step{Name: "Existing session — attaching", Status: "reattached"})
+	if l.spec.RepromptHint != "" {
+		l.steps = append(l.steps, Step{Name: "Prompt not re-sent", Status: "reattached", Detail: "to re-send the current briefing use Re-send prompt or run: " + l.spec.RepromptHint})
+	}
+	l.response.Status = "reattached"
+	switch {
+	case l.headless:
+		l.steps = append(l.steps, Step{Name: "Terminal: headless — attach manually", Status: "ok"})
+		l.setHints()
+	case l.lead:
+		l.showLead()
+	default:
+		AttachStep(l.proj, l.spec.Session, &l.steps)
+	}
+	return l.done()
+}
+
+// environment is the environment issue-cli reads in the agent's session,
+// with a worker's test budget.
+func (l *launch) environment() []string {
+	proj, spec := l.proj, l.spec
 	serverRoot, _ := os.Getwd()
 	env := []string{
-		"ISSUE_CLI_LOG=" + cliLog,
+		"ISSUE_CLI_LOG=" + filepath.Join(l.sessionLogDir, spec.Session+".clilog"),
 		"ISSUE_VIEWER_SERVER_PWD=" + serverRoot,
 	}
 	if spec.IssueSlug != "" {
@@ -334,67 +419,86 @@ func Start(proj *tracker.Project, spec Spec) Response {
 	}
 	// A worker's test runs take its share of the cores; a lead's (and
 	// local CI's, which strips it) keep them all.
-	if !lead {
-		budget, detail := WorkerTestBudget(proj, projRoot)
+	if !l.lead {
+		budget, detail := WorkerTestBudget(proj, l.projRoot)
 		env = append(env, testbudget.Env(budget, os.Getenv("GOFLAGS"))...)
-		steps = append(steps, Step{Name: "Test budget", Status: "ok", Detail: detail})
+		l.steps = append(l.steps, Step{Name: "Test budget", Status: "ok", Detail: detail})
 	}
+	return env
+}
 
-	// The agent is the window's own command, started with its environment and
-	// working directory already set. Nothing is typed into a shell, so keys
-	// pressed in an attached client while this runs can't reach the command.
-	// The prompt goes in as the agent's launch argument, never pasted: a
-	// paste sent before the agent's input is ready is silently dropped. Both
-	// agents start interactive, so a human stays in the loop.
-	// A lean worker (workers: in workflow.yaml) gets only the MCP servers,
-	// plugins and skills its issue needs; a lean lead (leads: in
-	// workflow.yaml) its connectors and the owner's MCP servers and plugins,
-	// no skill list and no unused built-in tool; codex and setup: full get
-	// the owner's whole setup plus the department's connectors.
+// agentFlags are the agent's flags before its prompt (connectors, tools,
+// codex's sandbox) and env with what they add.
+// A lean worker (workers: in workflow.yaml) gets only the MCP servers,
+// plugins and skills its issue needs; a lean lead (leads: in workflow.yaml)
+// its connectors and the owner's MCP servers and plugins, no skill list and
+// no unused built-in tool; codex and setup: full get the owner's whole
+// setup plus the department's connectors.
+func (l *launch) agentFlags(env []string) ([]string, []string) {
+	proj, spec := l.proj, l.spec
 	var extra []string
 	if LeanWorker(spec) {
-		ws := WorkerSetupFlags(proj, spec, workDir, sessionLogDir, env, &steps)
+		ws := WorkerSetupFlags(proj, spec, l.workDir, l.sessionLogDir, env, &l.steps)
 		extra = ws.Flags
 		env = append(env, ws.Env...)
 	} else {
-		extra = ConnectorFlags(proj, spec, sessionLogDir, env, &steps)
+		extra = ConnectorFlags(proj, spec, l.sessionLogDir, env, &l.steps)
 		env = append(env, ConnectorEnv(proj, spec)...)
 		if LeanLead(spec) {
-			ls := LeadSetupFlags(proj, spec, workDir, sessionLogDir, extra, &steps)
+			ls := LeadSetupFlags(proj, spec, l.workDir, l.sessionLogDir, extra, &l.steps)
 			extra = ls.Flags
 			env = append(env, ls.Env...)
 		}
 	}
 	if spec.AgentType == "codex" {
-		extra = append(CodexStartFlags(workDir), extra...)
-		sandbox := CodexSandboxFlags(codexSandbox(proj, spec.Workflow), projectIssueDir(proj), workDir)
+		extra = append(CodexStartFlags(l.workDir), extra...)
+		sandbox := CodexSandboxFlags(codexSandbox(proj, spec.Workflow), projectIssueDir(proj), l.workDir)
 		if len(sandbox) > 0 {
 			extra = append(extra, sandbox...)
-			steps = append(steps, Step{Name: "Codex sandbox (routing: codex:)", Status: "ok", Detail: strings.Join(sandbox, " ")})
+			l.steps = append(l.steps, Step{Name: "Codex sandbox (routing: codex:)", Status: "ok", Detail: strings.Join(sandbox, " ")})
 		}
 	}
-	model := StartModel(proj, spec)
+	return extra, env
+}
+
+// model is the --model the agent starts with: StartModel, or none with a
+// warning when that is not a model name.
+func (l *launch) model() string {
+	model := StartModel(l.proj, l.spec)
 	if model != "" && !ValidModel(model) {
-		steps = append(steps, Step{Name: "Model", Status: "warning", Detail: fmt.Sprintf("%q is not a model name: started without --model (routing: rules model:, or agent_models)", model)})
-		model = ""
+		l.steps = append(l.steps, Step{Name: "Model", Status: "warning", Detail: fmt.Sprintf("%q is not a model name: started without --model (routing: rules model:, or agent_models)", model)})
+		return ""
 	}
-	argv, niceStep := WorkerNiceCommand(proj, spec, AgentCommand(LaunchCommandModel(proj, spec.AgentType, model, session, promptPath, extra)))
+	return model
+}
+
+// createSession starts the agent as its tmux window's own command, with
+// its environment and working directory already set. Nothing is typed into
+// a shell, so keys pressed in an attached client while this runs can't
+// reach the command. The prompt goes in as the agent's launch argument,
+// never pasted: a paste sent before the agent's input is ready is silently
+// dropped. Both agents start interactive, so a human stays in the loop.
+func (l *launch) createSession(model, promptPath string, extra, env []string) bool {
+	proj, spec, session := l.proj, l.spec, l.spec.Session
+	launchCmd := LaunchCommandModel(proj, spec.AgentType, model, session, promptPath, extra)
+	agentCmd := AgentCommand(launchCmd)
+	if l.lead {
+		agentCmd = LeadAgentCommand(launchCmd, leadstate.ExitPath(session), LeadRestartCommand(proj, spec.LeadScope))
+	}
+	argv, niceStep := WorkerNiceCommand(proj, spec, agentCmd)
 	if niceStep != nil {
-		steps = append(steps, *niceStep)
+		l.steps = append(l.steps, *niceStep)
 	}
-	createName, createCmd := CreateTmux(proj, session, workDir, env, argv...)
-	if !RunStep(&steps, fmt.Sprintf("%s, running %s (interactive, prompt as argument)", createName, spec.AgentType), createCmd) {
-		response.Status = "error"
-		response.Steps = steps
-		return response
+	createName, createCmd := CreateTmux(proj, session, l.workDir, env, argv...)
+	if !RunStep(&l.steps, fmt.Sprintf("%s, running %s (interactive, prompt as argument)", createName, spec.AgentType), createCmd) {
+		return false
 	}
-	traceLaunch(target, createName, spec.AgentType)
+	traceLaunch(l.target, createName, spec.AgentType)
 	// Recorded before the launch is known to hold: the worker reads it at
 	// its first call, and only this launch can name the base it cut.
 	if spec.IssueSlug != "" {
-		recordDispatch(proj, spec, model, base, &steps)
+		recordDispatch(proj, spec, model, l.base, &l.steps)
 	}
-
 	// In shared mode the window is already named after the session so it can be
 	// matched back to the issue; renaming it to the slug would break that.
 	if SharedSession(proj) == "" {
@@ -402,42 +506,52 @@ func Start(proj *tracker.Project, spec Spec) Response {
 		if spec.IssueSlug != "" {
 			windowName = spec.IssueSlug
 		}
-		exec.Command("tmux", "rename-window", "-t", target, windowName).Run()
+		exec.Command("tmux", "rename-window", "-t", l.target, windowName).Run()
 	}
+	return true
+}
 
-	if headless {
-		steps = append(steps, Step{Name: "Terminal: headless — attach manually", Status: "ok"})
-		setHints()
-	} else if lead && !showLead() || !lead && !ShowStep(proj, session, &steps) {
-		response.Status = "error"
-		response.Steps = steps
-		return response
+// openTerminal shows the new session: the attach hints when headless,
+// lead_terminal for a lead, the terminal for a worker. False is a terminal
+// that failed.
+func (l *launch) openTerminal() bool {
+	if l.headless {
+		l.steps = append(l.steps, Step{Name: "Terminal: headless — attach manually", Status: "ok"})
+		l.setHints()
+		return true
 	}
+	if l.lead {
+		return l.showLead()
+	}
+	return ShowStep(l.proj, l.spec.Session, &l.steps)
+}
 
-	// Watched before the delivery check, which would wait out its timeout on
-	// a pane that will never show the prompt, and looked at once more after.
-	dead := diedAtLaunch(target, LaunchSettle)
+// diedAtLaunch watches the agent through LaunchSettle, before the delivery
+// check (which would wait out its timeout on a pane that will never show
+// the prompt), and looks at it once more after.
+func (l *launch) diedAtLaunch() bool {
+	dead := diedAtLaunch(l.target, LaunchSettle)
 	// Only Claude's pane rendering has been checked for the delivery marker.
-	if !dead && spec.AgentType != "codex" {
-		PromptDeliveryStep(&steps, target, prompt, spec.RepromptHint)
-		dead = diedAtLaunch(target, 0)
+	if !dead && l.spec.AgentType != "codex" {
+		PromptDeliveryStep(&l.steps, l.target, l.spec.Prompt, l.spec.RepromptHint)
+		dead = diedAtLaunch(l.target, 0)
 	}
-	if dead {
-		reportDeadLaunch(proj, spec, target, &response, &steps)
-		return response
-	}
+	return dead
+}
+
+// recordLaunched writes what a launch that holds leaves behind: the
+// injected decisions event and the briefing record.
+func (l *launch) recordLaunched() {
+	proj, spec := l.proj, l.spec
 	if spec.Decisions != nil && proj != nil {
 		tracker.WarnInjected(proj.IssueDir, *spec.Decisions, time.Now())
 	}
 	if spec.Briefing != nil {
 		b := *spec.Briefing
 		b.At = time.Now()
-		b.Bytes, b.Tokens = len(prompt), tokens.Estimate(prompt)
-		recordBriefing(proj, spec.IssueSlug, b, &steps)
+		b.Bytes, b.Tokens = len(spec.Prompt), tokens.Estimate(spec.Prompt)
+		recordBriefing(proj, spec.IssueSlug, b, &l.steps)
 	}
-
-	response.Steps = steps
-	return response
 }
 
 // reportDeadLaunch turns response into the error of a launch whose agent is
@@ -469,7 +583,11 @@ func recordDispatch(proj *tracker.Project, spec Spec, model string, base tracker
 	issues, err := proj.LoadIssues()
 	if err == nil {
 		if issue := tracker.FindIssue(issues, spec.IssueSlug); issue != nil {
-			err = tracker.RecordDispatch(issue.FilePath, tracker.Dispatch{At: time.Now(), Session: spec.Session, Agent: spec.AgentType, Model: model, BaseBranch: base.BaseBranch, BaseSHA: base.BaseSHA})
+			d := tracker.Dispatch{At: time.Now(), Session: spec.Session, Agent: spec.AgentType, Model: model, BaseBranch: base.BaseBranch, BaseSHA: base.BaseSHA}
+			if spec.Route != nil && spec.Route.Agent == spec.AgentType {
+				d.Stage = spec.Route.Stage
+			}
+			err = tracker.RecordDispatch(issue.FilePath, d)
 		}
 	}
 	if err != nil {

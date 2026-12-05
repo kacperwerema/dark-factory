@@ -92,6 +92,23 @@ func TestShipsRedCheckNamesMainsFix(t *testing.T) {
 	}
 }
 
+// ship asks make validate for its whole output (VALIDATE_OUTPUT=full):
+// the short stdout would leave ParseRedText and MainFixHints nothing to read.
+func TestShipsCheckGetsMakeValidatesWholeOutput(t *testing.T) {
+	f := mainFixFixture(t)
+	var out bytes.Buffer
+	o := f.opts(&out)
+	o.Now = time.Now
+	r := &runner{o: o, out: &out}
+	script := `echo "validate: output $VALIDATE_OUTPUT"; echo 'validate: PASS'`
+	if _, red, _ := r.check("check", []string{script}, git(t, f.wt, "rev-parse", "HEAD")); red != "" {
+		t.Fatalf("red = %q\n%s", red, out.String())
+	}
+	if !strings.Contains(out.String(), "validate: output full\n") {
+		t.Errorf("the check ran without VALIDATE_OUTPUT=full:\n%s", out.String())
+	}
+}
+
 func mkdirAll(root, dir string) error {
 	return os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755)
 }

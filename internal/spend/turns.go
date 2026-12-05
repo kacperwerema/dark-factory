@@ -26,7 +26,19 @@ import (
 //   - read: one Read call, or one cat/head/tail/nl/sed -n of one file;
 //   - red round: any other turn while one of the issue's checks is red
 //     (from a red result in its rounds to that check's next green);
+//   - edit: an Edit or Write call, or a shell patch (a python or cat
+//     heredoc, sed -i, gofmt -w, perl -pi);
+//   - run: go test/vet/build/run, make (not validate), gofmt;
+//   - git: a git call;
+//   - issue-cli read: an issue-cli call that only reads (show, checklist,
+//     memory, ref, codemap, affected, comments, …);
+//   - explore: Grep or Glob, or a shell search or listing (grep -r, ls,
+//     find, a read of several files, sed -n, wc, …);
+//   - text only: a turn with no tool call;
 //   - rest.
+//
+// A turn with several calls takes the first of its calls' causes in that
+// order (red round aside).
 //
 // Every turn re-reads the whole context, so a cause's Context is what its
 // turns read. A command's text is read only to pick the cause: it is never
@@ -38,11 +50,19 @@ const (
 	CauseValidate   = "validate"
 	CauseRead       = "read"
 	CauseRedRound   = "red_round"
+	CauseEdit       = "edit"
+	CauseRun        = "run"
+	CauseGit        = "git"
+	CauseIssueRead  = "issue_cli_read"
+	CauseExplore    = "explore"
+	CauseTextOnly   = "text_only"
 	CauseRest       = "rest"
 )
 
-// Causes are the causes in the order they are tried and shown.
-var Causes = []string{CauseTransition, CauseValidate, CauseRead, CauseRedRound, CauseRest}
+// Causes are the causes in the order they are tried and shown. Red round
+// takes any turn after read that falls in a red span.
+var Causes = []string{CauseTransition, CauseValidate, CauseRead, CauseRedRound,
+	CauseEdit, CauseRun, CauseGit, CauseIssueRead, CauseExplore, CauseTextOnly, CauseRest}
 
 // CauseCount is one cause's turns and the context they read.
 type CauseCount struct {
@@ -72,6 +92,12 @@ type IssueTurns struct {
 	// same session: a one-file read that could have gone with the one
 	// before it.
 	FollowOnReads int `json:"follow_on_reads"`
+	// FollowOnExplore are explore, git and issue-cli read turns of one
+	// call straight after another read-only turn of one call (read,
+	// explore, git, issue-cli read) of the same session; FollowOnExploreContext
+	// is what they read.
+	FollowOnExplore        int   `json:"follow_on_explore"`
+	FollowOnExploreContext int64 `json:"follow_on_explore_context_tokens"`
 	// FollowOnReadOnly are turns of one read-only call (ReadOnlyCall: a
 	// Read, Grep or Glob, or a shell call of greps, ls, sed -n, cat,
 	// read-only git or issue-cli) straight after another such turn of the
@@ -149,6 +175,8 @@ func LoadTurns(p *tracker.Project, issues []*tracker.Issue, slug string, since, 
 		rep.Total.RedRounds += it.RedRounds
 		rep.Total.DryRuns += it.DryRuns
 		rep.Total.FollowOnReads += it.FollowOnReads
+		rep.Total.FollowOnExplore += it.FollowOnExplore
+		rep.Total.FollowOnExploreContext += it.FollowOnExploreContext
 		rep.Total.FollowOnReadOnly += it.FollowOnReadOnly
 		rep.Total.FollowOnReadOnlyContext += it.FollowOnReadOnlyContext
 		for c, n := range it.By {
@@ -255,7 +283,7 @@ func issueTurns(is *tracker.Issue, files []string, since, until time.Time) Issue
 			}
 		}
 		fileWs := append(append([]window(nil), ws...), vws...)
-		prevRead, prevLook := false, false
+		prevRead, prevReadOnly, prevLook := false, false, false
 		for _, tn := range tr.turns {
 			if tn.id != "" && seen[tn.id] {
 				continue
@@ -269,6 +297,12 @@ func issueTurns(is *tracker.Issue, files []string, since, until time.Time) Issue
 				it.FollowOnReads++
 			}
 			prevRead = tn.cause == CauseRead
+			readOnly := tn.calls == 1 && readOnlyCause(tn.cause)
+			if readOnly && prevReadOnly && tn.cause != CauseRead {
+				it.FollowOnExplore++
+				it.FollowOnExploreContext += tn.context
+			}
+			prevReadOnly = readOnly
 			look := tn.calls == 1 && tn.looks
 			if look && prevLook {
 				it.FollowOnReadOnly++
@@ -277,7 +311,7 @@ func issueTurns(is *tracker.Issue, files []string, since, until time.Time) Issue
 			prevLook = look
 			it.DryRuns += tn.dryRuns
 			cause := tn.cause
-			if cause == CauseRest && inRed(fileWs, tn.at) {
+			if rank(cause) > rank(CauseRedRound) && inRed(fileWs, tn.at) {
 				cause = CauseRedRound
 			}
 			c := it.By[cause]
@@ -448,6 +482,9 @@ func scanTurns(path string) ([]turn, []verdict) {
 	out := make([]turn, 0, len(order))
 	for _, id := range order {
 		if tn := byID[id]; !tn.at.IsZero() {
+			if tn.calls == 0 {
+				tn.cause = CauseTextOnly
+			}
 			out = append(out, *tn)
 		}
 	}
@@ -518,12 +555,16 @@ var (
 	validateRe   = regexp.MustCompile(`\bmake\b[^;&|\n]*\bvalidate\b|\b(tail|cat|grep|head|rg|wc)\b[^;&|\n]*validate[^\s;&|]*\.(log|txt|out)\b`)
 )
 
-// toolCause is the cause of one tool call: Bash's by its command, Read a
-// read, anything else rest.
+// toolCause is the cause of one tool call: Bash's by its command, the
+// other tools by their name.
 func toolCause(name, command string) string {
 	switch name {
 	case "Read":
 		return CauseRead
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		return CauseEdit
+	case "Grep", "Glob", "LS":
+		return CauseExplore
 	case "Bash":
 	default:
 		return CauseRest
@@ -535,6 +576,68 @@ func toolCause(name, command string) string {
 		return CauseValidate
 	case singleFileRead(command):
 		return CauseRead
+	}
+	return shellCause(command)
+}
+
+// CauseLabel is how a cause shows in text.
+func CauseLabel(c string) string {
+	if c == CauseIssueRead {
+		return "issue-cli read"
+	}
+	return strings.ReplaceAll(c, "_", " ")
+}
+
+// readOnlyCause reports whether a cause's calls only read: a turn of one
+// of them straight after another could have gone with it.
+func readOnlyCause(c string) bool {
+	return c == CauseRead || c == CauseExplore || c == CauseGit || c == CauseIssueRead
+}
+
+var (
+	// shellLeadRe is what goes before the command proper: cd <dir> and
+	// mem-guard check chains, rtk (proxy), variable assignments.
+	shellLeadRe = regexp.MustCompile(`^(\s*(cd\s+[^;&|\n]+|mem-guard\s+check)\s*(&&|;)\s*)+`)
+	rtkRe       = regexp.MustCompile(`^rtk(\s+proxy)?\s+`)
+	assignRe    = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'[^']*'|\S*)\s+)+`)
+	patchRe     = regexp.MustCompile(`python3?(\s+-I)?\s+-\s*<<|\bcat\s+>>?\s*\S+\s*<<|\bsed\s+-i\b|\bgofmt\s+(-\S+\s+)*-w\b|\bperl\s+-p?i|\btee\s+(-a\s+)?\S+\s*<<|<<-?\s*'?"?EOF'?"?\s*>`)
+	issueCLIRe  = regexp.MustCompile(`^(\S*/)?issue-cli((\s+--?[A-Za-z][\w-]*(=\S+)?)(\s+[^-\s]\S*)?)*?\s+([a-z][a-z-]*)`)
+	runRe       = regexp.MustCompile(`^(go\s+(test|vet|build|run|generate|mod)\b|make\b|gofmt\b|/usr/bin/time\b|time\s+go\b)`)
+	gitRe       = regexp.MustCompile(`^(/usr/bin/)?git\b`)
+	exploreRe   = regexp.MustCompile(`^(/usr/bin/|/bin/)?(grep|rg|find|ls|tree|wc|which|pwd|stat|du|sed|cat|head|tail|nl|awk|jq|diff|sort|file|echo|printf|test|\[)(\s|$)`)
+)
+
+// issueReads are the issue-cli commands that only print.
+var issueReads = map[string]bool{
+	"show": true, "checklist": true, "memory": true, "ref": true, "codemap": true, "affected": true,
+	"comments": true, "decisions": true, "rounds": true, "ci": true, "list": true, "trace": true,
+	"process": true, "status": true, "search": true, "spend": true, "stats": true, "history": true,
+}
+
+// shellCause is a shell command's cause past transition, validate and
+// read, by its first command (after cd, mem-guard check, rtk and variable
+// assignments); a patch anywhere in it is an edit.
+func shellCause(command string) string {
+	s := strings.TrimSpace(command)
+	s = shellLeadRe.ReplaceAllString(s, "")
+	s = rtkRe.ReplaceAllString(s, "")
+	s = assignRe.ReplaceAllString(s, "")
+	if patchRe.MatchString(s) {
+		return CauseEdit
+	}
+	if m := issueCLIRe.FindStringSubmatch(s); m != nil {
+		if issueReads[m[len(m)-1]] {
+			return CauseIssueRead
+		}
+		return CauseRest
+	}
+	switch {
+	case runRe.MatchString(s):
+		return CauseRun
+	case gitRe.MatchString(s):
+		return CauseGit
+	case exploreRe.MatchString(s):
+		return CauseExplore
 	}
 	return CauseRest
 }

@@ -216,8 +216,8 @@ func TestCrateStoreSortsByScore(t *testing.T) {
 	}
 }
 
-// Proves: AC1, AC8, AC10 — the project root is the crate store; the classic
-// list stays at ?classic=1, and every hall page has the Issues tab.
+// Proves: AC1, AC8, AC10 — the project root is the crate store, with or
+// without ?classic=1, and every hall page has the Issues tab.
 func TestCrateStorePage(t *testing.T) {
 	proj, _ := setupTestProject(t)
 	withMockTmuxSessions(t, nil)
@@ -232,7 +232,6 @@ func TestCrateStorePage(t *testing.T) {
 		`<link rel="stylesheet" href="/static/workshop.css">`, `<title>Crate store · Dark Factory</title>`,
 		`aria-current="page" data-testid="hall.tab.issues">Issues</span>`, `href="/p/test-project/hall" data-testid="hall.tab.line"`,
 		`<h1 class="wb-h1 wb-h1--big" data-testid="wb.title">Crate store</h1>`,
-		`href="/p/test-project/?classic=1" data-testid="issues.classic">Classic view</a>`,
 		`<div class="wb-statbig-num">3</div><div class="wb-statbig-label">issues</div>`,
 		`data-testid="search.issues"`, `data-testid="filter.show_you">Waiting on you</a>`,
 		`data-testid="issues.shelf.in_progress"`, `<span>in progress · 1</span>`,
@@ -249,11 +248,11 @@ func TestCrateStorePage(t *testing.T) {
 	_, html = getBody(t, ts.URL+"/p/test-project/?system=Nope")
 	assertContains(t, html, `data-testid="issues.nomatch"`, `href="/p/test-project/" data-testid="issues.nomatch.clear"`, `of 3 shown`)
 
-	_, classic := getBody(t, ts.URL+"/p/test-project/?classic=1&system=Auth")
-	assertContains(t, classic, `data-testid="nav.sidebar"`, `data-testid="list.row.bug-in-login"`, `<input type="hidden" name="classic" value="1">`,
-		`href="/p/test-project/?classic=1" class="clear-btn"`)
-	if strings.Contains(classic, "list.row.add-dark-mode") {
-		t.Error("classic filter lost")
+	// An old link keeps its filter.
+	_, old := getBody(t, ts.URL+"/p/test-project/?classic=1&system=Auth")
+	assertContains(t, old, `data-testid="issues.crate.bug-in-login"`)
+	if strings.Contains(old, "issues.crate.add-dark-mode") {
+		t.Error("the filter of an old ?classic=1 link is lost")
 	}
 
 	for _, page := range []string{"/hall", "/decisions", "/systems", "/docs", "/retros", "/health", "/stats", "/updates"} {
@@ -264,17 +263,22 @@ func TestCrateStorePage(t *testing.T) {
 	}
 }
 
-// Proves: AC7 — New issue reaches the create form from the store and from
-// every classic page's sidebar.
+// New issue reaches the crate store's own form from the store, a classic
+// page's sidebar and an old ?classic=1 link, with no classic page involved.
 func TestCrateStoreNewIssueOpensCreateForm(t *testing.T) {
 	proj, _ := setupTestProject(t)
 	withMockTmuxSessions(t, nil)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	_, board := getBody(t, ts.URL+"/p/test-project/stats?classic=1")
-	assertContains(t, board, `href="/p/test-project/?classic=1&amp;new=1" class="btn btn-primary sidebar-create"`)
-	_, list := getBody(t, ts.URL+"/p/test-project/?classic=1&new=1")
-	assertContains(t, list, `id="create-modal"`, `params.get('new') === '1'`)
+	_, canvas := getBody(t, ts.URL+"/p/test-project/canvas")
+	assertContains(t, canvas, `href="/p/test-project/?new=1" class="btn btn-primary sidebar-create"`)
+	for _, path := range []string{"/?new=1", "/?classic=1&new=1"} {
+		_, store := getBody(t, ts.URL+"/p/test-project"+path)
+		assertContains(t, store, `data-testid="issues.page"`, `data-testid="issues.create"`, `data-post="/p/test-project/issues/create"`)
+		if strings.Contains(store, `id="create-modal"`) || strings.Contains(store, `data-testid="nav.sidebar"`) {
+			t.Errorf("%s: the classic list or its modal", path)
+		}
+	}
 }
 
 // Proves: AC3 — the store filters by status and version from its facets,

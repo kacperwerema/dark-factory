@@ -1,4 +1,4 @@
-.PHONY: build build-cli install hooks fmt-check merge-check leak-check codemap-check guard-check demo readme-shots clean validate test vet cover-cli catalog-check link-check playtest-check ux-test playtest playtest-report shot serve serve-stop security-check ported-checks linux-check
+.PHONY: build build-cli install hooks fmt-check merge-check leak-check codemap-check guard-check demo readme-shots page-metrics page-weight clean validate test vet cover-cli catalog-check link-check playtest-check ux-test playtest playtest-report shot serve serve-stop viewer-memory security-check ported-checks fuzz-smoke linux-check race
 
 # The build's version is `git describe`: the tag on a release or release
 # candidate (v0.54.0-rc.1), "<tag>-N-g<sha>" past one, "-dirty" with
@@ -117,6 +117,23 @@ test:
 	@: > $(CLI_COVER_PROFILE)
 	go run ./tools/test-shards $(addprefix -shard ,$(TEST_SHARD_PKGS)) -cache-list $(TEST_CACHE_LIST) -- $(TEST_FIRST) ./... $(if $(filter 0,$(TEST_CACHE)),-count=1) -coverpkg=$(CLI_COVER_PKG) -coverprofile=$(CLI_COVER_PROFILE) $(if $(filter 1,$(GUARD_SKIP)),-skip '^($(GUARD_TESTS))$$') $(if $(CI_RESULTS_DIR),-json | go run ./cmd/issue-cli ci gotest --out $(CI_RESULTS_DIR)/unit.json)
 
+# make race: go test -race over the packages that run goroutines of their
+# own, fresh (-count=1); local CI's slow tier runs it, never make validate
+# (docs/testing.md#race-tier). RACE_PKGS run whole, with cmd/playtest's
+# Chrome tests gated out; of cmd/playtest only its worker pool's tests run
+# (RACE_PLAYTEST_RUN, empty: none). TestRaceTargetFailsOnARace plants a race
+# in a scratch copy of this file and wants it red.
+RACE_PKGS ?= ./internal/viewer ./internal/tracker ./internal/ci ./internal/agentrun ./internal/memguard
+RACE_PLAYTEST_RUN ?= ^(TestUXWorkersFollowMemGuard|TestRunPoolRunsEveryItemOnce|TestFreePortNeverHandsOutAPortTwice)$$
+
+# Both runs go, so a race in the first doesn't hide one in the pool.
+race:
+	@rc=0; \
+	  echo "DF_PLAYTEST_E2E=0 go test -race -count=1 $(RACE_PKGS)"; \
+	  DF_PLAYTEST_E2E=0 go test -race -count=1 $(RACE_PKGS) || rc=1; \
+	  $(if $(RACE_PLAYTEST_RUN),echo "go test -race -count=1 -run '$(RACE_PLAYTEST_RUN)' ./cmd/playtest"; go test -race -count=1 -run '$(RACE_PLAYTEST_RUN)' ./cmd/playtest || rc=1;) \
+	  exit $$rc
+
 # The floor check. In validate with test among its steps (COVER_FROM_TEST=1)
 # it reads the profile the test step wrote, and a missing one is red; run
 # alone, it runs cmd/issue-cli's tests itself first.
@@ -187,9 +204,9 @@ codemap-check:
 # on their own, so a missing docs line shows in seconds; each failing one gets
 # its rule from docs/testing.md's Guard tests table, and the commit-msg hook
 # names this step at a branch's first commit touching cmd/ or internal/.
-# TestGuardCheckListsEveryGuardTest keeps the list whole: a TestEvery*,
-# Test*ListedInDocs or TestDocNumbers* test missing from it, or a listed name
-# no package has, fails. In validate with test among its steps they run here
+# TestGuardCheckListsEveryGuardTest keeps the list whole: a test that walks the
+# repo, or a TestEvery*, Test*ListedInDocs or TestDocNumbers* test, missing from
+# it, or a listed name no package has, fails. In validate with test among its steps they run here
 # only: test skips them (GUARD_SKIP=1: -skip on GUARD_TESTS) and guard-check
 # writes their share of cmd/issue-cli's coverage to GUARD_COVER_PROFILE, which
 # cover-cli adds to the suite's (TestValidateRunsTheGuardTestsOnce).
@@ -234,20 +251,62 @@ VALIDATE_FLAGS = $(if $(filter test,$(VALIDATE_STEPS)),COVER_FROM_TEST=1 $(if $(
 # root that grows reruns internal/viewer, whose tests walk the repo) and no
 # leak or catalog scan reads it. The main checkout has none; VALIDATE_LOG=
 # turns it off, VALIDATE_LOG=<file> names another. When stdout already is that
-# file (make validate > <log>) nothing is teed. The exit code and the last
+# file (make validate > <log>) nothing is teed. Fd 3, which that check reads, is
+# closed before any step: what a test leaves running would hold make's stdout
+# on it (TestValidateStepsDontInheritItsStdoutOnFd3). The exit code and the last
 # line stay the verdict either way (TestValidateWritesItsLogIntoTheWorktreesGitDir).
+# A PASS of the whole step list is remembered per commit: one line, `<sha>
+# <UTC time> <seconds>s`, appended to ship/validated in the checkout's own git
+# dir, so issue-cli ship needn't run the same check again on that commit
+# (ship.ValidatedAt). Nothing is recorded when the steps or any other make
+# variable (VALIDATE_LOG aside) were set by hand, when the tree had edits or
+# untracked files at the start or the end, or when HEAD moved meanwhile
+# (TestValidateRecordsItsPassPerCommit).
+VALIDATE_RECORDS = $(if $(filter file,$(origin VALIDATE_STEPS)),$(if $(filter-out VALIDATE_LOG=% VALIDATE_OUTPUT=% VALIDATE_FULL_LOG=%,$(MAKEOVERRIDES)),,1))
 ifeq ($(origin VALIDATE_LOG),undefined)
 VALIDATE_LOG = $(if $(wildcard .git/HEAD),,$(if $(wildcard .git),$(shell git rev-parse --path-format=absolute --git-path validate.log 2>/dev/null)))
 endif
+
+# What stdout shows. full: every step's whole output, as described above.
+# short, the default unless CI is set (local CI's runner and GitHub Actions
+# set it; issue-cli ship sets VALIDATE_OUTPUT=full, since it, local CI's
+# ParseSteps and testresults.ParseRedText read the whole output): the whole
+# output goes to VALIDATE_FULL_LOG instead, and stdout keeps only
+# `validate: full log <path>`, the `red so far` and `main has` lines, the
+# total and the verdict; on FAIL, before the total, each red step's first
+# VALIDATE_EXCERPT_LINES lines that aren't noise (from its first failing line,
+# VALIDATE_EXCERPT_START, when it has one; go test's ok and no-test
+# lines, passing tests, the go and make command lines, make's warnings, blank
+# lines) under
+# `validate: <step> red, its first lines (all of it: <path>):`, each
+# indented two spaces. A PASS is three lines, so a worker reading a validate
+# log reads the verdict, not the suite
+# (TestValidateShortOutputKeepsTheVerdictAndTheRedLines). VALIDATE_LOG, when
+# it tees, holds what stdout shows. VALIDATE_FULL_LOG defaults, in a linked
+# worktree, to validate-full.log beside validate.log in the worktree's own
+# git dir, elsewhere to a new file under TMPDIR that is kept.
+VALIDATE_OUTPUT ?= $(if $(CI),full,short)
+ifeq ($(origin VALIDATE_FULL_LOG),undefined)
+VALIDATE_FULL_LOG = $(if $(wildcard .git/HEAD),,$(if $(wildcard .git),$(shell git rev-parse --path-format=absolute --git-path validate-full.log 2>/dev/null)))
+endif
+VALIDATE_EXCERPT_LINES ?= 20
+# A step whose output has a failing test, a FAIL line or a panic starts its
+# excerpt there, past the passing packages' log lines.
+VALIDATE_EXCERPT_START = ^([[:space:]]*--- FAIL|FAIL|panic: )
+VALIDATE_EXCERPT_NOISE = ^((ok|\?)[[:space:]]|PASS$$|=== |[[:space:]]*--- (PASS|SKIP)|go (run|test) |make(\[[0-9]+\])?: |[^ ]*:[0-9]+: warning: (overriding|ignoring old) commands|[[:space:]]*$$)
+VALIDATE_SHORT_AWK = /^validate: / { ex = ($$0 ~ / red, its first lines /); if ($$0 ~ /^validate: [^ ]+ [0-9]+s$$/ && $$0 !~ /^validate: total /) next; print; fflush(); next } ex { print; fflush() }
 
 validate:
 	@tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/validate.XXXXXX") || exit 1; \
 	trap '[ -n "$$tmp" ] && rm -rf "$$tmp"' EXIT; : > "$$tmp/red"; echo 1 > "$$tmp/rc"; \
 	red() { echo "$$1" >> "$$tmp/red"; echo "validate: red so far: $$(paste -sd , "$$tmp/red" | sed 's/,/, /g')"; }; \
 	took() { echo "validate: $$1 $$(( $$(date +%s) - $$2 ))s"; }; \
-	step() { st=$$(date +%s); $(MAKE) --no-print-directory "$$1" $(VALIDATE_FLAGS); rc=$$?; took "$$1" "$$st"; return $$rc; }; \
+	step() { st=$$(date +%s); { $(MAKE) --no-print-directory "$$1" $(VALIDATE_FLAGS); echo $$? > "$$tmp/$$1.rc"; } 2>&1 | tee "$$tmp/$$1.log"; took "$$1" "$$st"; return "$$(cat "$$tmp/$$1.rc")"; }; \
+	excerpt() { echo "validate: $$1 red, its first lines (all of it: $$full):"; \
+	  at=$$(grep -n -m 1 -E '$(VALIDATE_EXCERPT_START)' "$$tmp/$$1.log" 2>/dev/null | cut -d: -f1); \
+	  tail -n +"$${at:-1}" "$$tmp/$$1.log" 2>/dev/null | grep -v -E '$(VALIDATE_EXCERPT_NOISE)' | head -n $(VALIDATE_EXCERPT_LINES) | sed 's/^/  /'; }; \
 	run() { \
-	t0=$$(date +%s); \
+	t0=$$(date +%s); sha0=$$(git rev-parse -q --verify HEAD 2>/dev/null); dirty0=$$(git status --porcelain 2>&1); \
 	before=""; after=""; suite=""; ran=""; \
 	for s in $(VALIDATE_STEPS); do \
 	  ran=1; \
@@ -269,16 +328,27 @@ validate:
 	  wait $$cheap; \
 	  for s in $$after; do step "$$s" || red "$$s"; done; \
 	fi; \
-	took total "$$t0"; failed=""; \
-	for s in $(VALIDATE_STEPS); do grep -qxF "$$s" "$$tmp/red" && failed="$${failed:+$$failed, }$$s"; done; \
+	failed=""; for s in $(VALIDATE_STEPS); do grep -qxF "$$s" "$$tmp/red" && failed="$${failed:+$$failed, }$$s"; done; \
+	if [ -n "$$failed" ] && [ '$(VALIDATE_OUTPUT)' != full ]; then for s in $(VALIDATE_STEPS); do grep -qxF "$$s" "$$tmp/red" && excerpt "$$s"; done; fi; \
+	took total "$$t0"; \
 	if [ -n "$$failed" ]; then echo "validate: FAIL ($$failed)"; return; fi; \
+	if [ -n '$(VALIDATE_RECORDS)' ] && [ -n "$$sha0" ] && [ -z "$$dirty0" ] && [ -z "$$(git status --porcelain 2>&1)" ] \
+	  && [ "$$(git rev-parse -q --verify HEAD 2>/dev/null)" = "$$sha0" ] && rec=$$(git rev-parse --git-path ship/validated 2>/dev/null); then \
+	  { mkdir -p "$${rec%/*}" && echo "$$sha0 $$(date -u +%Y-%m-%dT%H:%M:%SZ) $$(( $$(date +%s) - t0 ))s" >> "$$rec"; } 2>/dev/null || true; \
+	fi; \
 	echo 0 > "$$tmp/rc"; echo "validate: PASS"; \
 	}; \
 	log='$(VALIDATE_LOG)'; exec 3>&1; \
 	inode() { ls -iL "$$1" 2>/dev/null | awk '{ print $$1 }'; }; \
-	if [ -n "$$log" ] && { [ ! -e "$$log" ] || [ "$$(inode /dev/fd/3)" != "$$(inode "$$log")" ]; }; then \
-	  { echo "validate: log $$log"; run; } 2>&1 | tee "$$log"; \
-	else run; fi; \
+	tee=""; if [ -n "$$log" ] && { [ ! -e "$$log" ] || [ "$$(inode /dev/fd/3)" != "$$(inode "$$log")" ]; }; then tee=1; fi; \
+	exec 3>&-; full='$(VALIDATE_FULL_LOG)'; \
+	if [ '$(VALIDATE_OUTPUT)' = full ]; then out() { run; }; else \
+	  if [ -z "$$full" ]; then full=$$(mktemp "$${TMPDIR:-/tmp}/validate-full.XXXXXX") || exit 1; fi; \
+	  out() { echo "validate: full log $$full"; run 2>&1 | tee "$$full" | awk '$(VALIDATE_SHORT_AWK)'; }; \
+	fi; \
+	if [ -n "$$tee" ]; then \
+	  { echo "validate: log $$log"; out; } 2>&1 | tee "$$log"; \
+	else out; fi; \
 	exit "$$(cat "$$tmp/rc")"
 
 # The ported guided check scripts (internal/checks/testdata/ported) as
@@ -286,6 +356,30 @@ validate:
 # internal/checks/lib.sh). ONLY=<name> runs one of them.
 ported-checks:
 	@LIB='$(LIB)' ONLY='$(ONLY)' scripts/ported-checks.sh
+
+# The fuzz targets (docs/testing.md#fuzz-targets): each FUZZ_TARGETS entry,
+# <package>:<Fuzz name>, fuzzed for FUZZTIME (10 s) on FUZZ_PARALLEL workers.
+# Their committed seeds (testdata/fuzz/<name>/) already run in plain go test
+# and make validate; this explores past them, on local CI's slow tier. A
+# failing input is written under the package's testdata/fuzz/<name>/: commit
+# it with the fix, or file the bug and keep it out. Every target runs; the
+# last line is `fuzz-smoke: PASS` or `fuzz-smoke: FAIL (<names>)`.
+# TestEveryFuzzTargetIsInFuzzSmoke keeps the list whole.
+FUZZ_TARGETS := \
+	./internal/tracker:FuzzParseIssue \
+	./internal/tracker:FuzzParseDecisionLines \
+	./internal/tracker:FuzzParseChecklist \
+	./internal/tracker:FuzzLoadWorkflow
+FUZZTIME ?= 10s
+FUZZ_PARALLEL ?= 2
+fuzz-smoke:
+	@failed=""; for t in $(FUZZ_TARGETS); do \
+	  pkg=$${t%%:*}; name=$${t#*:}; \
+	  echo "fuzz-smoke: $$name ($$pkg, $(FUZZTIME))"; \
+	  go test $$pkg -run '^$$' -fuzz "^$$name\$$" -fuzztime $(FUZZTIME) -parallel $(FUZZ_PARALLEL) || failed="$$failed $$name"; \
+	done; \
+	if [ -n "$$failed" ]; then echo "fuzz-smoke: FAIL ($${failed# })"; exit 1; fi; \
+	echo "fuzz-smoke: PASS"
 
 # The public CI's steps (.github/workflows/ci.yml) in an ubuntu:24.04 container:
 # apt tmux, shellcheck and curl, Go through GOTOOLCHAIN, a non-root user,
@@ -308,7 +402,7 @@ security-check:
 # Playtest sessions (playtest/sessions/*.yaml): an issue's manual checks run
 # against a throwaway scenario board in Chrome. See docs/patterns/playtest/.
 #   make playtest-check                       validate every session (no browser)
-#   make ux-test [ISSUE=slug] [S=session] [STEP=TP2,TP3] [REPEAT=2] [JOBS=3]
+#   make ux-test [ISSUE=slug] [S=session] [STEP=TP2,TP3] [REPEAT=2] [JOBS=3] [FRESH=1]
 #                                             machine checks, headless, desktop + phone
 #   make ux-test ALL=1                        every session, whatever the branch
 #                                             (JOBS=n sessions side by side, default 3;
@@ -322,6 +416,15 @@ security-check:
 #                                             URL=/p/… shoots the board make serve
 #                                             runs, BASE= its before board too
 #                                             (OUT and OUT.base), HTML=1 saves both DOMs
+#   make page-metrics URL=… [W=390] [H=844] [ROUNDS=5] [BASE=ref] [SCENARIO=name]
+#                                             one page's bytes, DOM node count and
+#                                             load time in the runner's Chrome, best
+#                                             and median of ROUNDS cache-less loads
+#                                             against a blank baseline, with the
+#                                             machine's load beside them, and the
+#                                             largest response; URL= and BASE= as
+#                                             for make shot
+#   make page-weight URL=…                    the same as make page-metrics
 #   make serve SCENARIO=name [BASE=main] [PORT=n] [DIR=dir]
 #                                             a scenario board left running, isolated
 #                                             (own HOME/XDG, never the shared
@@ -341,7 +444,7 @@ playtest-check:
 	@$(PLAYTEST) check
 
 ux-test:
-	@$(PLAYTEST) ux-test $(PLAYTEST_SEL) $(if $(STEP),-step $(STEP)) $(if $(REPEAT),-repeat $(REPEAT)) $(if $(JOBS),-jobs $(JOBS))
+	@$(PLAYTEST) ux-test $(PLAYTEST_SEL) $(if $(STEP),-step $(STEP)) $(if $(REPEAT),-repeat $(REPEAT)) $(if $(JOBS),-jobs $(JOBS)) $(if $(FRESH),-fresh)
 
 playtest:
 	@$(PLAYTEST) playtest $(PLAYTEST_SEL)
@@ -352,8 +455,17 @@ playtest-report:
 shot:
 	@$(PLAYTEST) shot -url '$(URL)' $(if $(W),-w $(W)) $(if $(H),-h $(H)) $(if $(FULL),-full) $(if $(SCROLL),-scroll '$(SCROLL)') $(if $(OUT),-out $(OUT)) $(if $(BASE),-ref '$(BASE)') $(if $(HTML),-html) $(if $(SCENARIO),-scenario '$(SCENARIO)')
 
+page-metrics page-weight:
+	@$(PLAYTEST) page-metrics -url '$(URL)' $(if $(W),-w $(W)) $(if $(H),-h $(H)) $(if $(ROUNDS),-rounds $(ROUNDS)) $(if $(BASE),-ref '$(BASE)') $(if $(SCENARIO),-scenario '$(SCENARIO)')
+
 serve:
 	@$(PLAYTEST) serve -scenario '$(SCENARIO)' $(if $(BASE),-ref '$(BASE)') $(if $(filter command line,$(origin PORT)),-port $(PORT)) $(if $(DIR),-dir '$(DIR)')
 
 serve-stop:
 	@$(PLAYTEST) stop $(if $(SCENARIO),-scenario '$(SCENARIO)')
+
+# A sandbox viewer's memory: replay, sample, dump, walk
+# (docs/testing.md#measuring-viewer-memory). Never in validate: a replay
+# runs for hours.
+viewer-memory:
+	@go run ./cmd/viewer-memory $(ARGS)

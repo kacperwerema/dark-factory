@@ -20,6 +20,7 @@
 #   step <id> <title> [--box <ids>] [--what <text>] [--why <text>] [--look <text>]
 #        [--expect <text>] [--touches-real <what it creates>]
 #       Opens a step; the previous one closes (its verdict, then Enter to go on).
+#       An unknown option, or one missing its value (--box at the end), exits 2.
 #       --box names the checkboxes the step proves (comma or space separated,
 #       repeatable); without it the box is the step id. A box passes only when
 #       every step naming it passed. The same id twice adds a second part to
@@ -28,16 +29,33 @@
 #       (their tmux session, their config): it lists what it creates and runs
 #       only on an explicit y. step returns 1 when the step is skipped, so wrap
 #       such a step's own commands:  if step MV9 … --touches-real "…"; then …; fi
+#       A step must prove something: one that closes with no expect,
+#       eventually, ask or skip (only run or show) fails ("step proves
+#       nothing"). step clears $out and $code: a step reads its own run.
 #   run <cmd…>          show the command, run it, show its output and exit code;
-#                       sets $out (stdout+stderr) and $code
+#                       sets $out (stdout+stderr) and $code and returns the
+#                       code (so $? after run is it). run with no command (an
+#                       empty "$cmd") fails the step ("run needs a command")
 #   expect <cond> <meaning>
 #                       a machine check: eval's <cond>, ✓ or ✗; a ✗ fails the step.
 #                       $? in <cond> is the exit code of the command before
-#                       expect (wait_for_url …; expect '[ $? = 0 ]' …)
+#                       expect (wait_for_url …; or run …; expect '[ $? = 0 ]' …). <cond>
+#                       runs in a subshell: an exit in it is its verdict
+#                       (exit 0 passes), and a variable it sets stays in it.
+#                       It runs under pipefail (false | cat fails; prefer
+#                       grep -q x <<< "$out" to a pipe into grep -q). An
+#                       empty <cond> fails ("expect needs a condition"); a
+#                       failure with no step open fails the run in summary.
+#                       So does a <cond> that passes without checking: an
+#                       unquoted $out or $code in a [ ] test ([ -n $out ] is
+#                       [ -n ], true, on an empty $out: write [ -n "$out" ] or
+#                       [[ -n $out ]]; [ $code = 0 ] stays fine) and
+#                       ! is_worker (write is_not_worker)
 #   ask <question>      the owner's y/n (q stops); a n fails the step. In a
 #                       machine run the step is marked "needs your eyes".
 #   eventually <cond> <meaning> [seconds]
-#                       expect, retried every 0.2 s for up to [seconds] (default 10)
+#                       expect, retried every 0.2 s for up to [seconds] (default 10;
+#                       0.5 works, rounded up to 0.2 s tries; a non-number fails the step)
 #   skip <why>          skips the rest of the step (run/expect/ask do nothing)
 #   step_active         true while a step is open and not skipped: guard a step's
 #                       own commands with it (if step_active; then …; fi)
@@ -49,7 +67,7 @@
 #                       the sandbox; prints that path and sets $kept
 #   show <file>         keeps the file, then opens the copy in the desktop viewer
 #                       (xdg-open, or open on macOS) in an owner run, else prints
-#                       its path
+#                       its path; a file that isn't there fails the step
 #   pause               Enter to go on, q stops (interactive runs only)
 #   summary [--all <boxes>] [--then <text>]
 #                       one line per step, the boxes that passed, a run record
@@ -58,10 +76,19 @@
 #                       failures as `checks:`. --all passes its boxes (comma or
 #                       space separated, repeatable) only when every step
 #                       passed; --then is the owner's closing line when
-#                       nothing failed. Returns 0 when nothing failed.
+#                       nothing failed. Returns 0 when nothing failed; a
+#                       summary with no steps fails ("no steps ran"). The
+#                       record ends with result: pass or fail, the verdict
+#                       the human-testing gate reads. A script that opened a
+#                       step and ends without a summary after it (or exits
+#                       before it) fails, with a failing record, and an exit
+#                       0 after a failing summary still exits 1.
 #
 # Cleanup and sandboxes
-#   on_exit <cmd…>      runs on exit, q, Ctrl-C or a kill; last registered runs first
+#   on_exit <cmd…>      runs on exit, q, Ctrl-C or a kill; last registered runs first.
+#                       A script's own trap '<cmd>' EXIT runs too, in a subshell
+#                       before these: an exit in it can't change the run's exit
+#                       code or skip the cleanups (trap - EXIT drops it)
 #   sandbox_dir [var]   a fresh temp folder outside any .worktrees/, removed on
 #                       exit; its resolved path (no //, symlinks resolved) goes
 #                       in $var (default SANDBOX). The first one exports
@@ -160,7 +187,12 @@
 #                       Owner-only commands pass only on a marked sandbox
 #                       (sandbox_project); never strip those variables.
 #   is_worker           0 when issue-cli's worker guard takes this shell for a
-#                       worker, 1 when not, 2 when issue-cli couldn't answer.
+#                       worker, 1 when not, 2 when issue-cli couldn't answer
+#                       (it says so on stderr). Never ! is_worker: it is true
+#                       on the 2 too, so a broken issue-cli reads as "not a
+#                       worker"; expect refuses it.
+#   is_not_worker       0 only when issue-cli says this shell is not a worker,
+#                       1 for a worker, 2 when it couldn't answer.
 #                       It asks issue-cli lead whoami (the guard's own test:
 #                       ISSUE_VIEWER_ISSUE_SLUG, the tmux name, a folder under
 #                       .worktrees/; AGENT_NAME isn't one), with the sandbox's
@@ -171,9 +203,13 @@
 #                       starts <cmd> in the background (through clean_shell if
 #                       named), its pid in $var, killed on exit
 #   free_port [var]     a free local TCP port in $var (default PORT)
-#   wait_for_url <url> [seconds]
-#                       true once <url> answers (default 60 s: a freshly
-#                       built viewer can take over 10 s to start on a loaded Mac)
+#   wait_for_url [--any-status] <url> [seconds]
+#                       true once <url> answers with an HTTP status below 400
+#                       (--any-status: any status, for a page that answers
+#                       404 on purpose); seconds as eventually's (0.5 is fine,
+#                       default 60 s: a freshly built viewer can take over
+#                       10 s to start on a loaded Mac); 1 on a timeout (it
+#                       names the last status on stderr), 2 on a bad argument
 #
 # Shared stand-ins (each needs sandbox_project, the box private_tmux)
 #   stand_in_viewer     a stand-in viewer: python3's http.server on a free port
@@ -222,6 +258,9 @@
 #   - shellcheck can't see that sandbox_dir assigns its variable: declare it
 #     first (build=; sandbox_dir build).
 #   - Don't set -e: a failed check belongs to its step, it doesn't stop the script.
+#   - step, expect, eventually, ask, skip, step_end and summary run in the
+#     script's own shell only: in cmd | while …, ( ) or $( ) they exit 2 and
+#     the run fails (exit 2). Loop with while read -r x; do …; done < <(cmd).
 #   - A viewer writes viewer.json under XDG_STATE_HOME: run sandbox viewers
 #     after sandbox_dir or sandbox_project (which move it into the sandbox;
 #     the project's own state when there is one). Without them a
@@ -240,7 +279,7 @@
 # eyes", --touches-real steps are skipped, and nothing is ticked.
 # NO_COLOR, or stdout not a terminal, turns colour off.
 
-CHECKS_LIB_VERSION=4
+CHECKS_LIB_VERSION=10
 
 if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
 	echo "guided checks need bash 4 or newer (this is bash ${BASH_VERSION:-unknown}): brew install bash, then run the script with issue-cli check-script <slug>, which finds it" >&2

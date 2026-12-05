@@ -54,6 +54,11 @@ type Context struct {
 	// FlagSet instead of parsing — used to enumerate a command's flags
 	// without running it.
 	introspect bool
+	// parseOnly makes parseFlags, parseFlagsArgs and parsePositionals abort
+	// the command once its real args parsed, before any work: the args the
+	// parser refuses come back as Run's error. Set only by tests, which check
+	// written-down commands with it (workflow_commands_test.go).
+	parseOnly bool
 
 	// sandbox is the sandbox verdict, computed once (sandbox_pass.go);
 	// sandboxPassed / sandboxRefused say the worker guard passed a verb on
@@ -65,6 +70,20 @@ type Context struct {
 	// red names what a check found red, for the clilog record (Record.Red):
 	// catalog-check sets the ids of the entries and templates it asks about.
 	red []string
+
+	// refusedRule is the id of the rule a command's own refusal stands for
+	// (ship/changelog, check/owner_box, …), for the clilog record
+	// (Record.Rule); a workflow rule's refusal carries its id in the error
+	// instead (tracker.RefusingRule).
+	refusedRule string
+}
+
+// refuse records rule as the call's refusing rule and returns err.
+func (c *Context) refuse(rule string, err error) error {
+	if err != nil && c.refusedRule == "" {
+		c.refusedRule = rule
+	}
+	return err
 }
 
 func (c *Context) now() time.Time {
@@ -93,6 +112,9 @@ type Command struct {
 	// FlagSet (e.g. transition's repeatable --field), so telemetry and the
 	// never-used report still see them.
 	ExtraFlags []string
+	// LateProject lets the global --project come after the command too
+	// (splitGlobalAndCommand moves it in front).
+	LateProject bool
 }
 
 // stdinIsTTY reports whether stdin is connected to a terminal, defined here
@@ -140,7 +162,7 @@ func newFlagSet(name string, ctx *Context) *flag.FlagSet {
 // and, in introspection mode, aborts the command before any work by
 // panicking with the fully defined FlagSet — see introspectFlags.
 func parseFlags(ctx *Context, fs *flag.FlagSet, args []string) error {
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseArgs(ctx, fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
@@ -150,6 +172,7 @@ func parseFlags(ctx *Context, fs *flag.FlagSet, args []string) error {
 		}
 		return err
 	}
+	ctx.parsed(fs)
 	return nil
 }
 
@@ -209,8 +232,65 @@ func unexpectedArgError(fs *flag.FlagSet, arg string) *usageError {
 }
 
 // parseFlagsArgs is parseFlags for commands that read positionals from
-// fs.Args(): flags still parse anywhere, positionals are left to the caller.
-func parseFlagsArgs(ctx *Context, fs *flag.FlagSet, args []string) error {
+// fs.Args(): flags still parse anywhere. counts check how many positionals
+// there are (maxArgs, minArgs, exactArgs, rangeArgs, or a func that reads a
+// flag): they run inside the parse, so a parseOnly call sees them, and a check
+// by hand after it would not be (TestPositionalCountsAreCheckedInTheParse).
+func parseFlagsArgs(ctx *Context, fs *flag.FlagSet, args []string, counts ...argCount) error {
+	if err := parseArgs(ctx, fs, args); err != nil {
+		return err
+	}
+	for _, check := range counts {
+		if err := check(fs); err != nil {
+			return err
+		}
+	}
+	ctx.parsed(fs)
+	return nil
+}
+
+// argCount refuses a parsed command's positionals, by how many there are.
+type argCount func(fs *flag.FlagSet) error
+
+// rangeArgs refuses fewer positionals than min or more than max (max < 0: no
+// limit) with the command's own error.
+func rangeArgs(min, max int, refusal error) argCount {
+	return func(fs *flag.FlagSet) error {
+		if n := fs.NArg(); n < min || max >= 0 && n > max {
+			return refusal
+		}
+		return nil
+	}
+}
+
+func exactArgs(n int, refusal error) argCount { return rangeArgs(n, n, refusal) }
+
+func minArgs(n int, refusal error) argCount { return rangeArgs(n, -1, refusal) }
+
+// maxArgs refuses more than n positionals, with refusal when the command has
+// its own words for it, else as an unexpected argument.
+func maxArgs(n int, refusal ...error) argCount {
+	return func(fs *flag.FlagSet) error {
+		switch {
+		case fs.NArg() <= n:
+			return nil
+		case len(refusal) > 0:
+			return refusal[0]
+		}
+		return unexpectedArgError(fs, fs.Arg(n))
+	}
+}
+
+// parsed ends a parseOnly call: the args parsed, so the command stops here.
+func (c *Context) parsed(fs *flag.FlagSet) {
+	if c.parseOnly {
+		panic(introspectedFlags{fs})
+	}
+}
+
+// parseArgs is the parse itself, shared by parseFlags, parseFlagsArgs and
+// parsePositionals, which check the positionals each its own way.
+func parseArgs(ctx *Context, fs *flag.FlagSet, args []string) error {
 	if ctx.introspect {
 		panic(introspectedFlags{fs})
 	}
@@ -240,12 +320,15 @@ func parseFlagsArgs(ctx *Context, fs *flag.FlagSet, args []string) error {
 // error (max < 0: no limit).
 func parsePositionals(ctx *Context, name string, args []string, max int) ([]string, error) {
 	fs := newFlagSet(name, ctx)
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseArgs(ctx, fs, args); err != nil {
 		return nil, err
 	}
-	if max >= 0 && fs.NArg() > max {
-		return nil, unexpectedArgError(fs, fs.Arg(max))
+	if max >= 0 {
+		if err := maxArgs(max)(fs); err != nil {
+			return nil, err
+		}
 	}
+	ctx.parsed(fs)
 	return fs.Args(), nil
 }
 
@@ -316,7 +399,7 @@ func refuseFlagWord(fs *flag.FlagSet, args []string) error {
 			continue
 		}
 		flagName := m[1] + m[2]
-		return &usageError{msg: fmt.Sprintf("%s and the words after it came as one word for '%s': quote only its value, or put -- before text that really starts with %s%s", flagName, fs.Name(), flagName, helpHint(fs))}
+		return &usageError{msg: fmt.Sprintf("%s and the words after it came as one word for '%s': quote only its value, or put -- before text that really starts with %s%s", flagName, fs.Name(), flagName, helpHint(fs)), parse: true}
 	}
 	return nil
 }
@@ -360,6 +443,10 @@ type usageError struct {
 	msg  string
 	flag string
 	err  error
+	// parse marks a flag that did not parse (no value, a bad value, a flag
+	// and its value given as one word): telemetry counts it as flag_parse.
+	// Any other usageError is a command's own usage refusal (usage).
+	parse bool
 }
 
 func (e *usageError) Error() string { return e.msg }
@@ -389,7 +476,7 @@ func newFlagUsageError(fs *flag.FlagSet, err error) *usageError {
 	// stdlib wording but name the flag with two dashes.
 	msg = strings.Replace(msg, "flag -", "flag --", 1)
 	msg = strings.Replace(msg, "argument: -", "argument: --", 1)
-	return &usageError{msg: msg + helpHint(fs), err: err}
+	return &usageError{msg: msg + helpHint(fs), err: err, parse: true}
 }
 
 // validFlags lists fs's flags as "--a --b", or "(none)".

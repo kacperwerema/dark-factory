@@ -51,6 +51,7 @@ type shaScan struct {
 	Issues       map[string]*tracker.Issue
 	Slugs        []string
 	Stale        map[string][]staleSHA
+	Named        map[string][]string // commit → the issues naming it, stale or not
 }
 
 // checkSHAs flags a commit ref in a done issue's ## Implementation that is
@@ -71,7 +72,7 @@ func checkSHAs(env *Env) []Finding {
 		findings = append(findings, Finding{
 			Where:   s,
 			Message: fmt.Sprintf("## Implementation names %s, not on %s: a commit from before an amend or rebase, so the issue points at code that never landed", strings.Join(bad, ", "), scan.Branch),
-			Fix:     fmt.Sprintf("issue-cli health lint --check shas --fix swaps each one with a single landed commit of the same subject; by hand: replace it with the landed SHA (git log --oneline %s --grep %s) in ## Implementation", scan.Branch, shell.Quote(s)),
+			Fix:     fmt.Sprintf("issue-cli health lint --check shas --fix swaps each one with a single landed commit of the same subject or patch; by hand: replace it with the landed SHA (git log --oneline %s --grep %s) in ## Implementation", scan.Branch, shell.Quote(s)),
 		})
 	}
 	return findings
@@ -171,8 +172,11 @@ func staleSHAs(env *Env) *shaScan {
 		}
 	}
 
-	scan := &shaScan{Root: root, Branch: branch, Issues: byslug, Stale: map[string][]staleSHA{}}
+	scan := &shaScan{Root: root, Branch: branch, Issues: byslug, Stale: map[string][]staleSHA{}, Named: map[string][]string{}}
 	for _, r := range names {
+		if full[r] != "" {
+			scan.Named[full[r]] = append(scan.Named[full[r]], refs[r]...)
+		}
 		if full[r] == "" || !offMain[full[r]] {
 			continue
 		}

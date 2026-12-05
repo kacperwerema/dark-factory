@@ -75,9 +75,14 @@ func MB(b int64) string {
 // GoCache trims Go's build cache at dir to capBytes: when the entries sum
 // to more, the oldest go (by mtime: Go refreshes an entry's mtime when a
 // build uses it, and its own trim reads the same) until the rest is at or
-// under the cap. Only files in the cache's two-hex-character entry folders
-// count and go; README, trim.txt and the folders stay. Under the cap
-// nothing goes. dry reports without deleting.
+// under the cap. Only entries in the cache's two-hex-character entry
+// folders count and go; README, trim.txt, fuzz/ and the folders stay. An
+// entry is a file, or a <hash>-d folder: Go 1.24+ caches a linked binary
+// (go run, go test) as a folder holding it, refreshes the folder's mtime on
+// use and trims it whole (cmd/go/internal/cache trimSubdir); it counts as
+// one entry, its files' bytes at the folder's mtime, and goes whole. On
+// 2026-12-01 they held 12 GB of a 55 GB cache this area didn't count.
+// Under the cap nothing goes. dry reports without deleting.
 func GoCache(dir string, capBytes int64, dry bool) Area {
 	a := Area{Name: CacheArea}
 	if dir == "" {
@@ -102,14 +107,20 @@ func GoCache(dir string, capBytes int64, dry bool) Area {
 			sub := filepath.Join(dir, s.Name())
 			files, _ := os.ReadDir(sub)
 			for _, f := range files {
-				if f.IsDir() {
-					continue
-				}
 				info, err := f.Info()
 				if err != nil {
 					continue
 				}
-				visit(filepath.Join(sub, f.Name()), info.Size(), info.ModTime().Unix()/3600)
+				path, size := filepath.Join(sub, f.Name()), info.Size()
+				if f.IsDir() {
+					if !strings.HasSuffix(f.Name(), "-d") {
+						continue
+					}
+					size = binaryBytes(path)
+				} else if !info.Mode().IsRegular() {
+					continue
+				}
+				visit(path, size, info.ModTime().Unix()/3600)
 			}
 		}
 	}
@@ -142,7 +153,7 @@ func GoCache(dir string, capBytes int64, dry bool) Area {
 			return
 		}
 		if !dry {
-			if err := os.Remove(path); err != nil {
+			if err := os.RemoveAll(path); err != nil {
 				return
 			}
 		}
@@ -151,6 +162,19 @@ func GoCache(dir string, capBytes int64, dry bool) Area {
 	})
 	a.Note = fmt.Sprintf("%s → %s, cap %s", MB(total), MB(total-a.FreedBytes), MB(capBytes))
 	return a
+}
+
+// binaryBytes is the size of a <hash>-d binary entry: its regular files
+// (Go puts one there; links aren't followed).
+func binaryBytes(dir string) int64 {
+	var n int64
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if info, err := f.Info(); err == nil && info.Mode().IsRegular() {
+			n += info.Size()
+		}
+	}
+	return n
 }
 
 // isEntryDir is a cache entry folder's name: two lowercase hex digits.

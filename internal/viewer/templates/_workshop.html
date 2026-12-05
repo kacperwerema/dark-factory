@@ -20,16 +20,7 @@ their styles). Pages compose them; a new element is a new component here first.
   wb/plan-card  a blueprint card: something still to build data: WbPlanCard
   wb/goal       a goal in the header or a room             data: WbGoal
   wb/room-goals a room's goals as goal chips               data: []WbGoal
-  wb/mission    a room's mission line                      data: string
-  wb/room-head  a department room's roof                   data: WbRoomHead
-  wb/room-foot  a room's footer line                       data: []WbFootItem
   wb/room-spend a room's spend by week, budget, top issues  data: *WbSpend
-  wb/ceo-desk   the CEO at its desk, latest line, talk     data: WbCEODesk
-  wb/room-hq    HQ: the CEO's room (L1)                    data: WbRoomHQ
-  wb/stations   the factory line from workflow.yaml        data: []WbStation
-  wb/room-factory  Product, the software factory (L1)      data: WbRoomFactory
-  wb/room-dept  a department projects.yaml adds (L1)       data: WbRoomDept
-  wb/room-group a group: its lead and goals, its departments' rooms inside (L1)  data: WbRoomDept with Children
   wb/new-tile   a dashed "+" tile still to build           data: WbNewTile
   wb/queue-row  a compact "waiting on you" row             data: WbQueueCard
   wb/radio      what the CEO and agents said               data: []WbMessage
@@ -38,6 +29,7 @@ their styles). Pages compose them; a new element is a new component here first.
   wb/gate-card  the owner's stamp between stations (L2)    data: WbGateCard
   wb/stamp-icon the stamp drawing                          data: none
   wb/hall-station  a station with its crates (L2)          data: WbHallStation
+  wb/status-badges a status's optional and global badges   data: WbHallStation, WbParking
   wb/hall-stop  a station or a gate                        data: WbHallStop
   wb/done-station  the end of the line                     data: WbDoneStation
   wb/ci-scanner local CI on the line                       data: WbCIScanner
@@ -207,8 +199,6 @@ their styles). Pages compose them; a new element is a new component here first.
 
 {{define "wb/room-goals"}}{{if .}}<div class="wb-room-goals" data-testid="company.room.goals">{{range .}}{{template "wb/goal" .}}{{end}}</div>{{end}}{{end}}
 
-{{define "wb/mission"}}{{with .}}<div class="wb-mission" data-testid="company.room.mission">{{.}}</div>{{end}}{{end}}
-
 {{define "wb/shelf-link"}}{{with .}}<a class="wb-shelf-link" href="{{.URL}}" data-testid="company.room.outputs">{{if .ToReview}}<span class="wb-chip wb-chip--you">📦 {{.ToReview}} to review</span>{{else}}<span aria-hidden="true">📦</span>{{end}}<span class="wb-shelf-week">{{.Week}} made this week</span><span aria-hidden="true" class="wb-qrow-go">›</span></a>{{end}}{{end}}
 
 {{define "wb/connectors"}}{{with .}}<details class="wb-connectors" id="dept-{{.Dept}}" data-testid="company.room.connectors"{{with .Since}} open data-checking="{{.}}" data-state="{{$.StateURL}}"{{end}}>
@@ -240,8 +230,6 @@ their styles). Pages compose them; a new element is a new component here first.
     {{range .Latest}}{{template "wb/shelf-item" .}}{{end}}
 </div>{{end}}{{end}}
 
-{{define "wb/shelf-wait"}}<a class="wb-qrow" href="{{.URL}}" data-testid="company.queue.outputs"><span class="wb-kind wb-kind--you">📦 review</span><span class="wb-qrow-slug">{{.Count}} {{.Name}} output{{if ne .Count 1}}s{{end}}</span><span aria-hidden="true" class="wb-qrow-go">›</span></a>{{end}}
-
 {{define "wb/room-spend"}}{{with .}}<details class="wb-spend{{if .Empty}} wb-spend--empty{{end}}" data-testid="company.room.spend.box.{{.Box}}" data-spend-box="{{.Box}}" title="{{.Title}}">
     <summary><span class="wb-spend-word">Spend</span>{{if .Empty}}<span class="wb-muted" data-testid="company.room.spend.empty">No spend recorded yet · <code>{{.Hint}}</code></span>{{else}}<span class="wb-spend-cols" role="img" aria-label="tokens by week">{{range .Cols}}<i class="wb-spend-col{{if .Now}} wb-spend-col--now{{end}}" style="height:{{.Pct}}%" title="{{.Label}}: {{.Text}}"></i>{{end}}</span><span class="wb-spend-line" data-testid="company.room.spend.line">{{.Line}}</span>{{end}}{{with .Budget}}<span class="wb-chip{{if $.Over}} wb-chip--red{{end}}" data-testid="company.room.spend.budget">{{.}}</span>{{end}}{{with .BudgetErr}}<span class="wb-chip wb-chip--red" data-testid="company.room.spend.budget_error" title="{{.}}">budget unreadable</span>{{end}}{{with .Rolled}}<span class="wb-muted">{{.}}</span>{{end}}</summary>
     {{if not .Empty}}<table class="wb-spend-weeks" data-testid="company.room.spend.weeks"><tbody>{{range .Rows}}<tr{{if .Now}} class="wb-spend-now"{{end}}><th scope="row">{{if .Now}}this week{{else}}{{.Label}}{{end}}</th><td>{{.Text}}</td></tr>{{end}}</tbody></table>
@@ -252,122 +240,11 @@ their styles). Pages compose them; a new element is a new component here first.
 
 {{define "wb/handoff-list"}}{{if .Rows}}<div class="wb-handoff-list" data-testid="company.room.handoffs.{{.Key}}"><div class="wb-handoff-h">{{.Label}}</div>{{range .Rows}}<a class="wb-handoff" href="{{.URL}}" data-testid="company.room.handoff" data-state="{{.State}}" title="{{.Slug}}"><span class="wb-handoff-other">{{if eq $.Key "asked"}}→{{else}}←{{end}} {{.Other}}</span><b>{{.Title}}</b><span class="wb-chip{{with .Tone}} wb-chip--{{.}}{{end}}" data-testid="company.room.handoff.state">{{.Word}}</span></a>{{end}}{{if .More}}<a class="wb-handoff-more" href="{{.URL}}">+{{.More}} more</a>{{end}}</div>{{end}}{{end}}
 {{define "wb/room-handoffs"}}{{with .}}<div class="wb-room-handoffs" data-testid="company.room.handoffs"><div class="wb-handoffs-title">Handoffs</div>{{template "wb/handoff-list" (handoffList "forward" "To forward" .Forward .MoreForward .InURL)}}{{template "wb/handoff-list" (handoffList "asked" "Asked" .Asked .MoreAsked .OutURL)}}{{template "wb/handoff-list" (handoffList "inbox" "Inbox" .Inbox .MoreInbox .InURL)}}</div>{{end}}{{end}}
-{{define "wb/room-head"}}<div class="wb-room-head"{{with .ID}} data-testid="company.room.head.{{.}}"{{end}}{{with .Color}} style="background:{{.}}"{{end}}><span class="wb-room-title">{{.Title}}</span><span class="wb-grow"></span>{{range .Chips}}{{template "wb/chip" .}}{{end}}{{with .Meta}}<span class="wb-room-meta">{{.}}</span>{{end}}</div>{{end}}
-
-{{define "wb/room-foot"}}{{if .}}<div class="wb-room-foot">{{range .}}{{if .URL}}<a href="{{.URL}}"{{if .Tone}} class="wb-foot--{{.Tone}}"{{end}}{{with .Title}} title="{{.}}"{{end}}>{{.Text}}</a>{{else}}<span{{if .Tone}} class="wb-foot--{{.Tone}}"{{end}}{{with .Title}} title="{{.}}"{{end}}>{{.Text}}</span>{{end}}{{end}}</div>{{end}}{{end}}
-
-{{define "wb/ceo-desk"}}
-<div class="wb-desk">
-    <div class="wb-desk-seat">
-        <div class="wb-ceo-big{{if .CEO.Live}} wb-bob{{else}} wb-ceo-big--off{{end}}" style="--body: {{.Color}}"><svg width="22" height="13" viewBox="0 0 16 10" aria-hidden="true"><path d="M1 9L2 2l3.5 3.5L8 1l2.5 4.5L14 2l1 7z" fill="#F2B233" stroke="#1B1F2A" stroke-width="1.4" stroke-linejoin="round"/></svg><span class="wb-bot-body"><i></i><i></i></span></div>
-        <div class="wb-desk-top"></div>
-        <div class="wb-mono">{{.CEO.Session}}</div>
-    </div>
-    <div class="wb-desk-talk">
-        <div class="wb-bubble wb-bubble--card" data-testid="company.ceo.quote">{{if .CEO.Quote}}“{{.CEO.Quote}}”{{else if .CEO.Live}}The CEO is working and has not said anything yet.{{else}}The CEO is not running.{{end}}</div>
-        {{if .CEO.Live}}<a class="wb-btn wb-btn--paper wb-btn--block" href="{{.ChatURL}}" data-testid="company.ceo.talk">Talk to the CEO</a>{{else}}<button type="button" class="wb-btn wb-btn--paper wb-btn--block" data-spawn-lead="{{.SpawnURL}}" data-testid="company.ceo.start">Start CEO</button><div class="wb-site-msg" role="status"></div>{{end}}
-    </div>
-</div>
-{{end}}
-
 {{define "wb/dept-lead"}}
 <div class="wb-dept-lead" data-spawn-box data-testid="company.room.dept.lead">
     <div class="wb-ceo-big wb-dept-lead-bot{{if .Live}} wb-bob{{else}} wb-ceo-big--off{{end}}" style="--body: {{.Color}}" aria-hidden="true"><span class="wb-bot-body"><i></i><i></i></span></div>
     <span class="wb-mono" data-testid="company.room.dept.lead.session">{{.Session}}</span>
     {{if .Live}}<span class="wb-chip wb-chip--green" data-testid="company.room.dept.lead.state"><span class="wb-chip-dot"></span>live</span><a class="wb-btn wb-btn--paper wb-btn--sm" href="{{.ChatURL}}" data-testid="company.room.dept.lead.talk">Talk to the {{.Who}}</a>{{else}}<span class="wb-chip wb-chip--idle" data-testid="company.room.dept.lead.state">not running</span><button type="button" class="wb-btn wb-btn--paper wb-btn--sm" data-spawn-lead="{{.SpawnURL}}" data-testid="company.room.dept.lead.start">▶ Start lead</button><div class="wb-site-msg" role="status"></div>{{end}}
-</div>
-{{end}}
-
-{{define "wb/room-hq"}}
-<div class="wb-room wb-room--hq" data-spawn-box data-box="{{.Box}}" data-testid="company.room.hq">
-    {{template "wb/room-head" .Head}}
-    <div class="wb-floor">{{template "wb/ceo-desk" .Desk}}</div>
-    {{template "wb/mission" .Mission}}
-    {{with .Goals}}<div class="wb-rollup" data-testid="company.hq.rollup">{{range .}}
-        <div class="wb-rollup-goal">{{template "wb/goal" .Goal}}{{range .Children}}<div class="wb-rollup-child" data-testid="company.hq.rollup.child">{{template "wb/goal" .}}</div>{{end}}</div>{{end}}
-    </div>{{end}}
-    {{template "wb/hq-shelf" .Shelf}}
-    {{template "wb/room-spend" .Spend}}
-    {{template "wb/room-handoffs" .Handoffs}}
-    {{template "wb/room-foot" .Foot}}
-</div>
-{{end}}
-
-{{define "wb/stations"}}
-<div class="wb-line" data-testid="company.line">
-    <div class="wb-belt"></div>
-    <div class="wb-stations">
-        {{range .}}<div class="wb-station{{if .Gate}} wb-station--gate{{end}}{{if .Owner}} wb-station--owner{{end}}{{if .Count}} wb-station--busy{{end}}" title="{{.Title}}">
-            <div class="wb-station-bots">{{range .Crew.Robots}}{{template "wb/robot" .}}{{end}}{{if .Crew.More}}<span class="wb-more wb-more--sm">+{{.Crew.More}}</span>{{end}}</div>
-            <div class="wb-station-box">{{.Count}}</div>
-            <div class="wb-station-label">{{.Label}}</div>
-        </div>{{end}}
-    </div>
-</div>
-{{end}}
-
-{{define "wb/room-dept"}}
-<div class="wb-room wb-room--dept{{if .Stations}} wb-room--dept-line{{end}}{{if .Added}} wb-room--added{{end}}" data-box="{{.Box}}" data-testid="company.room.dept">
-    {{template "wb/room-head" .Head}}
-    <div class="wb-floor wb-floor--dept">
-        {{template "wb/dept-lead" .Lead}}
-        {{template "wb/robots" .Crew}}
-        {{with .Role}}<div class="wb-dept-role">{{.}}</div>{{end}}
-        {{template "wb/mission" .Mission}}
-        {{template "wb/room-goals" .Goals}}
-        {{template "wb/shelf-link" .Shelf}}
-        {{template "wb/connectors" .Connectors}}
-        {{template "wb/room-jobs" .Jobs}}
-        {{template "wb/room-spend" .Spend}}
-        {{template "wb/room-handoffs" .Handoffs}}
-        {{with .Systems}}<div class="wb-muted wb-dept-systems">systems: {{.}}</div>{{end}}
-        {{if .Stations}}<div data-testid="company.room.dept.line">{{template "wb/stations" .Stations}}<div class="wb-line-legend"><span><i class="wb-key wb-key--gate"></i>gate = your decision</span><span><i class="wb-key"></i>station from {{.WorkflowFile}}</span></div></div>{{end}}
-        {{with .WorkflowError}}<div class="wb-dept-error" role="alert" data-testid="company.room.dept.workflow_error">{{.}}</div>{{end}}
-    </div>
-    {{template "wb/room-foot" .Foot}}
-</div>
-{{end}}
-
-{{define "wb/room-group"}}
-<div class="wb-room wb-room--group" data-box="{{.Box}}" data-testid="company.room.group">
-    {{template "wb/room-head" .Head}}
-    <div class="wb-floor wb-floor--group">
-        <div class="wb-group-top">
-            {{template "wb/dept-lead" .Lead}}
-            {{template "wb/robots" .Crew}}
-            {{with .Role}}<div class="wb-dept-role">{{.}}</div>{{end}}
-            {{template "wb/mission" .Mission}}
-            {{template "wb/room-goals" .Goals}}
-            {{template "wb/shelf-link" .Shelf}}
-            {{template "wb/room-jobs" .Jobs}}
-            {{template "wb/room-spend" .Spend}}
-            {{template "wb/week-report" .Week}}
-            {{template "wb/room-handoffs" .Handoffs}}
-        </div>
-        <div class="wb-group-rooms" data-testid="company.room.group.departments">
-            {{range .Children}}{{if .Children}}{{template "wb/room-group" .}}{{else}}{{template "wb/room-dept" .}}{{end}}{{end}}
-        </div>
-    </div>
-    {{template "wb/room-foot" .Foot}}
-    {{if .Waiting}}<div class="wb-bang wb-ping" data-testid="company.room.group.waiting"><span>!</span><span>{{.Waiting}}</span></div>{{end}}
-</div>
-{{end}}
-
-{{define "wb/room-factory"}}
-<div class="wb-room wb-room--factory{{if and .YOLO .YOLO.On}} wb-room--yolo{{end}}" data-box="{{.Box}}" data-testid="company.room.product">
-    {{template "wb/room-head" .Head}}
-    <div class="wb-floor wb-floor--factory">
-        {{template "wb/mission" .Mission}}
-        {{template "wb/room-goals" .Goals}}
-        {{template "wb/shelf-link" .Shelf}}
-        {{template "wb/room-spend" .Spend}}
-        {{template "wb/stations" .Stations}}
-        {{template "wb/room-handoffs" .Handoffs}}
-        <div class="wb-line-legend">{{if and .YOLO .YOLO.On}}<span><i class="wb-key wb-key--yolo"></i>gate open — review after the fact</span>{{else}}<span><i class="wb-key wb-key--gate"></i>gate = your decision</span>{{end}}<span><i class="wb-key"></i>station from workflow.yaml</span></div>
-        <div class="wb-grow"></div>
-        <div class="wb-factory-foot">{{template "wb/room-foot" .Foot}}<span class="wb-grow"></span><a class="wb-btn wb-btn--ink" href="{{.HallURL}}" data-testid="company.enter_hall">Enter the hall <span aria-hidden="true">→</span></a></div>
-    </div>
-    {{if and .YOLO .YOLO.Queue}}<a class="wb-yolo-roomtag" href="#yolo-queue" data-testid="company.room.product.yolo">YOLO · {{len .YOLO.Queue}}</a>{{else if and .YOLO .YOLO.On}}{{else}}{{template "wb/bang" .Waiting}}{{end}}
 </div>
 {{end}}
 
@@ -380,18 +257,7 @@ their styles). Pages compose them; a new element is a new component here first.
 </div>
 {{end}}
 
-{{define "wb/new-dept-tile"}}{{if and .FormURL .Templates}}
-<details class="wb-newlot wb-newdept" data-testid="company.new_dept">
-    <summary data-testid="tile.{{.Tile.TestID}}">
-        <span class="wb-plus">+</span>
-        <span class="wb-newlot-title">{{.Tile.Title}}</span>
-        {{with .Tile.Sub}}<span class="wb-newlot-sub">{{.}}</span>{{end}}
-    </summary>
-    {{template "wb/new-dept-form" .}}
-</details>
-{{else}}{{template "wb/new-tile" .Tile}}{{end}}{{end}}
-
-{{/* The template choice: in the classic tile and on the picker page
+{{/* The template choice: on the picker page
 (GET …/departments/new with no template, the floor's plot links there). */}}
 {{define "wb/new-dept-form"}}
     <form class="wb-newlot-how wb-newdept-form" method="get" action="{{.FormURL}}" data-testid="company.new_dept.form">
@@ -439,8 +305,17 @@ their styles). Pages compose them; a new element is a new component here first.
         <span class="wb-crate"><span class="wb-crate-slug">{{.Slug}}</span>{{if .Question}}<span class="wb-crate-q" title="a question for you">?</span>{{end}}{{if .CI}}<span class="wb-crate-ci" title="CI red">CI</span>{{end}}{{if .YOLO}}<span class="wb-crate-yolo" title="passed a gate in YOLO, without you" data-testid="hall.crate.yolo">YOLO</span>{{end}}</span>
     </a>
     {{with .Note}}<div class="wb-crate-note">{{.}}</div>{{end}}
+    {{with .Details}}<div class="wb-crate-more">
+        <div class="wb-crate-title" data-testid="hall.crate.title">{{$.Title}}</div>
+        <div class="wb-crate-facts">{{if .Score}}<span class="wb-crate-field wb-crate-field--score" title="score" data-testid="hall.crate.score">⚡ {{formatScore .Score}}</span>{{end}}{{range .Fields}}{{if .IsList}}{{range .Values}}<span class="wb-crate-field wb-crate-field--list" data-testid="hall.crate.field">{{.}}</span>{{end}}{{else}}<span class="wb-crate-field" title="{{.Name}}" data-testid="hall.crate.field">{{.Value}}</span>{{end}}{{end}}{{with .Age}}<span class="wb-crate-age{{if $.Details.AgeOld}} wb-crate-age--old{{end}}" title="{{$.Details.AgeTitle}}" data-testid="hall.crate.age">{{.}}</span>{{end}}</div>
+        {{if .Markers}}<div class="wb-crate-facts">{{range .Markers}}{{if .Href}}<a href="{{.Href}}"{{else}}<span{{end}} class="wb-crate-mark wb-crate-mark--{{.Tone}}{{if .Struck}} wb-crate-mark--struck{{end}}" data-testid="marker.{{.Kind}}" title="{{.Title}}">{{.Label}}{{if .Href}}</a>{{else}}</span>{{end}}{{end}}</div>{{end}}
+        {{with .Progress}}<div class="wb-crate-epic" data-testid="hall.crate.epic">{{if .Own}}{{if .Total}}{{.Done}} of {{.Total}} children done{{else}}no children yet{{end}}{{else}}{{.Done}} of {{.Total}} · in <a href="{{.Href}}">{{.Title}}</a>{{end}}</div>{{end}}
+        {{with .Stopped}}<a class="wb-crate-stopped" href="{{.Href}}" title="{{.Title}}" data-testid="hall.crate.stopped">○ {{.Text}}</a>{{end}}
+    </div>{{end}}
 </div>
 {{end}}
+
+{{define "wb/status-badges"}}{{if .Optional}}<span class="wb-hst-badge" title="Optional status: forward moves may skip it" data-testid="hall.station.optional">optional</span>{{end}}{{if .Global}}<span class="wb-hst-badge" title="Global status: any status may move here" data-testid="hall.station.global">global</span>{{end}}{{end}}
 
 {{define "wb/gate-card"}}
 <a class="wb-gatecard{{if .Raised}} wb-gatecard--raised{{end}}" href="{{.URL}}" title="{{if .Raised}}YOLO: the barrier is up, crates enter {{.Status}} without you{{else}}Your approval to enter {{.Status}}{{end}}" data-testid="hall.gate">
@@ -455,7 +330,7 @@ their styles). Pages compose them; a new element is a new component here first.
 
 {{define "wb/hall-station"}}
 <div class="wb-hst{{if .Owner}} wb-hst--owner{{end}}" data-testid="hall.station">
-    {{if .URL}}<a class="wb-hst-head wb-hst-head--link" href="{{.URL}}" title="Open the {{.Status}} station" data-testid="hall.station.open">{{else}}<div class="wb-hst-head">{{end}}{{if .Owner}}{{template "wb/stamp-icon"}}{{end}}<span class="wb-hst-name">{{.Name}}</span><span class="wb-mono wb-hst-key">{{.Status}}</span><span class="wb-hst-count">{{.Count}}</span>{{if .URL}}</a>{{else}}</div>{{end}}
+    {{if .URL}}<a class="wb-hst-head wb-hst-head--link" href="{{.URL}}" title="Open the {{.Status}} station" data-testid="hall.station.open">{{else}}<div class="wb-hst-head">{{end}}{{if .Owner}}{{template "wb/stamp-icon"}}{{end}}<span class="wb-hst-name">{{.Name}}</span><span class="wb-mono wb-hst-key">{{.Status}}</span>{{template "wb/status-badges" .}}<span class="wb-hst-count">{{.Count}}</span>{{if .URL}}</a>{{else}}</div>{{end}}
     <div class="wb-hst-body">
         {{range .Crates}}{{template "wb/crate" .}}{{else}}<div class="wb-hst-empty">empty</div>{{end}}
         {{if .More}}<div class="wb-crate-note">+{{.More}} more</div>{{end}}
@@ -501,7 +376,7 @@ their styles). Pages compose them; a new element is a new component here first.
 
 {{define "wb/parking"}}
 <div class="wb-parking" data-testid="hall.parking">
-    {{if .URL}}<a class="wb-parking-head wb-hst-head--link" href="{{.URL}}" title="Open the parked station" data-testid="hall.parking.open">{{else}}<div class="wb-parking-head">{{end}}<span class="wb-hst-name">Parking</span><span class="wb-mono">parked</span><span class="wb-hst-count">{{.Count}}</span>{{if .URL}}</a>{{else}}</div>{{end}}
+    {{if .URL}}<a class="wb-parking-head wb-hst-head--link" href="{{.URL}}" title="Open the parked station" data-testid="hall.parking.open">{{else}}<div class="wb-parking-head">{{end}}<span class="wb-hst-name">Parking</span><span class="wb-mono">parked</span>{{template "wb/status-badges" .}}<span class="wb-hst-count">{{.Count}}</span>{{if .URL}}</a>{{else}}</div>{{end}}
     {{range .Items}}<div class="wb-parked"><a class="wb-parked-slug" href="{{.URL}}">{{.Slug}}</a><span>{{.Reason}}</span></div>{{else}}<div class="wb-muted">Nothing parked.</div>{{end}}
 </div>
 {{end}}
@@ -531,15 +406,6 @@ their styles). Pages compose them; a new element is a new component here first.
 {{define "wb/conn-key"}}<i class="wb-conn-key wb-conn-key--{{.}}" aria-hidden="true"></i>{{end}}
 
 {{define "wb/parcel-key"}}<i class="wb-parcel-key wb-parcel-key--{{.}}" aria-hidden="true"></i>{{end}}
-
-{{define "wb/connections"}}{{if .}}
-<div class="wb-conns" data-testid="company.connections">
-    <div class="wb-h2-row"><h2 class="wb-h2">Connections</h2><span class="wb-muted">what passes between the rooms, from issues and the shelf{{if .Declared}}, against the routes declared in projects.yaml{{end}}</span><span class="wb-grow"></span><a class="wb-site-link" href="{{.URL}}" data-testid="company.connections.all">All connections →</a></div>
-    {{range .Rows}}<a class="wb-conn-row" href="{{.URL}}" data-testid="company.connections.row" data-from="{{.FromBox}}" data-to="{{.ToBox}}" data-via="{{.ViaBox}}" data-kind="{{.Kind}}" data-open="{{.Open}}" data-color="{{.Color}}" data-route="{{.Route}}">
-        {{template "wb/conn-key" .Kind}}<span class="wb-conn-path"><b>{{.From}}</b> → {{with .Via}}{{.}} → {{end}}<b>{{.To}}</b></span><span class="wb-conn-kind">{{.Kind}}</span>{{with .What}}<span class="wb-muted">{{.}}</span>{{end}}{{if .Mark}}<span class="wb-conn-mark wb-conn-mark--{{.Route}}" data-testid="company.connections.mark">{{.Mark}}</span>{{end}}{{if eq .Route "unused"}}<span class="wb-conn-count wb-muted" data-testid="company.connections.count">no traffic</span>{{else}}<span class="wb-conn-count" data-testid="company.connections.count">{{.Open}} open</span>{{end}}{{with .Waiting}}<span class="wb-chip" data-testid="company.connections.waiting">{{.}} waiting to be forwarded</span>{{end}}{{if .Closed}}<span class="wb-muted">{{.Closed}} closed</span>{{end}}
-    </a>{{else}}<div class="wb-empty" data-testid="company.connections.empty">No connections yet: no issue in one department depends on, cites or was requested by another. {{.Hint}}</div>{{end}}
-</div>
-{{end}}{{end}}
 
 {{define "wb/conn-item"}}<div class="wb-shelf-row wb-conn-item" data-testid="connections.item">
     <div class="wb-shelf-main">

@@ -32,7 +32,16 @@ and approval:, dispatch:, stage:, yolo-review: and yolo-owner-check: comments ca
 edited. last skips those and the comments the engine writes under your name
 (stage:, yolo-owner-check:, yolo-hold:, session: closed): it is your newest
 comment in your own words. The old text stays in the comment's history (edits in the file),
-and show marks the comment (edited). Decisions (decide) are never edited.`,
+and show marks the comment (edited). Decisions (decide) are never edited.
+
+A comment citing a decision the issue has no line for (D-5 when its
+## Decisions ends at D-4, or <other>#D-9 of a known issue without one)
+is written as given and followed by a warning: line naming the D-ids the
+issue has and the --amend line to correct it. issue-cli health lint
+--check comment-refs lists the ones already on open issues.
+
+On a report issue, a report: comment ends with the boxes still open before
+the next move and the transition that ticks and moves (it ticks none).`,
 	Run: runComment,
 }
 
@@ -95,7 +104,26 @@ func runComment(ctx *Context, args []string) error {
 	if _, typed, isBalance := tracker.ParseBalanceComment(balancePrefix(ctx), text); isBalance && !typed {
 		fmt.Fprintf(ctx.Stdout, "Tip: issue-cli balance %s --metric <id> --state <state> --hypothesis \"...\" --change \"...\" --evidence \"...\" puts this on the Balance board as a typed note.\n", issue.Slug)
 	}
+	warnMissingDecisionRefs(ctx, issue.Slug, text)
+	printOpenBoxesAfterReport(ctx, issue, text)
 	return nil
+}
+
+// warnMissingDecisionRefs prints a warning: line for each decision text
+// cites that has no D-n line (tracker.MissingCommentRefs): a number cited
+// from recall. Never a refusal; a board that won't load prints nothing.
+func warnMissingDecisionRefs(ctx *Context, slug, text string) {
+	if !strings.Contains(text, "D-") {
+		return
+	}
+	issues, err := ctx.Project.LoadIssues()
+	if err != nil {
+		return
+	}
+	x := tracker.BuildDecisionIndex(issues, tracker.ClosedIssueFunc(ctx.Project))
+	for _, m := range tracker.MissingCommentRefs(text, slug, x) {
+		fmt.Fprintf(ctx.Stdout, "warning: this comment %s; correct it: issue-cli comment %s --amend --text \"…\"\n", m.Describe(), slug)
+	}
 }
 
 // lockedCommentPrefixes are comments no one edits: the owner's recorded
@@ -161,13 +189,10 @@ func runCommentEdit(ctx *Context, args []string) error {
 	textFlag := fs.String("text", "", "the corrected comment")
 	bodyFlag := fs.String("body", "", "alias for --text")
 	bodyFileFlag := fs.String("body-file", "", "read the corrected comment from file (or - for stdin)")
-	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
+	if err := parseFlagsArgs(ctx, fs, rest, minArgs(1, fmt.Errorf("comment edit needs the comment's id, or last%s", usage))); err != nil {
 		return err
 	}
 	pos := fs.Args()
-	if len(pos) == 0 {
-		return fmt.Errorf("comment edit needs the comment's id, or last%s", usage)
-	}
 	ref := pos[0]
 	inline := normalizeEscapedText(*textFlag)
 	if inline == "" {
@@ -255,5 +280,6 @@ func editComment(ctx *Context, slug, ref, text string) error {
 	}
 	fmt.Fprintf(ctx.Stdout, "✓ Comment #%d on %s edited by %s (the old text stays in its history, %d edit(s))\n", c.ID, issue.Slug, me, len(c.Edits))
 	fmt.Fprintf(ctx.Stdout, "file: %s\n", issue.FilePath)
+	warnMissingDecisionRefs(ctx, issue.Slug, text)
 	return nil
 }

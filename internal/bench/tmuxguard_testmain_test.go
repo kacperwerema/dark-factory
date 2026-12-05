@@ -95,19 +95,31 @@ func copyTree(t *testing.T, src, dst string) {
 	}
 }
 
-// heavy caps how many tests run a benchmark (a sandbox clone and a go test
-// each) at once in this binary: go test's own -parallel is the machine's
-// CPU count, and make validate runs this package's shards beside the rest.
+// heavy caps how many tests run the real go test (a sandbox's hidden
+// tests, a replay, a fixture's own tests) at once in this binary: go test's
+// own -parallel is the machine's CPU count, and make validate runs this
+// package's shards beside the rest. Each such go test links a fresh test
+// binary, whose first exec waits in macOS's first-exec check queue.
 var heavy = make(chan struct{}, 4)
 
-// parallel marks a test that builds sandboxes or runs go test as parallel,
-// within heavy's cap. A test that sets the environment or times itself
-// stays serial: go test runs the serial ones first, alone.
+// parallel marks a test that runs the real go test as parallel, within
+// heavy's cap (standinParallel: one whose sandboxes run the go stand-in).
+// A test that sets the environment or times itself stays serial: go test
+// runs the serial ones first, alone.
 func parallel(t *testing.T) {
 	t.Helper()
 	t.Parallel()
 	heavy <- struct{}{}
 	t.Cleanup(func() { <-heavy })
+}
+
+// standinParallel marks a test as parallel outside heavy's cap: one whose
+// sandboxes run the go stand-in (fakeGo), so they start git and sh, never a
+// go test. A test that runs the real go (realGo, a replay, a fixture's
+// Verify) calls parallel.
+func standinParallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
 }
 
 // gitDateEnv is git's environment with the author and committer date set:

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/gitdir"
+	"github.com/kacperwerema/dark-factory/internal/procs"
 	"github.com/kacperwerema/dark-factory/internal/testbudget"
 	"github.com/kacperwerema/dark-factory/internal/testresults"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
@@ -76,7 +77,17 @@ func Execute(opts Options) ([]*Run, *Lock, error) {
 	}
 
 	me := Lock{PID: os.Getpid(), Tier: tier, Started: opts.now()}
-	if held, err := acquireLock(opts.Root, me); err != nil {
+	held, err := acquireLock(opts.Root, me)
+	// A release check holds the lock for its own full suite: wait for it
+	// rather than run beside it (two suites at once starve the machine).
+	for said := false; errors.Is(err, ErrBusy) && held != nil && held.Tier == ReleaseTier; said = true {
+		if !said {
+			fmt.Fprintf(opts.Out, "local CI: waiting for the release check (pid %d, started %s ago) to finish\n", held.PID, Ago(opts.now().Sub(held.Started)))
+		}
+		time.Sleep(LockPoll)
+		held, err = acquireLock(opts.Root, me)
+	}
+	if err != nil {
 		return nil, held, err
 	}
 	defer releaseLock(opts.Root, me.PID)
@@ -102,6 +113,11 @@ func Execute(opts Options) ([]*Run, *Lock, error) {
 		me.Sha = head
 		updateLock(opts.Root, me)
 		run := runOnce(opts, branch, tier, head, prev)
+		if run.State == Red && run.timingOnly && tier == defaultTier {
+			run = rerunTiming(opts, branch, head, prev, run)
+		} else if run.State == Red && run.rerunCmd != "" && tier == defaultTier {
+			run = rerunFailing(opts, run)
+		}
 		keepRed(opts, run, prev)
 		next := applyRun(prev, run)
 		if err := writeRun(opts.Root, run); err != nil {
@@ -121,6 +137,21 @@ func Execute(opts Options) ([]*Run, *Lock, error) {
 		}
 	}
 	return runs, nil, nil
+}
+
+// rerunTiming runs a red whose only failures are timing checks once more
+// before the branch is marked red: the first red's log is kept in .ci/red
+// (not marked first, and not the state's last red log), and the re-run
+// records which tests it re-ran.
+func rerunTiming(opts Options, branch, head string, prev *State, red *Run) *Run {
+	fmt.Fprintf(opts.Out, "\n== local CI: only timing checks failed (%s): timing re-run ==\n", FailureList(red.Failures))
+	kept, err := keepRedLog(opts.Root, red, false)
+	if err != nil {
+		fmt.Fprintf(opts.Out, "CI could not keep the timing red's log: %v\n", err)
+	}
+	again := runOnce(opts, branch, defaultTier, head, prev)
+	again.TimingRerun, again.TimingRerunLog = red.Failures, kept
+	return again
 }
 
 // keepRed copies a red run's log to .ci/red. The first red after a green
@@ -213,6 +244,8 @@ func runOnce(opts Options, branch, tier, sha string, prev *State) *Run {
 		}
 		if exit != 0 || timedOut {
 			res.Failures = c.FailureNames(output, maxFailures)
+			run.timingOnly = !timedOut && timingOnly(output, res.Failures)
+			run.rerunCmd, run.rerunTests = rerunPlan(c, output, testresults.GoModule(dir), res.Failures, timedOut)
 			run.Commands = append(run.Commands, res)
 			run.State, run.Failed, run.Failures = Red, c.Cmd, res.Failures
 			run.Red, run.Leftover = RedSummary(output, testresults.GoModule(dir))
@@ -280,7 +313,10 @@ func runCommand(ctx context.Context, dir, command string, nice int, resultsDir s
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
-	err = cmd.Run()
+	if err = Children.Start(cmd); err == nil {
+		err = cmd.Wait()
+		Children.Done(cmd)
+	}
 	if cmd.Process != nil {
 		// Whatever the command left running in the background goes too.
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -300,6 +336,12 @@ func runCommand(ctx context.Context, dir, command string, nice int, resultsDir s
 		return -1, false, err
 	}
 }
+
+// Children are the commands a run is waiting on, each in a session of its
+// own (so the runner's terminal stays out of it): a `ci run` stopped by a
+// signal stops them through Children.Stop, or they run on with parent
+// pid 1.
+var Children procs.Groups
 
 // commandEnv is the environment CI commands get: CI=true, and nothing that
 // would make issue-cli inside a test think it is a dispatched agent or reach
@@ -338,7 +380,7 @@ func applyRun(prev *State, run *Run) *State {
 		next.Tiers = tiers
 		return next
 	}
-	next.LastSha, next.Log = run.Sha, run.Log
+	next.LastSha, next.Log, next.TimingRerun, next.Flaky = run.Sha, run.Log, run.TimingRerun, run.Flaky
 	switch run.State {
 	case Green:
 		next.State, next.GreenSha, next.GreenAt = Green, run.Sha, run.Finished

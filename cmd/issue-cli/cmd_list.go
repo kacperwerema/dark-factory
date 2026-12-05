@@ -37,6 +37,18 @@ type listJSONIssue struct {
 	ScoreBreakdown *tracker.ScoreBreakdown `json:"ScoreBreakdown"`
 }
 
+// listFilter is what list keeps: each set field must match.
+type listFilter struct {
+	status, system, assignee, parent, typ string
+	deptSet                               bool
+	dept                                  string
+	version                               string
+	defaultVersion                        bool // version is the project's, not a flag
+	wf                                    *tracker.WorkflowConfig
+	proj                                  *tracker.Project
+	closed                                func(*tracker.Issue) bool
+}
+
 func runList(ctx *Context, args []string) error {
 	fs := newFlagSet("list", ctx)
 	statusFlag := fs.String("status", "", "filter by status (open|closed|<name>)")
@@ -59,126 +71,155 @@ func runList(ctx *Context, args []string) error {
 		return fmt.Errorf("cannot load issues: %w", err)
 	}
 
-	status := *statusFlag
-	system := *systemFlag
-	if system == "" {
-		system = *categoryFlag
+	f := listFilter{status: *statusFlag, system: *systemFlag, assignee: *assigneeFlag, version: *versionFlag, deptSet: *deptFlag != "", proj: proj}
+	if f.system == "" {
+		f.system = *categoryFlag
 	}
-	assignee := *assigneeFlag
-	version := *versionFlag
-	defaultVersion := false
-	parent := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(*parentFlag), ".md"))
-	if parent != "" && tracker.FindIssue(issues, parent) == nil && len(tracker.EpicChildren(issues, parent)) == 0 {
+	f.parent = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(*parentFlag), ".md"))
+	if f.parent != "" && tracker.FindIssue(issues, f.parent) == nil && len(tracker.EpicChildren(issues, f.parent)) == 0 {
 		// Neither an issue nor anyone's parent: a typo, not an empty epic.
-		if _, _, err := findIssueOrErr(ctx, parent); err != nil {
+		if _, _, err := findIssueOrErr(ctx, f.parent); err != nil {
 			return err
 		}
 	}
-	if version == "" && proj.Version != "" && !*allFlag && parent == "" {
-		version = proj.Version
-		defaultVersion = true
+	if f.version == "" && proj.Version != "" && !*allFlag && f.parent == "" {
+		f.version = proj.Version
+		f.defaultVersion = true
 	}
-	sortBy := *sortFlag
-	dept, err := departmentFlag(proj, *deptFlag)
-	if err != nil {
+	if f.dept, err = departmentFlag(proj, *deptFlag); err != nil {
 		return err
 	}
-	wf, err := proj.WorkflowFor(dept)
-	if err != nil {
+	if f.wf, err = proj.WorkflowFor(f.dept); err != nil {
 		return err
 	}
-	typeFilter := strings.TrimSpace(*typeFlag)
-	if typeFilter != "" {
-		if err := checkTypeFlag(wf, typeFilter); err != nil {
+	f.typ = strings.TrimSpace(*typeFlag)
+	if f.typ != "" {
+		if err := checkTypeFlag(f.wf, f.typ); err != nil {
 			return err
 		}
 	}
+	f.closed = tracker.ClosedIssueFunc(proj)
 
+	filtered, hiddenByVersion := f.apply(issues)
+	wf := f.wf
+	scoringOn := wf != nil && wf.Scoring.Enabled
+	if scoringOn {
+		sortListByScore(ctx, wf, filtered, *sortFlag)
+	}
+	if ctx.JSONOutput {
+		return writeListJSON(ctx, wf, filtered, scoringOn)
+	}
+	printList(ctx, wf, filtered)
+	if hiddenByVersion > 0 {
+		fmt.Fprintf(ctx.Stdout, "\n%d issues (version %s; %d more in other versions: issue-cli list --all)\n", len(filtered), f.version, hiddenByVersion)
+		return nil
+	}
+	fmt.Fprintf(ctx.Stdout, "\n%d issues\n", len(filtered))
+	return nil
+}
+
+// apply keeps the issues the filter matches, and counts the ones only the
+// project's default version hid.
+func (f listFilter) apply(issues []*tracker.Issue) ([]*tracker.Issue, int) {
 	var filtered []*tracker.Issue
 	hiddenByVersion := 0
-	closed := tracker.ClosedIssueFunc(proj)
 	for _, issue := range issues {
-		if status != "" {
-			switch strings.ToLower(status) {
-			case "open":
-				if closed(issue) {
-					continue
-				}
-			case "closed":
-				if !closed(issue) {
-					continue
-				}
-			default:
-				if !strings.EqualFold(issue.Status, status) {
-					continue
-				}
-			}
-		}
-		if system != "" && !strings.EqualFold(issue.System, system) {
+		if !f.matches(issue) {
 			continue
-		}
-		if *deptFlag != "" && proj.DepartmentOf(issue) != dept {
-			continue
-		}
-		if parent != "" && !strings.EqualFold(tracker.ParentSlug(issue), parent) {
-			continue
-		}
-		if assignee != "" && issue.Assignee != assignee {
-			continue
-		}
-		if typeFilter != "" {
-			if t, _ := wf.ResolveType(issue.Type); t != typeFilter {
-				continue
-			}
 		}
 		// Last, so the footer counts only issues the version alone hid.
-		if version != "" && issue.Version != version {
-			if defaultVersion {
+		if f.version != "" && issue.Version != f.version {
+			if f.defaultVersion {
 				hiddenByVersion++
 			}
 			continue
 		}
 		filtered = append(filtered, issue)
 	}
+	return filtered, hiddenByVersion
+}
 
-	scoringOn := wf != nil && wf.Scoring.Enabled
-
-	if scoringOn {
-		applySort := strings.ToLower(strings.TrimSpace(sortBy))
-		if applySort == "" && strings.EqualFold(wf.Scoring.DefaultSort, "score_desc") {
-			applySort = "score"
-		}
-		if applySort == "score" || applySort == "score_desc" {
-			now := ctx.Now()
-			scores := make(map[*tracker.Issue]float64, len(filtered))
-			for _, iss := range filtered {
-				if bd := tracker.ComputeScore(iss, &wf.Scoring, now); bd != nil {
-					scores[iss] = bd.Total
-				}
+// matches is every filter but the version.
+func (f listFilter) matches(issue *tracker.Issue) bool {
+	if f.status != "" {
+		switch strings.ToLower(f.status) {
+		case "open":
+			if f.closed(issue) {
+				return false
 			}
-			sort.SliceStable(filtered, func(i, j int) bool {
-				return scores[filtered[i]] > scores[filtered[j]]
-			})
+		case "closed":
+			if !f.closed(issue) {
+				return false
+			}
+		default:
+			if !strings.EqualFold(issue.Status, f.status) {
+				return false
+			}
 		}
 	}
-
-	if ctx.JSONOutput {
-		entries := make([]listJSONIssue, 0, len(filtered))
-		now := ctx.Now()
-		for _, issue := range filtered {
-			entry := listJSONIssue{Issue: issue}
-			if scoringOn {
-				if bd := tracker.ComputeScore(issue, &wf.Scoring, now); bd != nil {
-					total := bd.Total
-					entry.Score = &total
-					entry.ScoreBreakdown = bd
-				}
-			}
-			entries = append(entries, entry)
-		}
-		return writeJSON(ctx.Stdout, entries)
+	if f.system != "" && !strings.EqualFold(issue.System, f.system) {
+		return false
 	}
+	if f.deptSet && f.proj.DepartmentOf(issue) != f.dept {
+		return false
+	}
+	if f.parent != "" && !strings.EqualFold(tracker.ParentSlug(issue), f.parent) {
+		return false
+	}
+	if f.assignee != "" && issue.Assignee != f.assignee {
+		return false
+	}
+	if f.typ != "" {
+		if t, _ := f.wf.ResolveType(issue.Type); t != f.typ {
+			return false
+		}
+	}
+	return true
+}
 
+// sortListByScore sorts by score, highest first, when --sort score asks
+// or the workflow's scoring sorts by score by default.
+func sortListByScore(ctx *Context, wf *tracker.WorkflowConfig, filtered []*tracker.Issue, sortBy string) {
+	applySort := strings.ToLower(strings.TrimSpace(sortBy))
+	if applySort == "" && strings.EqualFold(wf.Scoring.DefaultSort, "score_desc") {
+		applySort = "score"
+	}
+	if applySort != "score" && applySort != "score_desc" {
+		return
+	}
+	now := ctx.Now()
+	scores := make(map[*tracker.Issue]float64, len(filtered))
+	for _, iss := range filtered {
+		if bd := tracker.ComputeScore(iss, &wf.Scoring, now); bd != nil {
+			scores[iss] = bd.Total
+		}
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		return scores[filtered[i]] > scores[filtered[j]]
+	})
+}
+
+// writeListJSON is list --json: each issue with its score when scoring is on.
+func writeListJSON(ctx *Context, wf *tracker.WorkflowConfig, filtered []*tracker.Issue, scoringOn bool) error {
+	entries := make([]listJSONIssue, 0, len(filtered))
+	now := ctx.Now()
+	for _, issue := range filtered {
+		entry := listJSONIssue{Issue: issue}
+		if scoringOn {
+			if bd := tracker.ComputeScore(issue, &wf.Scoring, now); bd != nil {
+				total := bd.Total
+				entry.Score = &total
+				entry.ScoreBreakdown = bd
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return writeJSON(ctx.Stdout, entries)
+}
+
+// printList prints one line per issue, with its type when the workflow
+// has types of work.
+func printList(ctx *Context, wf *tracker.WorkflowConfig, filtered []*tracker.Issue) {
 	for _, issue := range filtered {
 		a := ""
 		if issue.Assignee != "" {
@@ -191,10 +232,4 @@ func runList(ctx *Context, args []string) error {
 		}
 		fmt.Fprintf(ctx.Stdout, "  [%-13s] %-45s %-10s%s\n", issue.Status, issue.Slug, issue.System, a)
 	}
-	if hiddenByVersion > 0 {
-		fmt.Fprintf(ctx.Stdout, "\n%d issues (version %s; %d more in other versions: issue-cli list --all)\n", len(filtered), version, hiddenByVersion)
-		return nil
-	}
-	fmt.Fprintf(ctx.Stdout, "\n%d issues\n", len(filtered))
-	return nil
 }

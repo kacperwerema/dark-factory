@@ -1,0 +1,16 @@
+{
+  "command": "comments cli/sample",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].author": "string",
+    "[].block": "number",
+    "[].date": "string",
+    "[].id": "number",
+    "[].kind": "string",
+    "[].open": "bool",
+    "[].source": "string",
+    "[].status": "string",
+    "[].text": "string"
+  }
+}

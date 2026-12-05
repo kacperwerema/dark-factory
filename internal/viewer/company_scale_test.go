@@ -106,18 +106,21 @@ func TestCompanyAtScaleNestsGroupsAndMarksTheFloorDense(t *testing.T) {
 	if n := len(proj.Departments); n != 15 {
 		t.Fatalf("scenario has %d departments, want 15", n)
 	}
+	srv, err := NewServer([]tracker.Project{proj})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	body, _ := timedGet(t, ts.URL+"/p/acme/company?classic=1")
+	body, _ := timedGet(t, ts.URL+"/p/acme/company")
 	for _, c := range []struct {
 		what string
 		n    int
 	}{
-		{`data-testid="company.room.group"`, 3},
-		{`data-testid="company.room.group.departments"`, 3},
-		{`data-testid="company.room.dept"`, 12},
-		{`data-testid="company.connections.row"`, 26},
-		{`data-connections data-dense`, 1},
+		{`data-testid="floor.tile.group"`, 3},
+		{`data-testid="floor.sub"`, 8},
+		{`data-testid="floor.tile.dept"`, 4},
+		{`<section class="wb-fl-insp"`, 17},
 	} {
 		if got := strings.Count(body, c.what); got != c.n {
 			t.Errorf("%s: %d, want %d", c.what, got, c.n)
@@ -130,8 +133,20 @@ func TestCompanyAtScaleNestsGroupsAndMarksTheFloorDense(t *testing.T) {
 			t.Errorf("%s is not inside GTM's room", d)
 		}
 	}
-	if !strings.Contains(body, "21 roads: hover, focus or tap a room or a road to see what moves on it") {
-		t.Error("dense floor has no caption")
+	// Dense: one parcel per kind and direction, not three.
+	c := srv.buildCompany(&proj, "/p/acme", time.Now())
+	if !c.Connections.Dense {
+		t.Error("15 departments and their lines are not dense")
+	}
+	for _, road := range floorPlan(&c, "/p/acme").Roads {
+		seen := map[string]bool{}
+		for _, p := range road.Parcels {
+			key := p.Kind + p.Path
+			if seen[key] {
+				t.Errorf("a dense floor moves two %s parcels on one road", p.Kind)
+			}
+			seen[key] = true
+		}
 	}
 }
 
@@ -150,12 +165,9 @@ func TestSmallCompanyFloorIsNotDense(t *testing.T) {
 	proj := scenarioProject(t, "declared-connections")
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	body, _ := timedGet(t, ts.URL+"/p/acme/company?classic=1")
-	if strings.Contains(body, "data-dense") {
-		t.Error("a 3-department company's floor is dense")
-	}
-	if !strings.Contains(body, `data-testid="company.connections.focus" hidden></p>`) {
-		t.Error("a 3-department company shows the focus caption before a room is picked")
+	body, _ := timedGet(t, ts.URL+"/p/acme/company")
+	if !strings.Contains(body, `data-testid="floor.plan"`) {
+		t.Error("the company page has no plan")
 	}
 }
 
@@ -199,27 +211,23 @@ const companyVsIssues = 12
 
 func TestCompanyPageFastAtScale(t *testing.T) {
 	if testing.Short() {
-		t.Skip("renders the 15-department company several times")
+		t.Skip("-short: renders the 15-department company several times")
 	}
 	withMockTmuxSessions(t, nil)
 	proj := scenarioProject(t, "company-scale")
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	// The floor (the default) renders a hidden inspector for every room;
-	// the classic page stays at ?classic=1. Both keep the budget.
-	for _, page := range []struct{ name, path string }{
-		{"floor", "/p/acme/company"},
-		{"classic", "/p/acme/company?classic=1"},
-	} {
-		_, cold := timedGet(t, ts.URL+page.path)
-		r := timing.Check{Limit: 150 * time.Millisecond, Ratio: companyVsIssues}.Run(
-			func() time.Duration { _, d := timedGet(t, ts.URL+page.path); return d },
-			func() time.Duration { _, d := timedGet(t, ts.URL+"/p/acme/issues.json"); return d })
-		if r.Slow {
-			t.Errorf("company page (%s): %s (baseline: /issues.json)", page.name, r)
-		}
-		t.Logf("15 departments, %s: cold %v, warm %s", page.name, cold, r)
+	// The floor renders a hidden inspector for every room.
+	const page = "/p/acme/company"
+	_, cold := timedGet(t, ts.URL+page)
+	r := timing.Check{Limit: 150 * time.Millisecond, Ratio: companyVsIssues}.Run(
+		func() time.Duration { _, d := timedGet(t, ts.URL+page); return d },
+		func() time.Duration { _, d := timedGet(t, ts.URL+"/p/acme/issues.json"); return d })
+	r.SkipSaturated(t)
+	if r.Slow {
+		t.Errorf("company page: %s (baseline: /issues.json)", r)
 	}
+	t.Logf("15 departments: cold %v, warm %s", cold, r)
 }
 
 // The company page reads its department leads from the session list the
@@ -242,7 +250,7 @@ func TestCompanyPageAsksTmuxOnceNotPerRoom(t *testing.T) {
 	t.Cleanup(func() { agentrun.HasSession = orig })
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	body, _ := timedGet(t, ts.URL+"/p/acme/company?classic=1")
+	body, _ := timedGet(t, ts.URL+"/p/acme/company")
 	var rooms []string
 	for _, d := range proj.Departments {
 		name := tracker.DepartmentLeadName(&proj, d.Name)

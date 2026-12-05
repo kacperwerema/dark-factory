@@ -1,8 +1,11 @@
 package viewer
 
 import (
+	"io"
 	"net/http"
 	"net/http/pprof"
+	"os"
+	"runtime/debug"
 	"strings"
 )
 
@@ -40,8 +43,46 @@ func (s *Server) handlePprof(w http.ResponseWriter, r *http.Request) {
 		pprof.Symbol(w, r)
 	case "trace":
 		pprof.Trace(w, r)
+	case "heapdump":
+		// Only a viewer built with -tags heapdump sets heapDump
+		// (pprof_heapdump.go); in any other build it is pprof's
+		// unknown-profile 404 below.
+		if heapDump != nil {
+			heapDump(w, r)
+			return
+		}
+		pprof.Index(w, r)
 	default:
 		// The index, or a named profile (goroutine, heap, …).
 		pprof.Index(w, r)
 	}
+}
+
+// heapDump serves /debug/pprof/heapdump: nil unless the viewer was built
+// with -tags heapdump, the sandbox build cmd/viewer-memory's replay makes
+// (docs/testing.md#measuring-viewer-memory). The shipped binaries never
+// set it.
+var heapDump func(http.ResponseWriter, *http.Request)
+
+// serveHeapDump writes debug.WriteHeapDump (the world stops while it
+// writes: seconds on a large heap) to a temporary file and streams it.
+func serveHeapDump(w http.ResponseWriter, r *http.Request) {
+	f, err := os.CreateTemp("", "issue-viewer-heapdump-*")
+	if err != nil {
+		http.Error(w, "heap dump: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	debug.WriteHeapDump(f.Fd())
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		http.Error(w, "heap dump: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="issue-viewer.heapdump"`)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.Copy(w, f)
 }

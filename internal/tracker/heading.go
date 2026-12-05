@@ -184,7 +184,7 @@ func ReplaceSectionLine(body, section string, line int, re *regexp.Regexp, text 
 		return body, "", fmt.Errorf("no section matching %q in issue body", section)
 	}
 	if len(matches) > 1 {
-		return body, "", fmt.Errorf("multiple matching sections for %q: rename one so the line is unambiguous", section)
+		return body, "", fmt.Errorf("multiple matching sections for %q: rename one so the line is unambiguous%s", section, dropCopiesHint(body, section))
 	}
 	m := matches[0]
 	lines := strings.Split(body, "\n")

@@ -260,7 +260,7 @@ func ownerOnlyRoute(method, rest string) bool {
 		return true
 	case strings.HasPrefix(rest, "memory/"):
 		return true
-	case strings.HasPrefix(rest, "postmortem/"), rest == "postmortems/mark", rest == "postmortems/undo":
+	case strings.HasPrefix(rest, "postmortem/"), strings.HasPrefix(rest, "postmortems/"):
 		return true
 	// An owner step's Done says the owner did it (owner_steps_view.go).
 	case strings.HasPrefix(rest, "owner-steps/"):
@@ -297,7 +297,7 @@ func refuseNonOwner(w http.ResponseWriter, r *http.Request, rest string) {
 		msg += "; " + partnerAnswerRefused
 	case strings.HasPrefix(rest, "memory/"):
 		msg += "; " + memoryRefused
-	case strings.HasPrefix(rest, "postmortem/"), rest == "postmortems/mark", rest == "postmortems/undo":
+	case strings.HasPrefix(rest, "postmortem/"), strings.HasPrefix(rest, "postmortems/"):
 		msg += "; " + postmortemRefused
 	case strings.HasPrefix(rest, "owner-steps/"):
 		msg += "; " + ownerStepRefused

@@ -55,7 +55,8 @@ func runProcess(ctx *Context, args []string) error {
 	fs.String("workflow", "", "alias for --system (transitions)")
 	fs.String("department", "", "department with its own workflow file (workflow, transitions)")
 	fs.String("file", "", "a candidate workflow file, read only (workflow, transitions)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	// parseArgs, not parseFlagsArgs: the topic's own parse ends a parseOnly call.
+	if err := parseArgs(ctx, fs, args); err != nil {
 		return err
 	}
 	if err := refuseWorkflowPath(fs.Lookup("workflow").Value.String()); err != nil {
@@ -223,6 +224,9 @@ func runProcessWorkflow(ctx *Context, args []string) error {
 		if wf.IsFreshStatus(s) {
 			desc = strings.TrimSpace(fmt.Sprintf("%s [session: fresh, briefing budget %d tokens]", desc, wf.BriefingBudgetFor(s)))
 		}
+		if stage := wf.StageShown(s); stage != "" {
+			desc = strings.TrimSpace(fmt.Sprintf("%s [%s: %s]", desc, stage, stageModelLabel(wf.StageModelsOn().StageModelFor(stage))))
+		}
 		if desc != "" {
 			fmt.Fprintf(ctx.Stdout, "%-24s  %s\n", name, desc)
 		} else {
@@ -234,12 +238,31 @@ func runProcessWorkflow(ctx *Context, args []string) error {
 	}
 	printEvalsLine(ctx.Stdout, base)
 	printFreshLine(ctx.Stdout, wf)
+	printStagesLine(ctx.Stdout, wf)
 	if candidate != "" {
 		printCandidateLint(ctx.Stdout, candidate, ctx.Project, "process workflow")
 		return nil
 	}
 	printLintBlock(ctx.Stdout, base, staleRecordWarning(ctx.Project))
 	return nil
+}
+
+// stageModelLabel is a stage's model as process workflow shows it.
+func stageModelLabel(m string) string {
+	if m == "" {
+		return "the project's model"
+	}
+	return m
+}
+
+// printStagesLine says what routing: stages: does, when it is on.
+func printStagesLine(w io.Writer, wf *tracker.WorkflowConfig) {
+	st := wf.StageModelsOn()
+	if st == nil {
+		return
+	}
+	fmt.Fprintf(w, "\nrouting stages: %s issues plan on %s and build from %s on %s, which starts a fresh session; leaving the design needs ### %s under ## Design (a Files: line, a test per criterion); a question: in the build sends the next dispatch back to the plan model (docs/agent-dispatch.md#the-model-per-stage).\n",
+		strings.Join(st.TypeList(), ", "), stageModelLabel(st.StageModelFor(tracker.StagePlan)), st.BuildFrom, stageModelLabel(st.StageModelFor(tracker.StageBuild)), tracker.BuildPlanSection)
 }
 
 // printFreshLine says what session: fresh means, when a status has it.
@@ -279,7 +302,7 @@ func printTypesBlock(w io.Writer, wf *tracker.WorkflowConfig) {
 		fmt.Fprintf(w, "  %-18s  %s\n", label, wf.Types[name].Description)
 		fmt.Fprintf(w, "  %-18s  %s\n", "", wf.ForType(name).PathLine())
 	}
-	fmt.Fprintln(w, "An issue's type: frontmatter picks its path. Details: issue-cli process workflow --type <name>; create with --type; change with set-type (first status only).")
+	fmt.Fprintln(w, "An issue's type: frontmatter picks its path. Details: issue-cli process workflow --type <name>; create with --type; change with set-type (first status only; a parent issue to epic at any status).")
 }
 
 // printEvalsLine says how runs on this workflow are scored by the
@@ -349,27 +372,17 @@ func runProcessTransitions(ctx *Context, args []string) error {
 	proj := ctx.Project
 	var wf *tracker.WorkflowConfig
 
-	var (
-		system       string
-		systemSource string
-		issueRef     string
-		hasIssueRef  bool
-	)
-
 	fs := newFlagSet("process transitions", ctx)
 	systemArg := fs.String("system", "", "scope the rules to a system overlay")
 	workflowArg := fs.String("workflow", "", "alias for --system")
 	typeArg := fs.String("type", "", "scope the rules to a type of work")
 	deptArg := fs.String("department", "", "the rules of a department with its own workflow file")
 	fileArg := fs.String("file", "", "the rules of a candidate workflow file, read only, before it replaces the live one")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(1)); err != nil {
 		return err
 	}
 	if err := refuseWorkflowPath(*workflowArg); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 {
-		return unexpectedArgError(fs, fs.Arg(1))
 	}
 	candidate := strings.TrimSpace(*fileArg)
 	switch {
@@ -392,26 +405,14 @@ func runProcessTransitions(ctx *Context, args []string) error {
 		systemFlag = *workflowArg
 	}
 	typeFlag := strings.TrimSpace(*typeArg)
-	if fs.NArg() == 1 {
-		issueRef = fs.Arg(0)
-		hasIssueRef = true
+	hasIssueRef := fs.NArg() == 1
+	issue, system, systemSource, err := transitionsScope(ctx, fs.Arg(0), hasIssueRef, systemFlag)
+	if err != nil {
+		return err
 	}
 	var issueSlug string
-	var issue *tracker.Issue
-	switch {
-	case hasIssueRef:
-		found, _, err := findIssueOrErr(ctx, issueRef)
-		if err != nil {
-			return err
-		}
-		issue = found
-		dept = proj.DepartmentOf(issue)
-		system = issue.System
-		issueSlug = issue.Slug
-		systemSource = fmt.Sprintf("issue %s", issue.Slug)
-	case systemFlag != "":
-		system = systemFlag
-		systemSource = fmt.Sprintf("--system %s", systemFlag)
+	if issue != nil {
+		dept, issueSlug = proj.DepartmentOf(issue), issue.Slug
 	}
 
 	if candidate != "" {
@@ -436,41 +437,93 @@ func runProcessTransitions(ctx *Context, args []string) error {
 		scoped = wf.ForSystem(system)
 	}
 
-	header := "== Transition Rules =="
-	switch {
-	case scoped.ActiveType != "" && system != "" && hasIssueRef:
-		header = fmt.Sprintf("== Transition Rules — type %q, system %q (%s) ==", scoped.ActiveType, system, systemSource)
-	case scoped.ActiveType != "" && hasIssueRef:
-		header = fmt.Sprintf("== Transition Rules — type %q (issue %s; no system overlay) ==", scoped.ActiveType, issueSlug)
-	case scoped.ActiveType != "" && system != "":
-		header = fmt.Sprintf("== Transition Rules — type %q, system %q ==", scoped.ActiveType, system)
-	case scoped.ActiveType != "" && typeFlag != "":
-		header = fmt.Sprintf("== Transition Rules — type %q ==", scoped.ActiveType)
-	case hasIssueRef && system != "":
-		header = fmt.Sprintf("== Transition Rules — system %q (%s) ==", system, systemSource)
-	case hasIssueRef:
-		header = fmt.Sprintf("== Transition Rules — issue %s (no system overlay; project default) ==", issueSlug)
-	case system != "":
-		header = fmt.Sprintf("== Transition Rules — system %q ==", system)
-	}
-	fmt.Fprintln(ctx.Stdout, header)
-	if candidate != "" {
-		fmt.Fprintf(ctx.Stdout, "Workflow file: %s\n", candidateLabel(candidate))
-	} else {
-		fmt.Fprintf(ctx.Stdout, "Workflow file: %s\n", issueWorkflowFileLabel(proj, wf))
-	}
-	if !hasIssueRef && candidate == "" {
-		printWorkflowDepartments(ctx.Stdout, proj, dept, "process transitions")
-	}
-	if wf.HasTypes() && scoped.ActiveType == "" {
-		fmt.Fprintf(ctx.Stdout, "(base rules with no type applied; types: %s — pass --type <name> or an issue slug)\n", strings.Join(wf.TypeNames(), ", "))
-	}
-	fmt.Fprintln(ctx.Stdout)
+	fmt.Fprintln(ctx.Stdout, transitionsHeader(scoped.ActiveType, system, systemSource, issueSlug, typeFlag, hasIssueRef))
+	printTransitionsSource(ctx.Stdout, proj, wf, scoped, candidate, dept, hasIssueRef)
 
 	statusOrder := scoped.GetStatusOrder()
+	renderTransitions(ctx.Stdout, scoped, statusOrder)
+	printTransitionsFooter(ctx.Stdout, scoped, system)
+	if candidate != "" {
+		printCandidateLint(ctx.Stdout, candidate, proj, "process transitions")
+		return nil
+	}
+	// The Product hall draws this workflow; point the owner at a station.
+	if dept == "" && len(statusOrder) > 0 {
+		printHallPointer(ctx.Stdout, proj, statusOrder)
+	}
+	return nil
+}
+
+// printTransitionsSource prints which workflow file the rules come from,
+// the project's departments when no issue or candidate is named, and a
+// note when the rules carry no type.
+func printTransitionsSource(w io.Writer, proj *tracker.Project, wf, scoped *tracker.WorkflowConfig, candidate, dept string, hasIssueRef bool) {
+	if candidate != "" {
+		fmt.Fprintf(w, "Workflow file: %s\n", candidateLabel(candidate))
+	} else {
+		fmt.Fprintf(w, "Workflow file: %s\n", issueWorkflowFileLabel(proj, wf))
+	}
+	if !hasIssueRef && candidate == "" {
+		printWorkflowDepartments(w, proj, dept, "process transitions")
+	}
+	if wf.HasTypes() && scoped.ActiveType == "" {
+		fmt.Fprintf(w, "(base rules with no type applied; types: %s — pass --type <name> or an issue slug)\n", strings.Join(wf.TypeNames(), ", "))
+	}
+	fmt.Fprintln(w)
+}
+
+// printHallPointer points the owner at the Product hall's stations, gates
+// and CI for this workflow.
+func printHallPointer(w io.Writer, proj *tracker.Project, statusOrder []string) {
+	hall := viewerBaseURL(proj) + "/p/" + proj.Slug + "/hall"
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "In the viewer, the Product hall opens each status: %s/station/<status> (e.g. %s/station/%s); gates %s/gate/<status>, CI %s/ci\n", hall, hall, strings.ToLower(fragmentStatus(statusOrder[len(statusOrder)/2])), hall, hall)
+}
+
+// transitionsScope is the issue named by the positional (when hasIssueRef)
+// and the system the rules are scoped to, with where that system came from.
+func transitionsScope(ctx *Context, issueRef string, hasIssueRef bool, systemFlag string) (*tracker.Issue, string, string, error) {
+	switch {
+	case hasIssueRef:
+		issue, _, err := findIssueOrErr(ctx, issueRef)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return issue, issue.System, fmt.Sprintf("issue %s", issue.Slug), nil
+	case systemFlag != "":
+		return nil, systemFlag, fmt.Sprintf("--system %s", systemFlag), nil
+	}
+	return nil, "", "", nil
+}
+
+// transitionsHeader is process transitions' first line: the type, system
+// or issue the rules are scoped to.
+func transitionsHeader(activeType, system, systemSource, issueSlug, typeFlag string, hasIssueRef bool) string {
+	switch {
+	case activeType != "" && system != "" && hasIssueRef:
+		return fmt.Sprintf("== Transition Rules — type %q, system %q (%s) ==", activeType, system, systemSource)
+	case activeType != "" && hasIssueRef:
+		return fmt.Sprintf("== Transition Rules — type %q (issue %s; no system overlay) ==", activeType, issueSlug)
+	case activeType != "" && system != "":
+		return fmt.Sprintf("== Transition Rules — type %q, system %q ==", activeType, system)
+	case activeType != "" && typeFlag != "":
+		return fmt.Sprintf("== Transition Rules — type %q ==", activeType)
+	case hasIssueRef && system != "":
+		return fmt.Sprintf("== Transition Rules — system %q (%s) ==", system, systemSource)
+	case hasIssueRef:
+		return fmt.Sprintf("== Transition Rules — issue %s (no system overlay; project default) ==", issueSlug)
+	case system != "":
+		return fmt.Sprintf("== Transition Rules — system %q ==", system)
+	}
+	return "== Transition Rules =="
+}
+
+// renderTransitions prints the initial state, then each transition once:
+// in the order of the status it goes to, then the rest as written.
+func renderTransitions(w io.Writer, scoped *tracker.WorkflowConfig, statusOrder []string) {
 	if len(statusOrder) > 0 {
 		first := statusOrder[0]
-		fmt.Fprintf(ctx.Stdout, "  → %-26s  Initial state — title only\n", first)
+		fmt.Fprintf(w, "  → %-26s  Initial state — title only\n", first)
 	}
 
 	rendered := map[string]bool{}
@@ -484,7 +537,7 @@ func runProcessTransitions(ctx *Context, args []string) error {
 				continue
 			}
 			rendered[key] = true
-			renderTransition(ctx.Stdout, t, scoped)
+			renderTransition(w, t, scoped)
 		}
 	}
 	for _, t := range scoped.Transitions {
@@ -493,11 +546,15 @@ func runProcessTransitions(ctx *Context, args []string) error {
 			continue
 		}
 		rendered[key] = true
-		renderTransition(ctx.Stdout, t, scoped)
+		renderTransition(w, t, scoped)
 	}
+}
 
-	fmt.Fprintln(ctx.Stdout)
-	fmt.Fprintln(ctx.Stdout, "Transitions are strict — you cannot skip required statuses.")
+// printTransitionsFooter prints the strictness note, the optional and
+// global statuses, and, on the default workflow, its system overlays.
+func printTransitionsFooter(w io.Writer, scoped *tracker.WorkflowConfig, system string) {
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Transitions are strict — you cannot skip required statuses.")
 
 	var optional []string
 	var globalStatuses []string
@@ -510,10 +567,10 @@ func runProcessTransitions(ctx *Context, args []string) error {
 		}
 	}
 	if len(optional) > 0 {
-		fmt.Fprintf(ctx.Stdout, "\nOptional statuses (skippable on forward transitions): %s\n", strings.Join(optional, ", "))
+		fmt.Fprintf(w, "\nOptional statuses (skippable on forward transitions): %s\n", strings.Join(optional, ", "))
 	}
 	if len(globalStatuses) > 0 {
-		fmt.Fprintf(ctx.Stdout, "Global statuses (transitions from them to any status are allowed): %s\n", strings.Join(globalStatuses, ", "))
+		fmt.Fprintf(w, "Global statuses (transitions from them to any status are allowed): %s\n", strings.Join(globalStatuses, ", "))
 	}
 
 	if system == "" && len(scoped.Systems) > 0 {
@@ -522,22 +579,11 @@ func runProcessTransitions(ctx *Context, args []string) error {
 			names = append(names, name)
 		}
 		sort.Strings(names)
-		fmt.Fprintln(ctx.Stdout)
-		fmt.Fprintln(ctx.Stdout, "This is the project's default workflow. Per-system overlays are configured for:")
-		fmt.Fprintf(ctx.Stdout, "  %s\n", strings.Join(names, ", "))
-		fmt.Fprintln(ctx.Stdout, "Run 'issue-cli process transitions --system <name>' or 'issue-cli process transitions <issue-slug>' to see the rules for a specific workflow.")
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "This is the project's default workflow. Per-system overlays are configured for:")
+		fmt.Fprintf(w, "  %s\n", strings.Join(names, ", "))
+		fmt.Fprintln(w, "Run 'issue-cli process transitions --system <name>' or 'issue-cli process transitions <issue-slug>' to see the rules for a specific workflow.")
 	}
-	if candidate != "" {
-		printCandidateLint(ctx.Stdout, candidate, proj, "process transitions")
-		return nil
-	}
-	// The Product hall draws this workflow; point the owner at a station.
-	if dept == "" && len(statusOrder) > 0 {
-		hall := viewerBaseURL(proj) + "/p/" + proj.Slug + "/hall"
-		fmt.Fprintln(ctx.Stdout)
-		fmt.Fprintf(ctx.Stdout, "In the viewer, the Product hall opens each status: %s/station/<status> (e.g. %s/station/%s); gates %s/gate/<status>, CI %s/ci\n", hall, hall, strings.ToLower(fragmentStatus(statusOrder[len(statusOrder)/2])), hall, hall)
-	}
-	return nil
 }
 
 func renderTransition(w io.Writer, t tracker.WorkflowTransition, wf *tracker.WorkflowConfig) {
@@ -776,158 +822,3 @@ func maxNamedWidth(items []tracker.SchemaNamedDoc) int {
 	}
 	return w
 }
-
-const processOverviewText = `== Dark Factory ==
-
-You are working with a markdown-based issue tracker.
-Issues are .md files in issues/<System>/ directories.
-
-== Workflow ==
-Every issue follows this lifecycle:
-  idea → in design → backlog → in progress → testing → human-testing → documentation → shipping → done
-
-== What each status means ==
-  idea           Raw concept, just a title and rough description
-  in design      Fleshing out requirements, approach, edge cases
-  backlog        Designed and ready to implement
-  in progress    Actively being worked on
-  testing        Implementation done, verifying correctness
-  human-testing  Manual verification by humans
-  documentation  Updating docs to reflect the change
-  shipping       Committing and pushing the changes
-  done           Shipped, tested, documented
-
-== Rules ==
-  - Always use 'start' to begin work once the issue is approved for in progress in the viewer
-  - Do NOT use 'claim' to begin work — it only sets assignee without starting
-  - Never skip statuses — follow the order strictly
-  - Always update docs before marking done
-  - Reference other issues with #<slug> in the body
-  - Use checkboxes [x] to track subtasks and acceptance criteria
-
-== IMPORTANT: Command output ==
-  - NEVER suppress stderr (no 2>/dev/null) — errors contain critical workflow guidance
-  - NEVER use || true to ignore failures — non-zero exit codes mean something went wrong
-  - ALWAYS read and act on the full output of every command — it contains next steps
-  - If a command fails, fix the issue it describes, do not retry blindly
-
-== Build/test failures from unrelated WIP files ==
-  - If 'make test' or the build fails due to pre-existing untracked/WIP files unrelated to
-    your issue, document the failure in a comment (issue-cli comment <slug> --text "..."),
-    note that the cause is unrelated to your changes, and stop — do NOT modify, stash, or
-    delete those files
-
-== When you pick up an issue ==
-  1. If the issue is in backlog, confirm it is approved for in-progress in the viewer
-  2. issue-cli start <slug>          — starts the approved issue, claims it, and shows next steps
-  3. If 'start' says approval is missing, stop and ask the human to approve it in the viewer
-  4. Do the work, check off items
-  5. Add ## Test Plan section with ### Automated and ### Manual
-  6. issue-cli transition <slug> --to "testing"
-  7. Log test results: issue-cli comment <slug> --text "tests: ..."
-  8. issue-cli transition <slug> --to "documentation"
-  9. Update docs: issue-cli comment <slug> --text "docs: ..."
-  10. issue-cli transition <slug> --to "shipping"
-  11. Commit and push the changes; check off the Shipping section
-  12. issue-cli done <slug>
-
-== Quick start ==
-  issue-cli next --version 0.1    — find work for version 0.1
-  issue-cli start <slug>          — pick up an issue at any status (claims + advances handoff states)
-  issue-cli done <slug>           — finish when complete
-
-Run 'issue-cli process <topic>' for details:
-  workflow, format, transitions, schema, changes, testing, docs, systems, references
-`
-
-const processFormatText = `== Issue File Format ==
-
----
-title: "Fix heat calculation overflow"
-status: "idea"
-system: "Combat"
-version: "0.1"
-assignee: "my-bot"
-priority: "high"
-labels:
-  - bug
-  - combat
----
-
-Description in markdown. Supports checkboxes and #<slug> references.
-
-== Required ==
-  title — issue title (used to generate the URL slug)
-
-== Optional ==
-  status, system, version, assignee, priority, labels, created
-
-== Decisions ==
-  Numbered lines under ## Decisions (written by 'issue-cli decide'; listed
-  on the viewer's Decisions tab). Ask questions in chat; record the outcome:
-  - **D-3** · 2026-10-06 · chat: Only the main keep heals (replaces sim/x#D-1)
-  Cite one from another issue as <slug>#D-n. A replaced decision that open
-  issues still cite is "stale". See: issue-cli help decide
-`
-
-const processTestingText = `== Test Plan Convention ==
-
-Before transitioning from testing → documentation, the issue body
-must contain a ## Test Plan section with two subsections:
-
-## Test Plan
-
-### Automated
-List tests you wrote. Include file paths and what they verify.
-- [x] Unit: path/to/test.cs — what it tests
-- [x] Integration: path/to/test.go — what it tests
-- [ ] E2E: not applicable
-
-### Manual
-Steps for a human to perform. You design these but cannot check them off.
-- [ ] Load a mech with 5+ heat sinks, fire all weapons
-- [ ] Verify heat bar stays in range
-
-Rules:
-  - ### Automated must have at least one entry
-  - ### Manual must have at least one entry
-  - You check off ### Automated as you write tests
-  - Only humans check off ### Manual items
-  - A test results comment is required:
-    issue-cli comment <slug> --text "tests: 3 unit tests added, all passing"
-  - When the project has a playtest system, write the ### Manual steps as a
-    playtest session (step id = checkbox id) so a machine runs what it can
-    and the owner sees only the judgement steps: issue-cli process playtest
-
-To add a Test Plan section to an issue:
-  issue-cli append <slug> --body "## Test Plan
-
-### Automated
-- description of test
-
-### Manual
-- step for human to verify"
-`
-
-const processDocsText = `== Documentation Convention ==
-
-Before marking an issue as done, you must log what docs were updated:
-
-  issue-cli comment <slug> --text "docs: updated combat/heat.md"
-  issue-cli comment <slug> --text "docs: not needed, internal refactor"
-
-The "docs:" prefix is required. This is an honor system — the CLI
-validates that the comment exists but trusts its content.
-`
-
-const processReferencesText = `== Issue References ==
-
-Use #<slug> in the issue body to link to other issues:
-  See #combat/fix-heat-overflow for related work.
-  This depends on #321 (looked up by filename).
-
-References are resolved by:
-  1. Full slug match (e.g. #combat/fix-heat-overflow)
-  2. Title slug match (e.g. #fix-heat-overflow)
-  3. Filename match (e.g. #321 if the file is 321.md)
-`

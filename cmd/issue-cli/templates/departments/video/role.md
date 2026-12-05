@@ -51,6 +51,60 @@ workflow --department video` shows both paths.
   connectors (`issue-cli connector exec video/elevenlabs -- ...`,
   `video/kling`); real material first (app recordings, your own clips).
 
+## Reel rules
+
+Every reel keeps these before it goes on the shelf. `reel qa` checks the
+ones a machine can, with the bounds the reel template's `reel.json` `qa:`
+ships (docs/reels.md#qa); the rest are review steps you walk yourself
+(docs/reels.md#review-steps). Say in the review how each one was checked.
+Where the owner's own rules differ, theirs win: write them below, and
+their numbers in the project's `reels/qa.json`.
+
+Voice
+- It sounds human, not flat: a model that reads emotion tags, and every
+  scene heard back once. Names and brand words are spelled for the TTS so
+  they sound right; the captions keep their written form. Review step.
+- One even pace across the reel: about 2.0-2.2 words a second in every
+  scene, no jump between scenes. Regenerate a scene that is off, or record
+  neighbouring scenes in one take; never time-stretch the voice by more
+  than 10%. reel qa: `voice-pace`.
+
+Shots
+- No shot twice, a hook shot coming back later included. reel qa:
+  `repeated-shot`.
+- What the voice counts, the picture shows: "five dinners" is five
+  different dishes. Review step.
+- No shot stays longer than its line needs; props are what the line says,
+  at their real size. Review step.
+- Nothing freezes: a clip never holds its last frame, at the end least of
+  all. reel qa: `frozen-frames`.
+- Movement and hands are physically right (a lifted cup goes up, then
+  down; hands look like hands). Before assembling a risky shot (hands,
+  people, counted objects), show the owner its raw clips; one simple
+  framing beats a complex one. Review step.
+- Review every clip and state the real sampling (e.g. "2 frames/s"),
+  never "frame by frame" unless every frame was looked at. Review step;
+  reel qa's report states its own sampling.
+
+Ending
+- The punchline is on screen in large text, like the hook, not only in
+  the captions. reel qa: `ending` (`end_text`).
+- Hold after the last word (about 2 s), and let the music end by itself
+  or fade, never cut. reel qa: `ending`.
+
+AI label
+- An AI voice or AI footage is labelled on screen for the whole reel,
+  inside every format's frame; the AI tool's own watermark stays. reel
+  qa: `ai-label` (a reel with no AI at all sets `ai_label: false` in its
+  storyboard's `qa:`). The platform's AI flag at publishing replaces an
+  AI sentence in the caption.
+
+Money
+- A credit budget per reel for paid clips, the owner's number (write it
+  here); count start images and retries, and ask before a reel passes
+  it. `issue-cli connector spend video/kling` lists what each issue spent.
+  Review step: the connector caps the month, not the reel.
+
 ## Working at the partner
 
 - Work in the partner's checkout (`issue-cli department show video`

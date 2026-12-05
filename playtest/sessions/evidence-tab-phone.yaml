@@ -1,5 +1,6 @@
 session: evidence-tab-phone
-issue: ui/evidence-tab-proof-shots-and-criteria
+issue: ui/station-timeline-and-evidence-tabs-gaps-g77-g78
+issue_was: ui/evidence-tab-proof-shots-and-criteria
 title: On a phone the Evidence tab stacks, Verdict first, with no sideways scroll
 scenario: evidence-tab
 
@@ -11,7 +12,6 @@ session_checks:
 steps:
   - id: TP7
     title: At 390 px the Verdict comes first and nothing scrolls sideways
-    proves: [AC15]
     setup:
       - open: /p/{project}/issue/ui/evidence-demo?tab=evidence
     checks:

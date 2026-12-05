@@ -25,7 +25,7 @@ The agent starts with these environment variables set, among others (see [Agent 
 - `ISSUE_CLI_LOG`
 - `ISSUE_VIEWER_SERVER_PWD`
 
-The issue detail page can also notify the active tmux-backed agent session when a human grants approval. Approval metadata on the issue remains the source of truth, and the UI reports whether the follow-up notification reached a matching session. That notification is the hand-off: the agent asks for approval in chat, then stops and ends its turn, and the approval message wakes it. Agents don't block or poll; `--wait` was removed from `issue-cli` in v0.49.0.
+The station can also notify the active tmux-backed agent session when a human grants approval. Approval metadata on the issue remains the source of truth, and the UI reports whether the follow-up notification reached a matching session. That notification is the hand-off: the agent asks for approval in chat, then stops and ends its turn, and the approval message wakes it. Agents don't block or poll; `--wait` was removed from `issue-cli` in v0.49.0.
 
 ## 2. First Commands
 
@@ -133,7 +133,7 @@ If the agent finds a bug in `issue-cli` or the workflow engine (not in its own p
 issue-cli report-bug "description"
 ```
 
-The report becomes a `cli-bug` issue on the engine project's board (issue-viewer), or a `report:` comment on the open issue with the same title. The output names the issue. On a machine without the engine project, the report is queued in `~/.local/share/issue-cli/bug-reports/` and sent later. See [`report-bug`](CLI/overview.md#report-bug).
+The report becomes a `cli-bug` issue on the engine project's board (issue-viewer), or a `report:` comment on the open issue with the same title, or on the closed one when your build lacks its fix. The output names the issue. On a machine without the engine project, the report is queued in `~/.local/share/issue-cli/bug-reports/` and sent later. See [`report-bug`](CLI/overview.md#report-bug).
 
 ## 9. Persistence
 

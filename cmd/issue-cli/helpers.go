@@ -400,8 +400,19 @@ func printCheckboxes(w io.Writer, body string, owner func(tracker.CheckboxItem) 
 		} else {
 			fmt.Fprintf(w, "  %d. [%s] %s%s\n", it.Index, mark, prefix, it.Text)
 		}
+		printBoxMore(w, it.More)
 	}
 	return marked
+}
+
+// printBoxMore prints the lines written under a box (CheckboxItem.More).
+func printBoxMore(w io.Writer, more string) {
+	if more == "" {
+		return
+	}
+	for _, line := range strings.Split(more, "\n") {
+		fmt.Fprintf(w, "      %s\n", line)
+	}
 }
 
 // ownerMark is what a box listing puts before an owner box's text.

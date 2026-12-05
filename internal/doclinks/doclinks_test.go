@@ -123,6 +123,7 @@ func TestCheckReadsTheExactCase(t *testing.T) {
 // TestRepoDocLinks is the link check (make link-check): every relative link
 // in the repo's tracked markdown points at a file. Issue files, scenario
 // fixtures and testdata are left out: their links point into other trees.
+// not a guard test: make link-check runs it as a step of its own.
 func TestRepoDocLinks(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -156,4 +157,45 @@ func skipped(f string) bool {
 		return true
 	}
 	return strings.Contains("/"+f, "/testdata/")
+}
+
+// TestCodeStructureNamesEveryPackage keeps docs/code-structure.md whole: every
+// folder under internal/, cmd/ and tools/ that holds Go files starts a line of
+// the page (the folder itself or a file in it), so a new package is named there when it is added.
+func TestCodeStructureNamesEveryPackage(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile(filepath.Join(root, "docs", "code-structure.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var starts []string // the first word of each line
+	for _, line := range strings.Split(string(page), "\n") {
+		f := strings.Fields(line)
+		if len(f) > 0 {
+			starts = append(starts, f[0])
+		}
+	}
+	for _, top := range []string{"internal", "cmd", "tools"} {
+		entries, err := os.ReadDir(filepath.Join(root, top))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			goFiles, _ := filepath.Glob(filepath.Join(root, top, e.Name(), "*.go"))
+			if len(goFiles) == 0 {
+				continue
+			}
+			p := top + "/" + e.Name()
+			named := slices.ContainsFunc(starts, func(w string) bool { return w == p || strings.HasPrefix(w, p+"/") })
+			if !named {
+				t.Errorf("docs/code-structure.md names no %s: add a line starting with %s/ saying what it holds", p, p)
+			}
+		}
+	}
 }

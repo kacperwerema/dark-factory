@@ -40,7 +40,8 @@ Pass hq, product or a department to print only that box.
 --context prints where the tokens come from instead: every turn re-reads
 the whole context (input + cache read + cache write of one API call), so
 a session costs its context × turns. Per box and for the top sessions of
-the last --days calendar days (default 7): sessions, turns, the floor
+the last --days calendar days (default 7), or of --since/--until as for
+--kinds: sessions, turns, the floor
 (the first turn's context: CLAUDE.md, the briefing, tools and skills,
 before any work; the median over the box's sessions), median and max
 context per turn, compactions, and the floor's share (floor × turns over
@@ -59,7 +60,7 @@ worker sessions' floor per day (the context health family).
 
 --kinds prints where the tokens go by kind of session instead, for the
 last --days calendar days (default 7) or --since/--until (a date or an
-RFC 3339 time): per project and kind (workers, leads, subagents,
+RFC 3339 time with an offset, seconds optional: 2026-11-29T04:00+01:00): per project and kind (workers, leads, subagents,
 post-mortems, critics, sweeps, lead-flush and other jobs, benchmark runs,
 health reviews, your own sessions) sessions, turns, tokens read (input +
 cache), output, est. USD, share of the window's USD and % of the weekly
@@ -79,13 +80,20 @@ issue-cli transition call; refused when its result was an error),
 validate (make validate, or reading its log), read (one Read, or one
 cat/head/tail/nl/sed -n of one file), red round (any other turn while a
 check of the issue's rounds or the session's make validate is red),
-rest; with the context each cause's
-turns read. Three counts name turns a batch would save: dry runs
-(transition calls with --dry-run), follow-on reads (a read turn
-straight after another read turn of the same session) and follow-on
-read-only turns (one read-only call: Read, Grep, Glob, or a shell call
-of grep/ls/sed -n/cat, read-only git or issue-cli, straight after
-another; with the context they read). Pass a slug for
+edit (Edit/Write, or a shell patch: heredoc, sed -i, gofmt -w), run
+(go/make, not validate), git, issue-cli read (an issue-cli call that
+only prints: show, checklist, memory, ref, codemap, affected, …),
+explore (Grep/Glob, or a shell search or listing: grep -r, ls, find, a
+read of several files), text only (no tool call), rest; with the
+context each cause's turns read. Four counts name turns a batch would
+save: dry runs (transition calls with --dry-run), follow-on reads (a
+read turn straight after another read turn of the same session),
+follow-on read-only turns (one read-only call: Read, Grep, Glob, or a
+shell call of grep/ls/sed -n/cat, read-only git or issue-cli, straight
+after another; the read nudge's strict trigger) and follow-on explore
+turns (an explore, git or issue-cli read turn of one
+call straight after another read-only turn of one call), with the
+context they read. Pass a slug for
 one issue. Command text is read only to pick
 the cause; nothing of it is kept.
 
@@ -102,7 +110,8 @@ Examples:
   issue-cli spend marketing
   issue-cli spend --json
   issue-cli spend --context
-  issue-cli spend --context --days 1 product`,
+  issue-cli spend --context --days 1 product
+  issue-cli spend --context --since 2026-11-29T04:00+01:00`,
 	Run: runSpend,
 }
 
@@ -114,10 +123,14 @@ var loadSpend = func(ctx *Context) *spend.Report {
 	return spend.Load(ctx.Project, issues, ctx.now(), spend.Options{})
 }
 
-// loadContext is the project's context numbers over days; a seam for tests.
-var loadContext = func(ctx *Context, days int) *spend.ContextReport {
+// loadContext is the project's context numbers over the last days calendar
+// days, or with days 0 over the window w; a seam for tests.
+var loadContext = func(ctx *Context, w spendWindow, days int) *spend.ContextReport {
 	issues, _ := tracker.LoadIssues(ctx.Project.IssueDir)
-	return spend.LoadContext(ctx.Project, issues, ctx.now(), days, spend.Options{})
+	if days > 0 {
+		return spend.LoadContext(ctx.Project, issues, ctx.now(), days, spend.Options{})
+	}
+	return spend.LoadContextWindow(ctx.Project, issues, w.since, w.until, spend.Options{})
 }
 
 func runSpend(ctx *Context, args []string) error {
@@ -126,15 +139,18 @@ func runSpend(ctx *Context, args []string) error {
 	days := fs.Int("days", spend.ContextDays, "with --context, --kinds or --turns: calendar days back, today included")
 	kinds := fs.Bool("kinds", false, "tokens, est. USD and share by project and kind of session (workers by type and stage, leads, subagents, post-mortems, critics, sweeps, jobs, benchmark, yours)")
 	allProjects := fs.Bool("all-projects", false, "with --kinds: every project in projects.yaml, and the folders of none as other")
-	turns := fs.Bool("turns", false, "each issue's worker turns by cause: transition, validate, read, red round, rest")
-	since := fs.String("since", "", "with --kinds or --turns: the window's start, a date or an RFC 3339 time (instead of --days)")
-	until := fs.String("until", "", "with --kinds or --turns: the window's end (default now; a date counts the whole day)")
+	turns := fs.Bool("turns", false, "each issue's worker turns by cause: transition, validate, read, red round, edit, run, git, issue-cli read, explore, text only, rest")
+	since := fs.String("since", "", "with --context, --kinds or --turns: the window's start, a date or an RFC 3339 time (instead of --days)")
+	until := fs.String("until", "", "with --context, --kinds or --turns: the window's end (default now; a date counts the whole day)")
 	pricesFile := fs.String("prices", "", "with --kinds: read prices and weekly_limit from this file instead of prices.yaml")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	noBox := maxArgs(0, fmt.Errorf("--kinds takes no box: it reads the whole project (--all-projects: every one)"))
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(1), func(fs *flag.FlagSet) error {
+		if *turns || !*kinds && !*allProjects {
+			return nil
+		}
+		return noBox(fs)
+	}); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 {
-		return unexpectedArgError(fs, fs.Arg(1))
 	}
 	pos := fs.Args()
 	if *allProjects && !*turns {
@@ -147,19 +163,23 @@ func runSpend(ctx *Context, args []string) error {
 		return fmt.Errorf("--all-projects goes with --kinds: --turns reads this project's issues")
 	case *pricesFile != "" && !*kinds:
 		return fmt.Errorf("--prices goes with --kinds: issue-cli spend --kinds --prices %s", *pricesFile)
-	case (*since != "" || *until != "") && !*kinds && !*turns:
-		if *withContext {
-			return fmt.Errorf("--since and --until go with --kinds or --turns; --context counts calendar days back: issue-cli spend --context --days <n>")
-		}
-		return fmt.Errorf("--since and --until go with --kinds or --turns (issue-cli spend --kinds --since <date>); --context counts calendar days back: issue-cli spend --context --days <n>")
+	case (*since != "" || *until != "") && !*kinds && !*turns && !*withContext:
+		return fmt.Errorf("--since and --until go with --context, --kinds or --turns: issue-cli spend --kinds --since <date> (or --days <n>); plain spend reads the last 4 weeks")
 	}
-	if *kinds || *turns {
+	if *kinds || *turns || *withContext {
 		if *days < 1 {
 			return fmt.Errorf("--days must be 1 or more, got %d", *days)
 		}
 		w, err := spendWindowOf(ctx.now(), *days, daysSet(fs), *since, *until)
 		if err != nil {
 			return err
+		}
+		if *withContext {
+			n := *days
+			if *since != "" || *until != "" {
+				n = 0
+			}
+			return runSpendContext(ctx, pos, w, n)
 		}
 		if *turns {
 			slug := ""
@@ -168,16 +188,7 @@ func runSpend(ctx *Context, args []string) error {
 			}
 			return runSpendTurns(ctx, w, slug)
 		}
-		if len(pos) == 1 {
-			return fmt.Errorf("--kinds takes no box: it reads the whole project (--all-projects: every one)")
-		}
 		return runSpendKinds(ctx, w, *allProjects, *pricesFile)
-	}
-	if *withContext {
-		if *days < 1 {
-			return fmt.Errorf("--days must be 1 or more, got %d", *days)
-		}
-		return runSpendContext(ctx, pos, *days)
 	}
 	if daysSet(fs) {
 		return fmt.Errorf("--days goes with --context, --kinds or --turns: issue-cli spend --kinds --days %d", *days)
@@ -228,9 +239,10 @@ func daysSet(fs interface{ Visit(func(*flag.Flag)) }) bool {
 	return set
 }
 
-// runSpendContext prints spend --context: the whole project, or one box.
-func runSpendContext(ctx *Context, pos []string, days int) error {
-	rep := loadContext(ctx, days)
+// runSpendContext prints spend --context: the whole project, or one box,
+// over the last days calendar days or (days 0) the window win.
+func runSpendContext(ctx *Context, pos []string, win spendWindow, days int) error {
+	rep := loadContext(ctx, win, days)
 	boxes := rep.Boxes
 	if len(pos) == 1 {
 		b := rep.Find(pos[0])
@@ -250,10 +262,18 @@ func runSpendContext(ctx *Context, pos []string, days int) error {
 		return writeJSON(ctx.Stdout, rep)
 	}
 	w := ctx.Stdout
-	fmt.Fprintf(w, "Context per turn since %s (%d days; Claude Code transcripts on this machine, main sessions only)\n", rep.Since.Format("2006-01-02"), rep.Days)
+	if rep.Days > 0 {
+		fmt.Fprintf(w, "Context per turn since %s (%d days; Claude Code transcripts on this machine, main sessions only)\n", rep.Since.Format("2006-01-02"), rep.Days)
+	} else {
+		fmt.Fprintf(w, "Context per turn, %s; Claude Code transcripts on this machine, main sessions only\n", windowText(rep.Since, rep.Until))
+	}
 	fmt.Fprintln(w, "A turn re-reads its whole context; the floor is the first turn's (CLAUDE.md, briefing, tools), median over sessions.")
 	if rep.All.Sessions == 0 {
-		fmt.Fprintf(w, "No session of this project in the last %d days.\n", rep.Days)
+		if rep.Days > 0 {
+			fmt.Fprintf(w, "No session of this project in the last %d days.\n", rep.Days)
+		} else {
+			fmt.Fprintln(w, "No session of this project in the window.")
+		}
 		return nil
 	}
 	if len(pos) == 0 {

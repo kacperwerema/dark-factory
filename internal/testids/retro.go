@@ -5,8 +5,6 @@ func init() {
 		// The hall's Retro page (templates/retro_wb.html, Workshop Board L2):
 		// retros to sort, the selected one's findings and their bins.
 		"retro.page",
-		"retro.classic",
-		"retro.classic.pager",
 		"retro.presort",
 		"retro.presort.agent.*",
 		"retro.presort.run",

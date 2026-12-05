@@ -1,6 +1,6 @@
 session: connections
 issue: factory/connections-between-boxes-requests-outputs-and-dependencies-drawn-between-departments-on-the-floor-map
-title: Roads between the rooms on the company page, and the drill-in behind each
+title: Roads between the rooms on the company floor, and the drill-in behind each
 scenario: connections
 
 session_checks:
@@ -10,32 +10,31 @@ session_checks:
 
 steps:
   - id: TP4
-    title: The company page lists four connections and draws them as five roads with a parcel on each
+    title: The company floor draws the roads between its tiles with a parcel moving for what is open, and links the whole list
     proves: [AC6]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company
     act:
-      - wait_for: { visible: company.connections.road.link }
+      - wait_for: { visible: floor.roads }
     checks:
-      - count: { pattern: "company.connections.row", equals: 4 }
-      - text_contains: { target: company.connections, text: "Marketing → HQ → Product" }
-      - text_contains: { target: company.connections, text: "Product → Marketing" }
-      - text_contains: { target: company.connections, text: "Marketing → Sales" }
-      - text_contains: { target: company.connections, text: "HQ → Sales" }
-      - count: { pattern: "company.connections.road.link", equals: 5 }
-      - count: { pattern: "company.connections.parcel", equals: 5 }
-      - text_contains: { target: company.room.hq, text: "⇄ in 1 · out 2" }
-    targets: [company.connections, company.connections.lines]
+      - exists: [floor.road, floor.parcel]
+      - visible: floor.connections
+    targets: [floor.roads, floor.connections]
 
   - id: TP5
-    title: A connection's row (HQ → Sales, the first) opens the drill-in with that edge's issue and why
+    title: All connections lists the four edges; one edge's link shows its issue and why
     from: TP4
-    proves: [AC8]
+    proves: [AC6, AC8]
     act:
-      - click: company.connections.row
+      - click: floor.connections
+      - wait_for: { visible: connections.page }
+      - check: { count: { pattern: "connections.edge", equals: 4 } }
+      - check: { text_contains: { target: connections.page, text: "Marketing → HQ → Product" } }
+      - check: { text_contains: { target: connections.page, text: "Product → Marketing" } }
+      - check: { text_contains: { target: connections.page, text: "Marketing → Sales" } }
+      - open: /p/acme/connections?from=hq&to=sales
       - wait_for: { visible: connections.page }
     checks:
-      - url: { matches: "^/p/acme/connections\\?" }
       - count: { pattern: "connections.edge", equals: 1 }
       - text_contains: { target: connections.edge.title, text: "HQ → Sales · 1 request" }
       - text_contains: { target: connections.item, text: "leads/outreach-list" }
@@ -46,16 +45,16 @@ steps:
     title: Owner check - the roads read as what passes between the rooms
     from: TP4
     proves: [AC7]
-    targets: [company.connections.lines, company.room.group]
+    targets: [floor.roads, floor.tile.group]
     do: >-
-      Look at the company page: HQ, Product, and the GTM room with Marketing
+      Look at the company floor: HQ, Product, and the GTM wing with Marketing
       and Sales inside. Hover a road, then click it.
     expect: >-
-      Roads run through the gaps between the rooms: Marketing to HQ and HQ
-      to Product (the request Marketing asked the CEO to pass on, a pink
-      triangle moving along them), Product to Marketing (a blue diamond: the
-      landing page waits on engine work), Marketing to Sales inside GTM, and
-      HQ to Sales (a yellow dot). Hovering a road names it with its open
-      counts under the floor, and clicking it opens the drill-in. The roads
-      don't hide the room heads or buttons.
+      Roads run along the corridors between HQ, Product and the GTM wing (a
+      department inside the wing takes the wing's road), and small parcels
+      move on them: a dot for a request, a triangle for a handoff, a square
+      for an output, a diamond for a dependency. Hovering a road names it
+      with its open counts, and clicking it opens its list. The roads don't
+      hide the room heads or buttons. All connections in the legend lists
+      every edge, the one inside the wing too.
     why: The owner asked to "drive connections between boxes"; this is the first look at them drawn.

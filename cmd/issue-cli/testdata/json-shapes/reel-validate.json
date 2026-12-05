@@ -1,0 +1,9 @@
+{
+  "command": "reel validate good.json",
+  "keys": {
+    ".": "object",
+    "file": "string",
+    "ok": "bool",
+    "problems": "array"
+  }
+}

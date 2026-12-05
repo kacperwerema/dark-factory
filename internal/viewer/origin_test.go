@@ -45,24 +45,38 @@ func TestSameOriginGuard_LetsSameOriginAndReadsThrough(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 	comments := ts.URL + "/p/test-project/issue/bug-in-login/comments"
+	port := ts.URL[strings.LastIndex(ts.URL, ":"):]
 
 	for _, tc := range []struct {
 		name, method string
 		headers      map[string]string
 	}{
-		{"UI fetch", "POST", map[string]string{"Origin": ts.URL, "Sec-Fetch-Site": "same-origin"}},
-		{"origin host case", "POST", map[string]string{"Origin": strings.ToUpper(ts.URL)}},
+		{"UI fetch", "POST", map[string]string{"Origin": "http://localhost" + port, "Sec-Fetch-Site": "same-origin"}},
+		// Host is localhost (below), so the upper-cased Origin differs in letters.
+		{"origin host case", "POST", map[string]string{"Origin": "http://LOCALHOST" + port}},
 		{"no browser headers (curl, issue-cli)", "POST", nil},
 		{"user typed the URL", "POST", map[string]string{"Sec-Fetch-Site": "none"}},
 		{"cross-site read", "GET", map[string]string{"Origin": "http://evil.example", "Sec-Fetch-Site": "cross-site"}},
 	} {
 		req := mustReq(t, tc.method, comments)
+		req.Host = "localhost" + port
 		for k, v := range tc.headers {
 			req.Header.Set(k, v)
 		}
 		if resp, _ := pageResp(t, req); resp.StatusCode == http.StatusForbidden {
 			t.Errorf("%s: %s refused", tc.name, tc.method)
 		}
+	}
+}
+
+// Origin: null (a sandboxed page) has no host; it stays cross-origin even
+// when the request's Host is empty too.
+func TestCrossOrigin_EmptyHostRefused(t *testing.T) {
+	req := httptest.NewRequest("POST", "/p/test-project/issue/bug-in-login/comments", nil)
+	req.Host = ""
+	req.Header.Set("Origin", "null")
+	if !crossOrigin(req) {
+		t.Error("Origin: null with an empty Host: crossOrigin = false, want true")
 	}
 }
 
@@ -159,6 +173,33 @@ func TestHostGuard_LetsLoopbackNamesThrough(t *testing.T) {
 	req.Header.Set("Origin", "http://localhost"+port)
 	if resp, _ := pageResp(t, req); resp.StatusCode == http.StatusMisdirectedRequest || resp.StatusCode == http.StatusForbidden {
 		t.Errorf("same-origin write on localhost refused: %d", resp.StatusCode)
+	}
+}
+
+// Only localhost and names under .localhost are loopback: a name that merely
+// ends in "localhost", or starts with it, is a foreign Host.
+func TestHostGuard_RejectsLookalikeLocalhostNames(t *testing.T) {
+	proj, _ := setupTestProject(t)
+	ts := newTestServer(t, []tracker.Project{proj})
+	defer ts.Close()
+
+	for _, host := range []string{"evillocalhost", "xlocalhost:8080", "localhost.evil.example"} {
+		req := mustReq(t, "GET", ts.URL+"/p/test-project/issue/bug-in-login")
+		req.Host = host
+		if resp, _ := pageResp(t, req); resp.StatusCode != http.StatusMisdirectedRequest {
+			t.Errorf("Host %s: GET = %d, want 421", host, resp.StatusCode)
+		}
+		if !publicRequest(httptest.NewRequest("GET", "http://"+host+"/", nil)) {
+			t.Errorf("Host %s: publicRequest = false, want true", host)
+		}
+	}
+	req := mustReq(t, "GET", ts.URL+"/p/test-project/issue/bug-in-login")
+	req.Host = "foo.localhost"
+	if resp, _ := pageResp(t, req); resp.StatusCode != http.StatusOK {
+		t.Errorf("Host foo.localhost: GET = %d, want 200", resp.StatusCode)
+	}
+	if publicRequest(httptest.NewRequest("GET", "http://foo.localhost/", nil)) {
+		t.Error("Host foo.localhost: publicRequest = true, want false")
 	}
 }
 

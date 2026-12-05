@@ -81,11 +81,11 @@ func runShow(ctx *Context, args []string) error {
 	if line := critiqueLine(ctx.Project.IssueDir, wf, issue); line != "" {
 		fmt.Fprintln(ctx.Stdout, line)
 	}
-	// The sentence the owner reads first on the Issue tab.
+	// The sentence the owner reads first on the station.
 	if brief := tracker.Brief(issue.BodyRaw); brief != "" {
 		fmt.Fprintf(ctx.Stdout, "Brief: %s\n", brief)
 	} else {
-		fmt.Fprintln(ctx.Stdout, "Brief: none. The Issue tab shows the title alone; start the body with a lead paragraph or **In short:**")
+		fmt.Fprintln(ctx.Stdout, "Brief: none. The station shows the title alone; start the body with a lead paragraph or **In short:**")
 	}
 	fmt.Fprintln(ctx.Stdout)
 

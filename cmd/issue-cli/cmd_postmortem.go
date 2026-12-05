@@ -381,7 +381,7 @@ func runPostmortemWrite(ctx *Context, args []string) error {
 	_, body := retro.Parse(string(data))
 	acts, err := postmortem.Check(body, projectRoot(ctx.Project), ctx.Project.AllStatuses())
 	if err != nil {
-		return err
+		return ctx.refuse("postmortem/actions", err)
 	}
 	path, err := postmortem.Save(retrosDir(ctx), postmortem.Meta{Issue: issue.Slug, Title: issue.Title, Status: issue.Status, System: issue.System}, body, ctx.now())
 	if err != nil {

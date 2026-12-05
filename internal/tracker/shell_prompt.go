@@ -92,14 +92,14 @@ func ShellPromptSection(f ShellFacts, p ProjectTests) string {
 func ShellNotes(f ShellFacts, p ProjectTests) []string {
 	var lines []string
 	if f.Shell == "zsh" {
-		lines = append(lines, "- zsh: `$VAR` holding a command doesn't word-split (use a shell function), `$B:h` is a modifier, and unquoted globs fail: quote them (`"+p.glob()+"`)"+zshTraps)
+		lines = append(lines, "- zsh: a `$VAR` holding a command doesn't word-split, so a loop over a list of commands needs a shell function; unquoted globs fail: quote them (`"+p.glob()+"`)"+zshTraps)
 	}
 	if f.RTK {
 		lines = append(lines,
 			rtkNote(p),
-			"- `rtk grep` is ripgrep, and a plain `grep` can be rewritten to it: `--include` fails and prints a false \"0 matches\". Use `-g "+p.glob()+"`.",
+			"- `rtk grep` is ripgrep (a plain `grep` may become it): `--include` fails with a false \"0 matches\"; use `-g "+p.glob()+"`.",
 			pipeNote(p),
-			"- A \"no verdict\" from auto mode means a hook rewrote a call sent beside it: send that call alone.",
+			"- A \"no verdict\" from auto mode means a hook rewrote a call beside it: send that call alone.",
 		)
 	}
 	if f.BSD {
@@ -119,13 +119,13 @@ func rtkNote(p ProjectTests) string {
 	what := strings.Join(shortens, ", ")
 	proxyExample := ""
 	if p.Go {
-		what += "; `go test -v` loses its test names and `t.Log` lines"
+		what += " and `go test -v` (its test names and `t.Log` lines)"
 		proxyExample = " (`rtk proxy go test -v …`)"
 	}
-	s := "- rtk shortens some output (" + what + "): when output feeds a commit message or a parser, or you need a test's log, use `/usr/bin/git`, `/usr/bin/grep` or `rtk proxy <cmd>`" + proxyExample + "."
+	s := "- rtk shortens " + what + ": for output a commit message or a parser reads, or a test's log, use `/usr/bin/git`, `/usr/bin/grep` or `rtk proxy <cmd>`" + proxyExample + "."
 	switch {
 	case p.validate():
-		s += " `make validate` loses its verdict line: run it in the background with `make validate > \"$(git rev-parse --git-path validate.log)\" 2>&1` and watch that file: it is in the worktree's own git dir, so no other session's run overwrites it, as one can a shared /tmp name. A `validate: red so far: <step>` line means that step is red: stop and fix it instead of waiting for the suite. The verdict is the last `validate:` line, `validate: PASS` or `validate: FAIL (<step>, <step>)` (on red, make's own error line comes after it)."
+		s += " Run `make validate > \"$(git rev-parse --git-path validate.log)\" 2>&1` in the background and watch that file (in the worktree's own git dir, not a shared /tmp name). A `validate: red so far: <step>` line means that step is red: stop and fix it. The verdict is the last `validate:` line, `validate: PASS` or `validate: FAIL (<step>, <step>)`. After `validate: full log <path>`, read the failing step's tail there (`grep -n -- '--- FAIL' <path>`), never the whole file."
 	case p.CI != "":
 		s += " Run `" + p.CI + " > <log> 2>&1` and read the log, not rtk's summary of it."
 	}
@@ -139,10 +139,10 @@ func pipeNote(p ProjectTests) string {
 	if p.CI != "" {
 		example = "`" + p.CI + " | tail` shows tail's exit code"
 	}
-	return "- Never pipe or chain a command whose exit code decides the next step: " + example + ", and the next command runs on red."
+	return "- Never pipe or chain a command whose exit code decides the next step: " + example + "."
 }
 
 // zshTraps ends the zsh bullet: the traps workers' retros keep naming
 // (TestBriefingShellNotesCoverZshTraps). One bullet, so the section stays
 // within its eight lines.
-const zshTraps = ". Also: a word starting with `=` is a command lookup (`echo =====` fails), so print separators with `printf '%s\\n' '====='`; a loop over a list of commands needs a shell function, since `$t` stays one word; quote globs in a test command's arguments, or it fails or tests less than you think; put a heredoc in a file and run that instead of nesting heredocs; keep the working directory: use `git -C <dir>` or absolute paths, never `cd` in a compound command; write an `rm` target held in a variable as `\"${VAR:?}\"`."
+const zshTraps = ", and quote globs in a test command's arguments too; `echo =====` fails: print separators with `printf '%s\\n' '====='`; put a heredoc in a file and run that; use `git -C <dir>` or absolute paths, never `cd` in a compound command; write an `rm` target in a variable as `\"${VAR:?}\"`."

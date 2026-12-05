@@ -1,0 +1,128 @@
+session: station-body
+issue: ui/station-optional-approvals-approve-then-inline-body-comments-and-the-body-data-table-gaps-g64-g76
+title: The Station offers approve-then and optional approvals, comments on a body block, and the data table
+scenario: station-body
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_zero_size_text, styles_applied, one_primary]
+  console: no_errors
+  # wb-stampcard is a hook class playtests select by (wbHookClasses); it has no rule of its own.
+  layout_ignore: [station.stamp]
+
+steps:
+  - id: TP4
+    title: Approve-then queues in progress behind backlog, with your words
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/issue/ui/gated
+    act:
+      - check: { visible: [station.stamp.option.in_progress, station.stamp.option.backlog, station.stamp.then.backlog] }
+      - click: station.stamp.then.backlog
+      - type: { target: approve_words.station, text: "Queue it, then start" }
+      - click: station.stamp.go
+      - wait_for: { text_contains: { target: station.stamp, text: "Take the stamp back" }, ms: 8000 }
+      - reload: true
+      - click: station.stamp.option.in_progress
+      - check: { text_contains: { target: station.stamp.go, text: "Stamp it" } }
+      - click: station.stamp.option.backlog
+      - check: { text_contains: { target: station.stamp.go, text: "Take the stamp back" } }
+    checks:
+      - issue: { slug: ui/gated, field: human_approval, equals: backlog }
+      - issue: { slug: ui/gated, field: queued_approval, equals: in progress }
+      - issue: { slug: ui/gated, comment_contains: "Queue it, then start" }
+
+  - id: TP5
+    title: An optional approval waits in its fold, opens from its link, and stamps
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/issue/ui/gated
+    act:
+      - check: { visible: [station.stamp.optional.experiment, station.stamp.optional.waiting] }
+      - check: { hidden: station.stamp.optional_pick.waiting }
+      - check: { text_contains: { target: station.stamp.optional.waiting, text: "Block on the platform team" } }
+      - open: /p/{project}/issue/ui/gated#approve-waiting
+      - wait_for: { visible: station.stamp.optional_pick.waiting, ms: 4000 }
+      - click: station.stamp.optional_pick.waiting
+      - click: station.stamp.go
+      - wait_for: { text_contains: { target: station.stamp, text: "Take the stamp back" }, ms: 8000 }
+    checks:
+      - issue: { slug: ui/gated, field: human_approval, equals: waiting }
+
+  - id: TP6
+    title: A comment from the API is on its block here; Done and Delete save
+    proves: [AC2, AC3]
+    setup:
+      - post: { path: "/p/{project}/issue/ui/gated/comments", json: { block: 3, text: "From the API" } }
+      - open: /p/{project}/issue/ui/gated
+    act:
+      - check: { text_contains: { target: station.comment.open.1, text: "1" } }
+      - click: station.comment.open.1
+      - check: { text_contains: { target: station.comment.thread.1, text: "bank's fee limit" } }
+      - check: { text_contains: { target: station.fullbody.section.findings, text: "1 comment" } }
+      - click: station.fullbody.expand
+      - click: station.comment.open.3
+      - check: { text_contains: { target: station.block.3, text: "What the shop's last month showed" } }
+      - check: { text_contains: { target: station.comment.thread.3, text: "From the API" } }
+      - click: station.comment.open.1
+      - click: station.comment.toggle
+      - wait_for: { text_contains: { target: station.fullbody, text: "Marked done." }, ms: 6000 }
+      - check: { text_contains: { target: station.comment.toggle, text: Reopen } }
+      - click: station.comment.delete
+      - check: { text_contains: { target: station.comment.delete, text: "Delete it?" } }
+      - click: station.comment.delete
+      - wait_for: { text_contains: { target: station.fullbody, text: "Comment deleted." }, ms: 6000 }
+    checks:
+      - absent: station.comment.item
+      - text_contains: { target: station.comment.open.1, text: "1" }
+
+  - id: TP7
+    title: A comment left on a block here is saved on that block and shows after a reload
+    proves: [AC2, AC3]
+    setup:
+      - open: /p/{project}/issue/ui/gated
+    act:
+      - click: station.comment.open.0
+      - type: { target: station.comment.input.0, text: "Name the order page" }
+      - click: station.comment.send.0
+      - wait_for: { text_contains: { target: station.comment.thread.0, text: "Name the order page" }, ms: 6000 }
+      - reload: true
+      - wait_for: { text_contains: { target: station.comment.open.0, text: "1" }, ms: 4000 }
+      - click: station.comment.open.0
+    checks:
+      - text_contains: { target: station.comment.thread.0, text: "Name the order page" }
+      - issue: { slug: ui/gated, comment_contains: "Name the order page" }
+
+  - id: TP8
+    title: The data table filters, saves a status, a tier and a comment, and × asks before it removes
+    proves: [AC2, AC3]
+    setup:
+      - open: /p/{project}/issue/ui/gated#body-findings
+    act:
+      - wait_for: { visible: station.data, ms: 4000 }
+      - check: { visible: [station.data.row.1, station.data.row.2, station.data.row.3] }
+      - select: { target: station.data.filter, value: resolved }
+      - check: { hidden: [station.data.row.1, station.data.row.3] }
+      - select: { target: station.data.filter, value: "" }
+      - select: { target: station.data.tier_filter, value: nice }
+      - check: { hidden: station.data.row.1 }
+      - select: { target: station.data.tier_filter, value: "" }
+      - select: { target: station.data.status.1, value: resolved }
+      - wait_for: { text_contains: { target: station.fullbody, text: "Row 1: status saved." }, ms: 6000 }
+      - select: { target: station.data.tier.1, value: nice }
+      - wait_for: { text_contains: { target: station.fullbody, text: "Row 1: tier saved." }, ms: 6000 }
+      - type: { target: station.data.comment.2, text: "Ask the mail team" }
+      - click: station.title
+      - wait_for: { text_contains: { target: station.fullbody, text: "Row 2: comment saved." }, ms: 6000 }
+      - click: station.data.remove.3
+      - check: { text_contains: { target: station.data.remove.3, text: "Remove?" } }
+      - click: station.data.remove.3
+      - wait_for: { absent: station.data.row.3, ms: 6000 }
+      - reload: true
+    checks:
+      - value_equals: { target: station.data.status.1, value: resolved }
+      - value_equals: { target: station.data.tier.1, value: nice }
+      - absent: station.data.row.3
+      - text_contains: { target: station.data.comment.1, text: "github.com/o/r/pull/7" }
+      - text_contains: { target: station.data.comment.2, text: "Ask the mail team" }
+      - size: { target: station.data.remove.1, min_height: 30 }

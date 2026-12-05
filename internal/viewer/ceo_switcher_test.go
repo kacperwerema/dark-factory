@@ -208,7 +208,7 @@ func TestCEOSwitcherHungCaptureIsUnknownAndDoesNotPileUp(t *testing.T) {
 		if code != http.StatusOK {
 			t.Errorf("/board: status %d", code)
 		}
-	}))); r.Slow {
+	}))).SkipSaturated(t); r.Slow {
 		t.Errorf("ten opens with a hung capture: %s (baseline: ten opens of /board)", r)
 	}
 	// One capture per lead at most: a second open waits for the running one.

@@ -100,7 +100,7 @@ func getStatusBoth(t *testing.T, proj tracker.Project) (page, md string) {
 	stubAgentsGit(t)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	resp, page := getResp(t, ts.URL+"/p/"+proj.Slug+"/status?classic=1")
+	resp, page := getResp(t, ts.URL+"/p/"+proj.Slug+"/status")
 	if resp.StatusCode != 200 {
 		t.Fatalf("status %d:\n%s", resp.StatusCode, page)
 	}
@@ -253,12 +253,12 @@ func TestReleaseWaitNotReady(t *testing.T) {
 	wantAll(t, "page", page,
 		`data-testid="status.release_wait"`,
 		`data-testid="status.release_wait.state">v0.53.0 not ready</span>`,
-		`Milestone 0.53</span><span class="mono status-meta">1/3 done</span>`,
+		`Milestone 0.53</span><span class="wb-rbar-num">1/3 <span>done</span></span>`,
 		`data-testid="status.release_wait.check.issues" data-ok="false"`,
-		`<span class="mono status-check-meta">2 open</span>`,
+		`<span class="wb-rel-meta">2 open</span>`,
 		`data-testid="status.release_wait.check.ci" data-ok="false"`,
 		`head 7c41e0a not tested yet (green at d89c1b3)`,
-		`<a href="#status-ci-h">Local CI</a>`,
+		`<a class="wb-rlink" href="#ci-h">Local CI</a>`,
 		`data-testid="status.release_wait.check.changelog" data-ok="true"`,
 		`data-testid="status.release_wait.open.row.ui/busy"`,
 		`agent-busy`,
@@ -299,11 +299,11 @@ func TestReleaseWaitReady(t *testing.T) {
 
 	today := time.Now().Format("2006-01-02")
 	wantAll(t, "page", page,
-		`status-ready-card`,
+		`wb-rel-next`,
 		`data-testid="status.release_wait.state">ready to cut</span>`,
 		`data-testid="status.release_wait.ready"`,
-		`Ready to cut v0.53.0</span>`,
-		`rename <code>## Unreleased</code> to <code>## v0.53.0 — `+today+`</code>`,
+		`Ready to cut v0.53.0</b>`,
+		`rename <code class="wb-code">## Unreleased</code> to <code class="wb-code">## v0.53.0 — `+today+`</code>`,
 		`push main to origin/main`,
 		`Nothing: main matches origin/main`,
 	)
@@ -329,7 +329,7 @@ func TestReleaseWaitBlockedByRedCIAndEmptyChangelog(t *testing.T) {
 		`main red since 25526c7: make validate`,
 		`data-testid="status.release_wait.check.changelog" data-ok="false"`,
 		`Unreleased · 0`,
-		`Nothing under <code>## Unreleased</code>`,
+		`Nothing under <code class="wb-code">## Unreleased</code>`,
 	)
 	wantNone(t, "page", page, `status.release_wait.ready`, `status.release_wait.unpushed`)
 	wantAll(t, "status.md", md,

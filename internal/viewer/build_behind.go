@@ -3,7 +3,6 @@ package viewer
 import (
 	"bufio"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -37,7 +36,7 @@ type BehindRow struct {
 // A var so tests don't run git.
 var gitResolveCommit = func(root, rev string) string {
 	return refsKept(root, []string{"tip", rev}, func() string {
-		out, err := exec.Command("git", "-C", root, "rev-parse", "-q", "--verify", rev+"^{commit}").Output()
+		out, err := gitRead("-C", root, "rev-parse", "-q", "--verify", rev+"^{commit}")
 		if err != nil {
 			return ""
 		}
@@ -48,7 +47,7 @@ var gitResolveCommit = func(root, rev string) string {
 // gitCountAhead counts the commits on branch that from lacks.
 var gitCountAhead = func(root, from, branch string) (int, bool) {
 	c := refsKept(root, []string{"ahead", from, branch}, func() refsCount {
-		out, err := exec.Command("git", "-C", root, "rev-list", "--count", from+".."+branch).Output()
+		out, err := gitRead("-C", root, "rev-list", "--count", from+".."+branch)
 		if err != nil {
 			return refsCount{}
 		}
@@ -61,7 +60,7 @@ var gitCountAhead = func(root, from, branch string) (int, bool) {
 // gitShowFile is path at rev, "" when it is not there.
 var gitShowFile = func(root, rev, path string) string {
 	return refsKept(root, []string{"show", rev, path}, func() string {
-		out, err := exec.Command("git", "-C", root, "show", rev+":"+path).Output()
+		out, err := gitRead("-C", root, "show", rev+":"+path)
 		if err != nil {
 			return ""
 		}

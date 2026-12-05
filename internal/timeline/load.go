@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/kacperwerema/dark-factory/internal/clilog"
+	"github.com/kacperwerema/dark-factory/internal/critique"
 	"github.com/kacperwerema/dark-factory/internal/gitdir"
 	"github.com/kacperwerema/dark-factory/internal/playtestruns"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
@@ -57,10 +58,11 @@ type Cache struct {
 	runs     map[string][]playtestResultsFile
 	sessions map[string][]tracker.PlaytestSessionFile
 	heads    map[string][]RecordedHead
+	crit     map[string][]*critique.Run
 }
 
 func NewCache() *Cache {
-	return &Cache{recs: map[string][]clilog.Record{}, runs: map[string][]playtestResultsFile{}, sessions: map[string][]tracker.PlaytestSessionFile{}, heads: map[string][]RecordedHead{}}
+	return &Cache{recs: map[string][]clilog.Record{}, runs: map[string][]playtestResultsFile{}, sessions: map[string][]tracker.PlaytestSessionFile{}, heads: map[string][]RecordedHead{}, crit: map[string][]*critique.Run{}}
 }
 
 func (c *Cache) read(path string, visit func(clilog.Record)) {
@@ -78,6 +80,32 @@ func (c *Cache) read(path string, visit func(clilog.Record)) {
 	for _, r := range recs {
 		visit(r)
 	}
+}
+
+// critiques are the critique runs for slug in issuesDir's run log; the log
+// is read once per Cache. A log that can't be read is no runs: the split
+// then keeps its gaps as they were.
+func (c *Cache) critiques(issuesDir, slug string) []CritiqueRun {
+	var all []*critique.Run
+	if c == nil {
+		all, _ = critique.Load(issuesDir, slug)
+	} else {
+		c.mu.Lock()
+		cached, ok := c.crit[issuesDir]
+		if !ok {
+			cached, _ = critique.Load(issuesDir, "")
+			c.crit[issuesDir] = cached
+		}
+		c.mu.Unlock()
+		all = cached
+	}
+	var out []CritiqueRun
+	for _, r := range all {
+		if r.Slug == slug {
+			out = append(out, CritiqueRun{At: r.At, From: r.From, To: r.To, Holds: r.Holds()})
+		}
+	}
+	return out
 }
 
 // results are the playtest results.yaml files in dir's .playtest/runs.
@@ -204,6 +232,7 @@ func Load(proj *tracker.Project, issue *tracker.Issue, cache *Cache) Sources {
 	}
 	src.Model = tracker.WorkerModel(stats, issue.Slug)
 	src.RedRounds = tracker.RedRoundCount(stats.Rounds)
+	src.Parts = tracker.StageParts(stats, issue.Slug)
 	for i := len(src.Transitions) - 1; i >= 0; i-- {
 		if src.Transitions[i].MergeSHA != "" {
 			src.MergeSHA = src.Transitions[i].MergeSHA
@@ -234,6 +263,10 @@ func Load(proj *tracker.Project, issue *tracker.Issue, cache *Cache) Sources {
 		if src.MergeSHA == "" && ref != "" && strings.HasPrefix(refName, "work/") {
 			src.MergeSHA = ref
 		}
+	}
+
+	if proj != nil && proj.IssueDir != "" {
+		src.Critiques = cache.critiques(proj.IssueDir, issue.Slug)
 	}
 
 	var problems []string

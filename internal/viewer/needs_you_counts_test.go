@@ -3,6 +3,7 @@ package viewer
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -158,13 +159,10 @@ func TestNeedsYouEveryKindCountsEverywhere(t *testing.T) {
 	}
 	for _, c := range []struct{ path, marker string }{
 		{"/p/status/needs-you", `data-testid="needs_you.count">%d<`},
-		{"/p/status/?classic=1", `data-testid="nav.tab.status.count">%d<`},
 		{"/p/status/status", headerCount},
 		{"/p/status/status", `<div class="wb-ccard-num">%d</div>`},
-		{"/p/status/status?classic=1", `data-testid="status.waiting.count">%d<`},
 		{"/p/status/status.md", "## Waiting on you (%d)"},
 		{"/p/status/company", floorCount},
-		{"/p/status/company?classic=1", headerCount},
 		{"/p/status/hall", headerCount},
 		{"/p/status/lead", `data-testid="lead_chat.waiting.count">Waiting on you: %d<`},
 		{"/p/status/lead", headerCount},
@@ -189,14 +187,23 @@ func TestNeedsYouEveryKindCountsEverywhere(t *testing.T) {
 	if len(chat.Waiting) != n {
 		t.Errorf("lead.json has %d rows, the list %d", len(chat.Waiting), n)
 	}
-	classic := get("/p/status/status?classic=1")
-	for _, k := range []string{"partner", "clarify", "challenge", "decision", "outputs", "job", "connectors", "nightly", "postmortem", "machine", "step"} {
-		if !strings.Contains(classic, `data-testid="status.waiting.other.`+k+`.`) {
-			t.Errorf("classic Status does not list the %s row", k)
-		}
-	}
-	if s := get("/p/status/status"); strings.Contains(s, "Nothing waits on you") {
+	report := get("/p/status/status")
+	if strings.Contains(report, "Nothing waits on you") {
 		t.Error("Report says nothing waits")
+	}
+	for _, k := range []string{"partner", "clarify", "challenge", "decision", "outputs", "job", "connectors", "nightly", "postmortem", "machine", "step"} {
+		found := false
+		for _, r := range ny.Rows {
+			if r.Kind == k {
+				found = true
+				if k != "outputs" && !strings.Contains(report, "<span>"+html.EscapeString(r.Label)+"</span>") {
+					t.Errorf("the Report's Waiting card does not count the %s row %q", k, r.Label)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("the list has no %s row", k)
+		}
 	}
 
 	// Across projects: the other project's rows, its bug reports and

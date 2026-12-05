@@ -1,5 +1,6 @@
 session: canvas-phone
-issue: ui/issues-canvas-epics-umbrellas-and-versions-on-one-map
+issue: ui/remove-the-classic-issue-page-classic1
+issue_was: ui/issues-canvas-epics-umbrellas-and-versions-on-one-map
 title: Issues canvas at phone width
 scenario: canvas
 

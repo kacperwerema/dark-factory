@@ -21,9 +21,8 @@ import (
 // the score from measurements and the weight behind it, the agent opinion,
 // every sensor on its good → bad scale, where to look, the trends and the
 // measurement setup. Every number comes from the health snapshots, the
-// newest opinion and a live issue-cli health lint, as on the classic page
-// (?classic=1, health.html); an element without data says what it lacks and
-// how to get it. Design: issues/Factory/designs/workshop-board/L2-health.
+// newest opinion and a live issue-cli health lint; an element without data says
+// what it lacks and how to get it. Design: issues/Factory/designs/workshop-board/L2-health.
 // Components: templates/_workshop_health.html.
 
 // healthSensorGroups puts each score component in a group of the page: the
@@ -41,7 +40,7 @@ var healthSensorGroups = []struct {
 // hint: the next step after its Missing reason.
 var healthUnlock = map[string]string{
 	"unit_wait":       `A ci.run command needs a results: entry of kind unit (docs/workbench-files.md, "Test results").`,
-	"unit_cost_trend": "It compares with the unit results of 30 days ago: it unlocks 30 days after unit results first land.",
+	"unit_cost_trend": "It compares the median of quiet unit runs (load below the cores) over the last 7 days with the 7 days around 30 days ago: it unlocks about 27 days after the first quiet unit run lands.",
 	"e2e_wait":        `Run the slow tier, issue-cli ci run --tier slow, with a results: entry of kind e2e (docs/workbench-files.md, "Test results").`,
 	"e2e_coverage":    "Playtest sessions under playtest/sessions/ and done issues with a system: field.",
 	"flaky":           "Run make ux-test, or let local CI's slow tier run (issue-cli ci run --tier slow): a step that failed and passed on one build counts as flaky.",
@@ -68,7 +67,6 @@ type HealthWbPage struct {
 	Snapshots   int
 	Ranges      []statsOption
 	RangeLabel  string
-	ClassicURL  string
 	Flash       string
 	FlashErr    bool
 	Score       WbHealthScore
@@ -265,7 +263,7 @@ type WbHealthSetup struct {
 // healthSetupRows is how many lint findings the setup lists.
 const healthSetupRows = 5
 
-// healthWbIn is what the page reads besides the classic page's model.
+// healthWbIn is what the page reads besides the page's model (buildHealthPage).
 type healthWbIn struct {
 	healthIn
 	Header   WbHeader
@@ -277,28 +275,23 @@ type healthWbIn struct {
 	Attach   string
 }
 
-func buildHealthWb(in healthWbIn, classic *HealthPage) *HealthWbPage {
+func buildHealthWb(in healthWbIn, m *HealthPage) *HealthWbPage {
 	p := &HealthWbPage{Header: in.Header, Project: in.Proj.Slug, Prefix: in.Prefix, Latest: healthWhen(in.Snapshot), Snapshots: len(in.Snaps),
-		Ranges: classic.Ranges, RangeLabel: classic.RangeLabel, ClassicURL: in.Prefix + "/health?classic=1"}
-	for _, r := range p.Ranges {
-		if r.On && r.Key != "30d" {
-			p.ClassicURL += "&range=" + r.Key
-		}
-	}
+		Ranges: m.Ranges, RangeLabel: m.RangeLabel}
 	var cfg *tracker.HealthConfig
 	if in.WF != nil {
 		cfg = in.WF.Health
 	}
 	sensors := healthSensors(in.Snapshot, cfg)
-	p.Score = healthScoreCard(in.Snapshot, sensors, classic.Derived, in.CEO)
+	p.Score = healthScoreCard(in.Snapshot, sensors, m.Derived, in.CEO)
 	p.Groups = healthSensorGroupsOf(sensors)
-	p.Opinion = healthOpinionCard(in, classic.Review)
+	p.Opinion = healthOpinionCard(in, m.Review)
 	p.Look = healthLook(in.Snapshot, in.Prefix)
-	p.TrendsLabel = "Trends · " + classic.RangeLabel
-	p.Trends = healthTrends(classic)
-	p.Setup = WbHealthSetup{Warnings: classic.Warnings, Lint: classic.Lint}
+	p.TrendsLabel = "Trends · " + m.RangeLabel
+	p.Trends = healthTrends(m)
+	p.Setup = WbHealthSetup{Warnings: m.Warnings, Lint: m.Lint}
 	p.Departments = deptHealth(in.Proj, in.Snapshot, cfg)
-	if l := classic.Lint; l != nil && l.Err == "" {
+	if l := m.Lint; l != nil && l.Err == "" {
 		p.Setup.Rows = l.Findings
 		if len(p.Setup.Rows) > healthSetupRows {
 			p.Setup.Rows, p.Setup.Rest = l.Findings[:healthSetupRows], l.Findings[healthSetupRows:]
@@ -658,7 +651,7 @@ func sortedRows(s *health.Snapshot, metric string) []health.Row {
 	return rows
 }
 
-// healthTrends are the classic page's charts as cards: locked with what each
+// healthTrends are the model's charts as cards: locked with what each
 // lacks and how to unlock it while it has nothing to draw.
 func healthTrends(c *HealthPage) []WbTrendCard {
 	scores := WbTrendCard{Key: "scores", Title: "Health score", Sub: c.Scores.Sub}
@@ -696,8 +689,8 @@ func healthTrends(c *HealthPage) []WbTrendCard {
 	return out
 }
 
-// handleHealthWb renders the page; ?classic=1 keeps the classic one.
-func (s *Server) handleHealthWb(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string, classic *HealthPage) {
+// handleHealthWb renders the page.
+func (s *Server) handleHealthWb(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string, m *HealthPage) {
 	now := time.Now()
 	lot := s.headerLot(proj, now)
 	h := WbHeader{WaitingURL: prefix + "/needs-you", Crumbs: wbCrumbs(2, proj.Name, prefix+"/company"), Working: lot.Working, Idle: lot.Idle, AgentWait: lot.AgentWait, OwnerWait: lot.You,
@@ -721,8 +714,8 @@ func (s *Server) handleHealthWb(w http.ResponseWriter, r *http.Request, proj *tr
 		Header:   h, CEO: ceoMessageBox(lot, prefix), Snapshot: latest, Opinion: op, Review: session,
 		Live: agentSessionLive(proj, session), Attach: agentAttachCmd(proj, session),
 	}
-	page := buildHealthWb(in, classic)
-	page.Flash, page.FlashErr = classic.Flash, classic.FlashErr
+	page := buildHealthWb(in, m)
+	page.Flash, page.FlashErr = m.Flash, m.FlashErr
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "health_wb.html", page); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -745,7 +738,7 @@ func trendTables(cards ...ChartCard) []WbTable {
 }
 
 // locChart is lines of code over the range, with the newest test ratio in
-// the subtitle: the trend the classic Stats page drew.
+// the subtitle: the lines-of-code trend.
 func locChart(snaps []*health.Snapshot, from, to time.Time) ChartCard {
 	c := ChartCard{ID: "loc", Title: "Lines of code", Sub: "Code and test lines at each snapshot's commit",
 		Legend: []LegendItem{{Name: "lines", Class: "s-all"}}}

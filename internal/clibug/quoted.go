@@ -1,9 +1,11 @@
 package clibug
 
 import (
+	"context"
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -206,14 +208,14 @@ var FixedSince = func(root, branch, version string, quotes []string) []Commit {
 		return nil
 	}
 	rng := ref + "^{commit}.." + branch
-	if err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", ref+"^{commit}").Run(); err != nil {
+	if err := boundedRun("git", "-C", root, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
 		return nil
 	}
 	var out []Commit
 	seen := map[string]bool{}
 	for _, q := range quotes {
 		for _, term := range SearchTerms(q) {
-			b, err := exec.Command("git", "-C", root, "log", "--format=%h%x09%s", "--max-count", "5", "-S"+term, rng, "--").Output()
+			b, err := boundedOutput("git", "-C", root, "log", "--format=%h%x09%s", "--max-count", "5", "-S"+term, rng, "--")
 			if err != nil {
 				continue
 			}
@@ -245,4 +247,32 @@ func MaybeFixedBlock(version, branch string, commits []Commit) string {
 		b.WriteString("- " + c.SHA + " " + c.Subject + "\n")
 	}
 	return b.String()
+}
+
+// FixedBlock is the markdown of a report: comment on a closed issue whose
+// fix the reporter's build lacks: the issue that fixed it and the commits.
+func FixedBlock(version, branch, by string, commits []Commit) string {
+	var b strings.Builder
+	b.WriteString("Fixed on " + branch + " by `" + by + "`, by commits " + version + " lacks:\n")
+	for _, c := range commits {
+		b.WriteString("- " + c.SHA + " " + c.Subject + "\n")
+	}
+	return b.String()
+}
+
+// fixGitLimit bounds one git call of FixedSince, which the viewer's bug
+// pages reach as well as issue-cli report-bug.
+const fixGitLimit = 30 * time.Second
+
+// boundedOutput is name args' stdout, killed after fixGitLimit.
+func boundedOutput(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), fixGitLimit)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
+// boundedRun runs name args, killed after fixGitLimit.
+func boundedRun(name string, args ...string) error {
+	_, err := boundedOutput(name, args...)
+	return err
 }

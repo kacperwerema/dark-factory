@@ -11,8 +11,8 @@ import (
 )
 
 // The privacy badges (internal/privacy): work files and code, after the
-// Status title, as lines on the Health card, and as markers on the projects
-// list and the /stats overview. All local: git ls-files, the tracker's git
+// Report's title and in its To unlock card, and as markers on the map and
+// the /stats overview. All local: git ls-files, the tracker's git
 // folder and its sync file.
 
 // PrivacyView is one project's badges: work files, then code.
@@ -26,19 +26,10 @@ type PrivacyBadge struct {
 	Prefix string
 }
 
-// Anchor is the Health card line the badge links to.
-func (b PrivacyBadge) Anchor() string { return "status-privacy-" + b.Kind }
-
-// Boxed is an amber or red line: a tinted box with the fix.
-func (b PrivacyBadge) Boxed() bool { return b.Level == privacy.Amber || b.Level == privacy.Red }
-
 // FixIsCommand is a fix the reader runs (shown as code).
 func (b PrivacyBadge) FixIsCommand() bool {
 	return strings.HasPrefix(b.Fix, "issue-cli ") || strings.HasPrefix(b.Fix, "git ")
 }
-
-// UpdatesURL is the Updates tab, where the privacy feature is enabled.
-func (b PrivacyBadge) UpdatesURL() string { return b.Prefix + "/updates" }
 
 // Icon is the badge's inline SVG: a lock for work files (closed when
 // private, open otherwise), </> for code, a warning sign when red.
@@ -85,7 +76,7 @@ func privacyBadges(proj *tracker.Project, now time.Time) []privacy.Badge {
 	return badges
 }
 
-// privacyView is the Status page's badges and Health card lines.
+// privacyView is the Status model's badges.
 func privacyView(proj *tracker.Project, prefix string, now time.Time) *PrivacyView {
 	v := &PrivacyView{}
 	for _, b := range privacyBadges(proj, now) {

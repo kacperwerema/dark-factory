@@ -1,0 +1,10 @@
+# A project with three project_actions: one a session can re-attach to (the
+# session starts agent-depot-triage-backlog itself, so no agent runs), one
+# whose agent is no command name, which the server refuses, and one whose
+# agent is `true`, a stand-in that ends at once.
+title: Project actions on the company floor
+project:
+  name: Depot
+  slug: depot
+issues: tracker
+workflow: workflow.yaml

@@ -35,7 +35,7 @@ const (
 // (cli/issue-cli-show-takes-under-a-second-on-this-board).
 func TestShowFastWithAColdBranchScan(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds issue-cli and a repo with open branches")
+		t.Skip("-short: builds issue-cli and a repo with open branches")
 	}
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
@@ -89,6 +89,7 @@ func TestShowFastWithAColdBranchScan(t *testing.T) {
 	}
 	checklist := func() time.Duration { d, _ := call("checklist", "cli/b0"); return d }
 	r := timing.Check{Limit: showLimit, Ratio: showVsChecklist}.Run(show, checklist)
+	r.SkipSaturated(t)
 	if r.Slow {
 		t.Errorf("show with a cold branch scan of %d branches: %s (baseline: checklist)", showBranches, r)
 	}

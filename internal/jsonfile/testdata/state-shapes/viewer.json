@@ -1,0 +1,12 @@
+{
+  "file": "$XDG_STATE_HOME/ai-workflow-engine/viewer.json",
+  "type": "viewerstate.State",
+  "keys": {
+    ".": "object",
+    "config": "string",
+    "pid": "number",
+    "started": "string",
+    "url": "string",
+    "version": "string"
+  }
+}

@@ -2,7 +2,7 @@ package testids
 
 func init() {
 	IDs = append(IDs,
-		// The Evidence tab (evidence.go, _evidence.html).
+		// The Evidence tab (evidence.go, _workshop_station_tabs.html).
 		"evidence.label",
 		"evidence.tab",
 		"evidence.missing",

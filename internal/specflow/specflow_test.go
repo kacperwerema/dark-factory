@@ -157,6 +157,7 @@ func TestSpecFlowGather(t *testing.T) {
 	pms := []postmortem.Record{{Issue: "f/asked", Title: "Asked", Date: t0, Path: "retros/x-postmortem-f-asked.md", Actions: []postmortem.Action{
 		{ID: "A1", Done: true, Applied: "memory m-1"},
 		{ID: "A2", Refused: "not now"},
+		{ID: "A6", Refused: "2026-11-24 (owner): default, not applied: the retro sweep carries the cause [d-20261124-214005]"},
 		{ID: "A3", Overtaken: "f/other"},
 		{ID: "A4"},
 		{ID: "A5", Done: true},
@@ -183,7 +184,7 @@ func TestSpecFlowGather(t *testing.T) {
 	}
 
 	pm := rep.PostMortem.Totals
-	if pm.PostMortems != 1 || pm.Proposed != 5 || pm.Applied != 2 || pm.Refused != 1 || pm.Overtaken != 1 || pm.Waiting != 1 {
+	if pm.PostMortems != 1 || pm.Proposed != 6 || pm.Applied != 2 || pm.Refused != 2 || pm.Defaulted != 1 || pm.Overtaken != 1 || pm.Waiting != 1 {
 		t.Errorf("post-mortem: %+v", pm)
 	}
 

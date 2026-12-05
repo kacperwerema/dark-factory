@@ -10,7 +10,7 @@ session_checks:
 
 steps:
   - id: TP4
-    title: A system page is a Workshop with its head, floor, issues, families and decisions; the classic page stays at ?classic=1
+    title: A system page is a Workshop with its head, floor, issues, families and decisions; an old ?classic=1 link opens the same page
     proves: [AC1, AC2, AC3, AC4, AC5, AC7, AC9, AC10]
     setup:
       - open: /p/{project}/systems
@@ -19,7 +19,7 @@ steps:
       - open: /p/{project}/systems/AI
       - wait_for: system.wb.page
     checks:
-      - visible: [system.wb.trail, system.wb.title, system.wb.summary, system.wb.floor, system.wb.crates, system.wb.bar, system.wb.issues, system.wb.families, system.wb.family.play_calls, system.wb.decisions, system.wb.classic]
+      - visible: [system.wb.trail, system.wb.title, system.wb.summary, system.wb.floor, system.wb.crates, system.wb.bar, system.wb.issues, system.wb.families, system.wb.family.play_calls, system.wb.decisions]
       - selected: hall.tab.systems
       - text_contains: { target: system.wb.summary, text: "How teams choose their plays" }
       - text_contains: { target: system.wb.bar, text: "1 obsolete not counted" }
@@ -27,7 +27,7 @@ steps:
       - visible: issues.crate.ai/caller-fit
       - visible: decisions.row.ai/shouts.d-2
       - absent: system.wb.hint
-      - http: { path: "/p/{project}/systems/AI?classic=1", contains: "data-testid=\"system.header\"" }
+      - http: { path: "/p/{project}/systems/AI?classic=1", contains: "data-testid=\"system.wb.page\"" }
     targets:
       - { id: system.wb.floor, note: "The workshop floor: crates and the status bar" }
       - { id: system.wb.issues, note: "Issues as crate cards" }
@@ -50,6 +50,9 @@ steps:
       - text_contains: { target: system.wb.doc.section.shouts_and_tempo, text: stale }
       - text_contains: { target: system.wb.balance, text: dominant-plays }
       - absent: [system.wb.metrics, system.wb.knobs]
+      - http: { path: "/p/{project}/systems/AI", contains: "href=\"/p/rl/docs/ai/play-calls#shouts-and-tempo\"" }
+      - http: { path: "/p/{project}/systems/AI", contains: "href=\"/p/rl/balance?system=AI\"" }
+      - http: { path: "/p/{project}/docs/ai/play-calls", contains: "id=\"shouts-and-tempo\"" }
 
   - id: TP6
     title: A family page lists only the umbrella's children; the unconfigured Sim page shows its hint and epic

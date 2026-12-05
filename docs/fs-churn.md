@@ -45,9 +45,9 @@ fails when the clean gets an area this table doesn't list.
 | Long-lived processes' RSS | `machine/rss.json` | the last 26 h | none |
 | Clean results | `machine/clean.json` | the last 14 and the last hold | none |
 | `viewer.log` | the state dir | not bounded: it grows only on viewer starts and errors (44 KB on 2026-11-21) | none |
-| A lead session's memory | tmux `lead-<project>[-<dept>]` | rotation: the nightly flush rotates the CEO and every department and group lead that ran 20 h; `lead rotate` past 300k tokens; `issue-cli health`, Needs you and the tick name one over 26 h, and a `lead-*` session no project owns | the `lead-flush` job and its standing start |
+| A lead session's memory | tmux `lead-<project>[-<dept>]` | rotation: the nightly flush rotates the CEO and every department and group lead that ran 20 h; `lead rotate` past `leads.rotate_context_tokens` (150k); `issue-cli health`, Needs you and the tick name one over 26 h, and a `lead-*` session no project owns | the `lead-flush` job and its standing start |
 | A worker session's memory | tmux `agent-*` | the worker cap; the lead tick closes finished sessions and idle ones that wait on the owner; `issue-cli health` names an idle worker holding a slot | the worker cap (auto-start's window or `queue limits`), mem-guard |
-| A long-lived process growing | the viewer, each lead's pane, `issue-cli ci run` | `issue-cli health`, Needs you and the tick name one whose RSS more than doubled in 24 h (over 256 MB) with the command that restarts or rotates it | none |
+| A long-lived process growing | the viewer, each lead's pane, `issue-cli ci run` | `issue-cli health`, Needs you and the tick name one whose RSS more than doubled in 24 h (over 256 MB) with the command that restarts or rotates it; the viewer's line adds its live heap (it records its own beside its RSS) and says fragmentation when the heap stayed within 1.25× or a leak when it grew. `TestViewerHeapStaysFlatOverFileTouches` holds the viewer's live heap flat over many file touches | none |
 | The machine's memory | every process | mem-guard: no start at 75%, the watchdog pauses the largest heavy process at 82% | mem-guard's own |
 
 ## Measuring

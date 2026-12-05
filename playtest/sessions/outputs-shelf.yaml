@@ -19,23 +19,25 @@ steps:
       - cli: [output, add, --issue, seo/weekly-seo-pass, --title, "Acme: FAQ refresh", --kind, page, --url, "https://acme.example/faq"]
       - cli: [output, add, --department, marketing, --job, weekly-pass, --title, Hero banner, --kind, design, --file, out/hero.png]
       - cli: [output, add, --title, October report, --kind, report, --path, docs/report.md]
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company
+      - click: floor.head.marketing
+      - check: { text_contains: { target: floor.inspector.marketing, text: "📦 2 to review" } }
+      - check: { text_contains: { target: floor.inspector.marketing, text: "2 made this week" } }
+      - click: floor.head.product
+      - check: { text_contains: { target: floor.inspector.product, text: "📦 1 to review" } }
+      - click: floor.head.hq
     checks:
-      - text_contains: { target: company.room.dept, text: "📦 2 to review" }
-      - text_contains: { target: company.room.dept, text: "2 made this week" }
-      - text_contains: { target: company.room.product, text: "📦 1 to review" }
       - text_contains: { target: company.hq.outputs, text: "3 to review" }
       - text_contains: { target: company.hq.outputs, text: "October report" }
       - count: { pattern: shelf.item, within: company.hq.outputs, equals: 3 }
-      - count: { pattern: company.queue.outputs, equals: 2 }
-      - text_contains: { target: company.queue.outputs, text: "1 Product output" }
-      - text_contains: { target: company.room.hq, text: "October report" }
-    do: Look at the HQ room, the Product line and the Marketing room, then the Waiting on you panel.
+      - text_contains: { target: floor.waiting, text: "Outputs Product" }
+      - text_contains: { target: floor.inspector.hq, text: "October report" }
+    do: On the company floor click Marketing, Product, then HQ, and look at Waiting on you.
     expect: >-
-      The Marketing room and the Product line each have a small bar with an orange "📦 N to review" chip
-      and "M made this week", under their goals and mission. HQ lists "Outputs · 3 to review" and the
+      Marketing's and Product's inspectors each have a small bar with an orange "📦 N to review" chip
+      and "M made this week". HQ's inspector lists "Outputs · 3 to review" and the
       three outputs, newest first, each with its kind icon, a dot in its department's colour and an
-      orange "review" pill. Waiting on you starts with two "📦 review" rows, one per department. Nothing
+      orange "review" pill. Waiting on you has an Outputs row per department (the rest behind "see all"). Nothing
       is cut off or overlapping.
     why: The owner sees at a glance which department made something that waits for a yes before it goes out.
 

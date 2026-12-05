@@ -7,9 +7,12 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kacperwerema/dark-factory/internal/testskip"
 )
 
 // goEvent is one line of go test -json (test2json).
@@ -19,7 +22,12 @@ type goEvent struct {
 	Package string
 	Test    string
 	Elapsed float64
+	Output  string
 }
+
+// logLine is a test's own log line in go test output ("    x_test.go:12:
+// no git"): a skip's message is the last one before its --- SKIP.
+var logLine = regexp.MustCompile(`^\s+[\w.-]+\.go:\d+: (.*)$`)
 
 // parseGoTest reads go test -json output. Top-level tests are Test events
 // without a slash; subtests are counted. A package is a part, its elapsed
@@ -35,6 +43,7 @@ func parseGoTest(data []byte) (*Suite, error) {
 	done := map[key]Test{}
 	partAt := map[string]int{}
 	var order []key
+	said := map[key]string{}
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	lines := 0
@@ -59,6 +68,11 @@ func parseGoTest(data []byte) (*Suite, error) {
 		if e.Package != "" && !pkgSeen[e.Package] {
 			pkgSeen[e.Package] = true
 			pkgs = append(pkgs, e.Package)
+		}
+		if e.Action == "output" && e.Test != "" && !strings.Contains(e.Test, "/") {
+			if m := logLine.FindStringSubmatch(strings.TrimRight(e.Output, "\n")); m != nil {
+				said[key{e.Package, e.Test}] = m[1]
+			}
 		}
 		outcome := goOutcome(e.Action)
 		if outcome == "" {
@@ -90,7 +104,11 @@ func parseGoTest(data []byte) (*Suite, error) {
 			// runs in the fresh one: the run's outcome is the fresh one.
 			continue
 		}
-		done[k] = Test{Name: e.Test, Part: e.Package, Seconds: e.Elapsed, Outcome: outcome}
+		t := Test{Name: e.Test, Part: e.Package, Seconds: e.Elapsed, Outcome: outcome}
+		if outcome == Skip {
+			t.SkipReason = testskip.Reason(said[k])
+		}
+		done[k] = t
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err

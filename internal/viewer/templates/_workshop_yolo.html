@@ -10,7 +10,6 @@ Yellow-black stripes mean YOLO only; orange stays the owner's colour.
   wb/yolo-dialog  the turn-on dialog (L1)                   data: WbYOLODialog
   wb/yolo-tag     the yellow YOLO marker                    data: string (text after "YOLO")
   wb/yolo-review  "Passed in YOLO": Agree / Back to (L3)    data: WbYOLOReview
-  wb/yolo-queue   "To review after YOLO" (L1 side panel)    data: CompanyData
 */}}
 
 {{define "wb/yolo"}}{{with .}}
@@ -122,10 +121,3 @@ under it (the checkbox before it, no script). Above 640px it is hidden. */}}
 </section>
 {{end}}
 
-{{define "wb/yolo-queue"}}{{if .YOLOQueue}}
-<div class="wb-side-block wb-side-block--yolo" id="yolo-queue" data-testid="company.yolo_queue">
-    <h2 class="wb-h2">To review after YOLO · {{len .YOLOQueue}}{{if .YOLOMore}}+{{.YOLOMore}}{{end}}</h2>
-    {{with .YOLOReviewURL}}<a class="wb-qrow" href="{{.}}" data-testid="company.yolo_queue.review_all"><b>Review all together</b><span aria-hidden="true" class="wb-qrow-go">›</span></a>{{end}}
-    {{range .YOLOQueue}}<a class="wb-qrow" href="{{.URL}}" data-testid="company.yolo_queue.row"><span class="wb-yolo-tag">YOLO · {{.Detail}}</span><span class="wb-qrow-slug">{{.Slug}}</span><span aria-hidden="true" class="wb-qrow-go">›</span></a>{{end}}
-</div>
-{{end}}{{end}}

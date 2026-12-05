@@ -13,7 +13,7 @@ steps:
     title: The GTM room shows the latest week report, its counts and its file
     proves: [AC2]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company#room-gtm
     act:
       - wait_for: { visible: company.room.week }
     checks:
@@ -23,7 +23,7 @@ steps:
       - text_contains: { target: company.room.week.counts, text: "1 goal moved · 0 outputs shipped, 0 reviewed · 1 blocked" }
       - text_contains: { target: company.room.week, text: "with plan" }
       - text_contains: { target: company.room.week, text: ".reports/gtm/2026-W44.md" }
-    targets: [company.room.week, company.room.group]
+    targets: [company.room.week, floor.inspector.gtm]
 
   - id: TP5
     title: The report page renders the plan and each department's week

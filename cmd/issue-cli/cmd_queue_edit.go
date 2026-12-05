@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/kacperwerema/dark-factory/internal/checks"
 	"github.com/kacperwerema/dark-factory/internal/goalwork"
 	"strconv"
 	"strings"
@@ -67,7 +68,7 @@ func runQueueAdd(ctx *Context, args []string) error {
 			return err
 		}
 		if *blockedOn != "" {
-			return queueBlockOn(q, issues, strconv.Itoa(id), *blockedOn, *merged)
+			return queueBlockOn(ctx.Project, q, issues, strconv.Itoa(id), *blockedOn, *merged)
 		}
 		return nil
 	})
@@ -83,17 +84,38 @@ func runQueueAdd(ctx *Context, args []string) error {
 }
 
 // queueBlockOn blocks ref on on, checking a slug is on the board; merged:
-// until on's work is on main.
-func queueBlockOn(q *queue.Queue, issues []*tracker.Issue, ref, on string, merged bool) error {
+// until on's work is on main. A merged block on an issue whose branch:
+// field is the main branch is refused: its work has no branch of its own,
+// so nothing tells when it is finished.
+func queueBlockOn(proj *tracker.Project, q *queue.Queue, issues []*tracker.Issue, ref, on string, merged bool) error {
 	on = strings.TrimSpace(on)
+	slug := ""
 	if _, err := strconv.Atoi(strings.TrimPrefix(on, "#")); err != nil {
 		issue, ok := issueExists(issues, on)
 		if !ok {
 			return fmt.Errorf("no issue %s on the board to block on", on)
 		}
-		on = issue.Slug
+		on, slug = issue.Slug, issue.Slug
+	} else if it := q.Find(on); it != nil {
+		slug = it.Slug
+	}
+	if merged && slug != "" {
+		if issue, ok := issueExists(issues, slug); ok && queueOnMainBranch(proj, issue) {
+			return &usageError{msg: fmt.Sprintf("queue: %s works on the main branch (branch: %s), so --merged can't tell when its work is on main: block without --merged to wait for its last status", slug, issue.Field(checks.BranchField))}
+		}
 	}
 	return q.BlockOn(ref, on, merged)
+}
+
+// queueOnMainBranch reports whether issue's branch: field names the
+// project's main branch.
+func queueOnMainBranch(proj *tracker.Project, issue *tracker.Issue) bool {
+	field := strings.TrimSpace(issue.Field(checks.BranchField))
+	if field == "" {
+		return false
+	}
+	main, err := queueWorkRefs(proj).branch()
+	return err == nil && strings.EqualFold(field, main)
 }
 
 func runQueueMove(ctx *Context, args []string) error {
@@ -136,7 +158,7 @@ func runQueueBlock(ctx *Context, args []string, block bool) error {
 	}
 	err = queueUpdate(ctx, "change the queue", func(q *queue.Queue, issues []*tracker.Issue, _ string) error {
 		if block {
-			return queueBlockOn(q, issues, ref, *on, *merged)
+			return queueBlockOn(ctx.Project, q, issues, ref, *on, *merged)
 		}
 		return q.Unblock(ref, *on)
 	})
@@ -260,7 +282,7 @@ func runQueueDone(ctx *Context, args []string) error {
 			it.DoneSHA = s
 		} else if it.Slug != "" {
 			var tip string
-			tip, where = queueBranchSHA(projectRoot(ctx.Project), it.Slug, queueCIBranch(ctx.Project), queueBaseOf(issues, it.Slug))
+			tip, where = queueBranchSHA(queueWorkRefs(ctx.Project), it.Slug, queueBaseOf(issues, it.Slug))
 			switch {
 			case it.DoneSHA != "":
 				// already filled (queueUpdate's fill, or an earlier SHA)

@@ -20,7 +20,7 @@ func newTestRunner(t *testing.T) (*Runner, *Browser) {
 	bins := buildTestBinaries(t)
 	b, err := NewBrowser(false, 1440, 900)
 	if err != nil {
-		t.Skip(err)
+		t.Skip("no Chrome:", err)
 	}
 	t.Cleanup(b.Close)
 	repo := repoDir(t)
@@ -145,16 +145,16 @@ steps:
   - id: TP1
     title: expects three backlog cards
     setup:
-      - open: /p/{project}/board?classic=1
+      - open: /p/{project}/
     checks:
-      - text_equals: { target: board.column.backlog.count, text: "3" }
+      - count: { pattern: issues.crate.*, within: issues.shelf.backlog, equals: 3 }
   - id: TP2
     title: clicks something that is not there
     setup:
-      - open: /p/{project}/board?classic=1
-      - click: board.card.ui/no-such-card
+      - open: /p/{project}/
+      - click: issues.crate.ui/no-such-card
     checks:
-      - visible: board.search
+      - visible: issues.page
 `), 0o644)
 	s, errs := LoadSession(p)
 	if len(errs) > 0 {
@@ -178,11 +178,11 @@ steps:
 		t.Errorf("TP1: want a failed check with actual 2, got %+v", v)
 	}
 	log, _ := os.ReadFile(v.Log)
-	if !strings.Contains(string(log), "targets on the page") || !strings.Contains(string(log), "board.column.backlog.count") {
+	if !strings.Contains(string(log), "targets on the page") || !strings.Contains(string(log), "issues.shelf.backlog") {
 		t.Errorf("failure log has no target dump:\n%s", log)
 	}
 	v2 := res.Steps[1].Viewports[0]
-	if !strings.Contains(v2.Error, "board.card.ui/no-such-card not found") {
+	if !strings.Contains(v2.Error, "issues.crate.ui/no-such-card not found") {
 		t.Errorf("TP2 error = %q", v2.Error)
 	}
 }
@@ -232,12 +232,12 @@ func TestOverlayEndToEnd(t *testing.T) {
 		waitFor(t, j, "the dock", `document.querySelector('#__pt .dock') && document.querySelector('#__pt .dock').textContent.indexOf('EXPECT') >= 0`)
 		waitFor(t, j, "highlights", `document.querySelectorAll('#__pt .hl').length >= 1`)
 		waitFor(t, j, "a live check", `document.querySelector('#__pt .chk .pass')`)
-		send(j, `{type:'opinion', target:'board.column.backlog', note:'columns could be wider'}`)
+		send(j, `{type:'opinion', target:'issues.shelf.backlog', note:'the shelf could be wider'}`)
 		time.Sleep(300 * time.Millisecond)
 		send(j, `{type:'pass'}`)
-		// TP12 starts on a fresh scenario; the owner does the act (drag).
+		// TP12 starts on a fresh scenario; the owner does the act (the move).
 		waitFor(t, j, "step TP12", `document.querySelector('#__pt .steps li.cur') && document.querySelector('#__pt .steps li.cur').textContent.indexOf('TP12') >= 0 && !document.querySelector('#__pt .busy')`)
-		send(j, `{type:'fail', note:'the hover card hides the drop target'}`)
+		send(j, `{type:'fail', note:'the hover card hides the Status select'}`)
 		waitFor(t, j, "done", `document.querySelector('#__pt .dock') && document.querySelector('#__pt .dock').textContent.indexOf('DONE') >= 0`)
 		send(j, `{type:'quit'}`)
 	}
@@ -248,10 +248,10 @@ func TestOverlayEndToEnd(t *testing.T) {
 	tp11, tp12 := res.Step("TP11"), res.Step("TP12")
 	if tp11.Status != StatusPass || tp11.Judge == nil || len(tp11.Judge.Checks) != 2 {
 		t.Errorf("TP11 = %+v", tp11)
-	} else if len(tp11.Judge.Opinions) != 1 || tp11.Judge.Opinions[0].Target != "board.column.backlog" {
+	} else if len(tp11.Judge.Opinions) != 1 || tp11.Judge.Opinions[0].Target != "issues.shelf.backlog" {
 		t.Errorf("TP11 opinions = %+v", tp11.Judge.Opinions)
 	}
-	if tp12.Status != StatusFail || tp12.Judge.Note != "the hover card hides the drop target" {
+	if tp12.Status != StatusFail || tp12.Judge.Note != "the hover card hides the Status select" {
 		t.Errorf("TP12 = %+v", tp12.Judge)
 	} else if _, err := os.Stat(filepath.Join(dir, tp12.Judge.Screenshot)); err != nil {
 		t.Errorf("TP12 fail screenshot: %v", err)
@@ -265,36 +265,34 @@ func TestOverlayEndToEnd(t *testing.T) {
 		t.Errorf("tick = %q, want TP11", got)
 	}
 	comments := strings.Join(plan.Comments, "\n")
-	for _, want := range []string{"TP11 opinion on board.column.backlog", "TP12 FAIL (owner, playtest-self): the hover card hides the drop target"} {
+	for _, want := range []string{"TP11 opinion on issues.shelf.backlog", "TP12 FAIL (owner, playtest-self): the hover card hides the Status select"} {
 		if !strings.Contains(comments, want) {
 			t.Errorf("missing comment %q in:\n%s", want, comments)
 		}
 	}
 }
 
-// TestStylesAppliedCatchesV048 replays the v0.48.0 break: a lost `}`
-// left the rest of style.css inside a max-width: 900px block, so the status
+// TestStylesAppliedCatchesV048 replays the v0.48.0 break: a lost `}` left
+// the rest of a stylesheet inside a max-width: 900px block, so the status
 // page rendered unstyled on desktop while every content check passed. With
-// that stylesheet swapped in, styles_applied and the step's shape checks
-// fail the status page at 1440x900 and its content checks still pass; with
-// the current one everything passes. style.css is split into parts now
-// (internal/viewer/css_bundles.go): the swap replaces all of them.
+// the Report's part of the workshop stylesheet wrapped the same way,
+// styles_applied and the step's shape checks fail at 1440x900 and its
+// content checks still pass; with the current one everything passes.
 func TestStylesAppliedCatchesV048(t *testing.T) {
-	old, err := os.ReadFile(filepath.Join("testdata", "style-v0.48.0.css"))
+	cur, err := os.ReadFile(filepath.Join("..", "..", "internal", "viewer", "static", "workshop-report.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := func(swap bool) ([]LayoutViolation, []string) {
 		r, b := newTestRunner(t)
 		if swap {
-			css, _ := json.Marshal(string(old))
+			css, _ := json.Marshal("@media (max-width: 900px) {\n" + string(cur) + "\n}")
 			r.pageScripts = []string{`document.addEventListener('DOMContentLoaded', function () {
-  var ls = document.querySelectorAll('link[href^="/static/style"]');
-  if (!ls.length) return;
+  var l = document.querySelector('link[href^="/static/workshop-report.css"]');
+  if (!l) return;
   var s = document.createElement('style');
   s.textContent = ` + string(css) + `;
-  ls[0].replaceWith(s);
-  for (var i = 1; i < ls.length; i++) ls[i].remove();
+  l.replaceWith(s);
 });`}
 		}
 		s := loadRepoSession(t, "status-page")
@@ -322,19 +320,19 @@ func TestStylesAppliedCatchesV048(t *testing.T) {
 		return st.Viewports[0].Layout, shapes
 	}
 	if v, shapes := run(false); len(v) != 0 || len(shapes) != 0 {
-		t.Errorf("current style.css: want no violations, got %+v and failed checks %v", v, shapes)
+		t.Errorf("current workshop-report.css: want no violations, got %+v and failed checks %v", v, shapes)
 	}
 	v, shapes := run(true)
 	if len(v) == 0 {
-		t.Fatal("v0.48.0 style.css: styles_applied found nothing")
+		t.Fatal("wrapped workshop-report.css: styles_applied found nothing")
 	}
-	if !strings.Contains(strings.Join(shapes, "\n"), "beside [status.waiting.pop, status.working.pop]") {
-		t.Errorf("v0.48.0 style.css: want the two-column check to fail, failed: %v", shapes)
+	if !strings.Contains(strings.Join(shapes, "\n"), "beside [report.card.waiting, report.card.agents]") {
+		t.Errorf("wrapped workshop-report.css: want the two-column check to fail, failed: %v", shapes)
 	}
 	if !strings.Contains(v[0].Detail, "has no CSS rule active at 1440x900") {
 		t.Errorf("first violation = %+v", v[0])
 	}
-	t.Logf("v0.48.0: %d violations, first %s: %s; failed shape checks: %v", len(v), v[0].ID, v[0].Detail, shapes)
+	t.Logf("wrapped: %d violations, first %s: %s; failed shape checks: %v", len(v), v[0].ID, v[0].Detail, shapes)
 }
 
 // TestOverlayMovesOnToTheNextSession: with another session queued, the last

@@ -1,0 +1,16 @@
+{
+  "command": "cms up --port <port>",
+  "keys": {
+    ".": "object",
+    "dir": "string",
+    "email": "string",
+    "next": "array",
+    "next[]": "string",
+    "steps": "array",
+    "steps[]": "object",
+    "steps[].note": "string",
+    "steps[].state": "string",
+    "steps[].step": "string",
+    "url": "string"
+  }
+}

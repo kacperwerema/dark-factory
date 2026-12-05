@@ -51,6 +51,9 @@ type TestRun struct {
 	// Suite: the run is the project's ci: commands (PlanSuiteRun), not go
 	// test; each result's Package is the test file that holds its name.
 	Suite bool `json:"suite,omitempty"`
+	// Ignored lists the untracked _test.go files outside every package the
+	// run tests (SplitScratchTests): left out of the uncommitted-code check.
+	Ignored []string `json:"ignored,omitempty"`
 }
 
 // Passed reports whether every named test ran and passed, superseded ones
@@ -425,15 +428,21 @@ func ShortHead(dir string) string {
 	return gitdir.ShortSHA(strings.TrimSpace(out))
 }
 
+// DirtyFile is one changed or untracked code file in a checkout.
+type DirtyFile struct {
+	Path      string
+	Untracked bool
+}
+
 // DirtyCode lists the changed or untracked files in the checkout at dir that
 // are code (NonCode false): running tests on them reports on something no
 // commit holds.
-func DirtyCode(dir string) ([]string, error) {
+func DirtyCode(dir string) ([]DirtyFile, error) {
 	out, err := git(dir, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return nil, err
 	}
-	var dirty []string
+	var dirty []DirtyFile
 	for _, line := range strings.Split(out, "\n") {
 		if len(line) < 4 {
 			continue
@@ -443,10 +452,26 @@ func DirtyCode(dir string) ([]string, error) {
 			f = to
 		}
 		if !NonCode(strings.Trim(f, `"`)) {
-			dirty = append(dirty, f)
+			dirty = append(dirty, DirtyFile{Path: f, Untracked: strings.HasPrefix(line, "??")})
 		}
 	}
 	return dirty, nil
+}
+
+// SplitScratchTests sets apart the untracked _test.go files in dirty that no
+// package in pkgs (a go test plan's ./dir paths) holds: go test builds a
+// package's own _test.go files only, so a scratch test elsewhere can't change
+// the run. The rest still stale the report.
+func SplitScratchTests(dirty []DirtyFile, pkgs []string) (kept []DirtyFile, ignored []string) {
+	for _, d := range dirty {
+		f := strings.Trim(d.Path, `"`)
+		if d.Untracked && strings.HasSuffix(f, "_test.go") && !containsString(pkgs, pkgPath(f)) {
+			ignored = append(ignored, d.Path)
+			continue
+		}
+		kept = append(kept, d)
+	}
+	return kept, ignored
 }
 
 // IsGoModule reports whether dir holds a go.mod.

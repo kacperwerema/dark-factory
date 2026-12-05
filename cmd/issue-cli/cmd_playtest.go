@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io/fs"
 	"os"
@@ -52,14 +53,14 @@ func runPlaytest(ctx *Context, args []string) error {
 	fs := newFlagSet("playtest prune", ctx)
 	all := fs.Bool("all", false, "every worktree that belongs to an issue")
 	dryRun := fs.Bool("dry-run", false, "report without changing anything")
-	if err := parseFlagsArgs(ctx, fs, args[1:]); err != nil {
+	pickOne := &usageError{msg: "playtest prune takes a <slug> or --all\n\nExamples:\n  issue-cli playtest prune <slug> --dry-run\n  issue-cli playtest prune --all"}
+	if err := parseFlagsArgs(ctx, fs, args[1:], maxArgs(1), func(fs *flag.FlagSet) error {
+		if *all == (fs.NArg() == 1) {
+			return pickOne
+		}
+		return nil
+	}); err != nil {
 		return err
-	}
-	if fs.NArg() > 1 {
-		return unexpectedArgError(fs, fs.Arg(1))
-	}
-	if *all == (fs.NArg() == 1) {
-		return &usageError{msg: "playtest prune takes a <slug> or --all\n\nExamples:\n  issue-cli playtest prune <slug> --dry-run\n  issue-cli playtest prune --all"}
 	}
 	root := projectRoot(ctx.Project)
 

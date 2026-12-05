@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,7 +24,11 @@ var BuildBehind = func(root, branch, version string) int {
 	if v == "" || v == "dev" || v == "unknown" || strings.ContainsAny(v, " :") || strings.HasPrefix(v, "-") || strings.HasPrefix(branch, "-") {
 		return 0
 	}
-	out, err := exec.Command("git", "-C", root, "rev-list", "--count", v+"^{commit}.."+branch).Output()
+	// Every issue-cli call and the viewer's banner ask this: a hung git
+	// costs GitTimeout and the line is left out.
+	ctx, cancel := context.WithTimeout(context.Background(), GitTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "rev-list", "--count", v+"^{commit}.."+branch).Output()
 	if err != nil {
 		return 0
 	}

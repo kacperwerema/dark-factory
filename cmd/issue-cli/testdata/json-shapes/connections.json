@@ -1,0 +1,16 @@
+{
+  "command": "connections",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].from": "string",
+    "[].kind": "string",
+    "[].open": "array",
+    "[].open[]": "object",
+    "[].open[].slug": "string",
+    "[].open[].status": "string",
+    "[].open[].title": "string",
+    "[].open[].why": "string",
+    "[].to": "string"
+  }
+}

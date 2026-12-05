@@ -1,12 +1,15 @@
 session: stale-body-save
-issue: workflow/idea-in-design-append-section-skips-when-same-name-section-already-exists
-title: A detail page loaded before the CLI wrote the issue cannot overwrite it
+issue: ui/remove-the-classic-issue-page-classic1
+issue_was: workflow/idea-in-design-append-section-skips-when-same-name-section-already-exists
+title: A station loaded before the CLI wrote the issue cannot overwrite it
 scenario: basic
 
 session_checks:
   viewports: [1440x900, 390x844]
   layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
   console: no_errors
+  # wb-stampcard is a JS hook on the station's stamp form (not this issue's).
+  layout_ignore: [station.stamp]
   # TP4 and TP6 post from a stale page on purpose: the 409 the browser logs
   # is the refusal under test.
   console_ignore:
@@ -16,43 +19,41 @@ steps:
   - id: TP4
     title: A checkbox click on a stale page is refused and the CLI's section survives
     setup:
-      - open: /p/{project}/issue/ui/card-titles-overflow-on-a-phone?classic=1
-      - click: detail.fold.expand_all
+      - open: /p/{project}/issue/ui/card-titles-overflow-on-a-phone
+      - click: station.fullbody.expand
       - cli: [append, ui/card-titles-overflow-on-a-phone, --section, Documentation, --body, "- [ ] Docs updated"]
     act:
-      - click: detail.body.checkbox.0
+      - click: station.fullbody.box.0
+      - wait_for: { text_contains: { target: station.fullbody, text: changed since the page loaded }, ms: 6000 }
     checks:
-      - visible: detail.toast
-      - text_contains: { target: detail.toast, text: changed since the page loaded }
       - issue: { slug: ui/card-titles-overflow-on-a-phone, body_contains: "- [ ] Docs updated" }
       - issue: { slug: ui/card-titles-overflow-on-a-phone, checkbox: P1, checked: false }
 
   - id: TP5
     title: Two clicks in a row on a fresh page both save
     setup:
-      - open: /p/{project}/issue/ui/card-titles-overflow-on-a-phone?classic=1
-      - click: detail.fold.expand_all
-      - click: detail.body.checkbox.0
+      - open: /p/{project}/issue/ui/card-titles-overflow-on-a-phone
+      - click: station.fullbody.expand
+      - click: station.fullbody.box.0
       - check: { issue: { slug: ui/card-titles-overflow-on-a-phone, checkbox: P1, checked: true } }
     act:
-      - click: detail.body.checkbox.1
+      - click: station.fullbody.box.1
     checks:
-      - selected: [detail.body.checkbox.0, detail.body.checkbox.1]
+      - selected: [station.fullbody.box.0, station.fullbody.box.1]
       - issue: { slug: ui/card-titles-overflow-on-a-phone, checkbox: P1, checked: true }
       - issue: { slug: ui/card-titles-overflow-on-a-phone, checkbox: P2, checked: true }
 
   - id: TP6
     title: An editor Save on a stale page is refused and keeps the typed text
     setup:
-      - open: /p/{project}/issue/ui/card-titles-overflow-on-a-phone?classic=1
-      - click: detail.fold.expand_all
-      - click: detail.tab.edit
-      - type: { target: detail.body.textarea, text: "Rewritten from a stale page" }
+      - open: /p/{project}/issue/ui/card-titles-overflow-on-a-phone
+      - click: station.fullbody.edit
+      - type: { target: station.fullbody.textarea, text: "Rewritten from a stale page" }
       - cli: [append, ui/card-titles-overflow-on-a-phone, --section, Documentation, --body, "- [ ] Docs updated"]
     act:
-      - click: detail.body.save
+      - click: station.fullbody.save
+      - wait_for: { text_contains: { target: station.fullbody, text: changed since the page loaded }, ms: 6000 }
     checks:
-      - text_contains: { target: detail.toast, text: changed since the page loaded }
-      - value_equals: { target: detail.body.textarea, value: "Rewritten from a stale page" }
+      - value_equals: { target: station.fullbody.textarea, value: "Rewritten from a stale page" }
       - issue: { slug: ui/card-titles-overflow-on-a-phone, body_contains: "- [ ] Docs updated" }
       - issue: { slug: ui/card-titles-overflow-on-a-phone, body_contains: "Wrap long titles" }

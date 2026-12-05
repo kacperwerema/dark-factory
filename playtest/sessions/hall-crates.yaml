@@ -1,0 +1,33 @@
+session: hall-crates
+issue: ui/hall-crate-details-card-fields-status-badges-markers-time-in-status-and-the-workflow-error-banner-gaps-g16-g17-g21-g22
+title: The hall's crates - the classic card's fields, time, markers and stopped agent, and a status's badges
+scenario: hall-department
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP4
+    title: A crate says what the classic card said, an optional station says so, and the switch keeps Marketing's issues apart
+    setup:
+      - open: /p/{project}/hall
+    checks:
+      - visible: [hall.line, hall.crate.title, hall.crate.field, hall.crate.age, hall.crate.stopped, hall.station.optional, marker.blocked-on, hall.switch]
+      - text_contains: { target: hall.line, text: "Build the search index in the background" }
+      - text_contains: { target: hall.line, text: "blocked on engine/faster-search" }
+      - text_contains: { target: hall.line, text: "speed" }
+      - absent: hall.error
+    targets:
+      - { id: hall.crate.title, note: "Under the slug: what the classic card said" }
+      - { id: hall.crate.age, note: "Time in this status, amber past a day" }
+      - { id: hall.station.optional, note: "An optional status says so" }
+    do: |
+      1. Read the In progress station's two crates, on the desktop and on your phone.
+      2. Press Marketing in the switcher, then Product again.
+    expect: |
+      Each crate has its title, fields and time under the slug; the blocked
+      one names what it waits for. Testing says optional. Marketing draws
+      its own two issues only.
+    why: ux-test checks the parts and the layout; only you can judge whether a station of crates still reads at a glance.

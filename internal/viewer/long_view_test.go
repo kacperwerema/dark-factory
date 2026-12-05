@@ -48,3 +48,24 @@ func TestNeedsYouNamesLongRunningSessions(t *testing.T) {
 		t.Errorf("an empty report still has rows: %+v", rows)
 	}
 }
+
+// TestNeedsYouSaysViewerHeapOrFragmentation: the grown process's name in
+// the row carries its live heap, flat (fragmentation) or grown (a leak).
+func TestNeedsYouSaysViewerHeapOrFragmentation(t *testing.T) {
+	t.Cleanup(func() { longLast.Store(nil) })
+	now := time.Date(2026, 11, 26, 22, 0, 0, 0, time.Local)
+	p := &tracker.Project{Name: "Orchard", Slug: "orchard"}
+	for _, c := range []struct {
+		g    leaks.Growth
+		want string
+	}{
+		{leaks.Growth{Name: "issue-viewer", FromMB: 248, ToMB: 511, FromHeapMB: 61, ToHeapMB: 64}, "issue-viewer 248→511 MB (live heap flat 61→64 MB: fragmentation)"},
+		{leaks.Growth{Name: "issue-viewer", FromMB: 248, ToMB: 511, FromHeapMB: 61, ToHeapMB: 180}, "issue-viewer 248→511 MB (live heap 61→180 MB: a leak)"},
+	} {
+		longLast.Store(&leaks.LongReport{Grown: []leaks.Growth{c.g}})
+		rows := longNeedsYou(p, "", "/p/orchard", now)
+		if len(rows) != 1 || !strings.Contains(rows[0].Note, c.want) {
+			t.Errorf("rows %+v lack %q", rows, c.want)
+		}
+	}
+}

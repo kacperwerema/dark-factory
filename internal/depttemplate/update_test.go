@@ -329,8 +329,9 @@ func TestUpdateReplacesOnlyUntouchedEarlierText(t *testing.T) {
 			t.Errorf("%s = %q, want %q (items %v)", k, got[k], v, got)
 		}
 	}
-	if u.Pending() != 4 {
-		t.Fatalf("pending = %d, want 4", u.Pending())
+	// 4 old texts and Marketing's two files: starters, never written here.
+	if u.Pending() != 6 || u.Missing() != 2 {
+		t.Fatalf("pending = %d, missing = %d, want 6 and 2", u.Pending(), u.Missing())
 	}
 	before, _ := os.ReadFile(cfg)
 	if err := u.Apply(proj); err != nil {
@@ -376,6 +377,71 @@ func TestUpdateReplacesOnlyUntouchedEarlierText(t *testing.T) {
 	}
 	if u.Pending() != 0 {
 		t.Fatalf("pending after update = %d: %+v", u.Pending(), u.Items)
+	}
+}
+
+// TestUpdateAddsAMissingStarter: a files: starter the install lacks (the
+// template gained it after the add) is written by the update with the
+// template's text; it is then current.
+func TestUpdateAddsAMissingStarter(t *testing.T) {
+	cfg, root := oldMarketing(t)
+	proj := loadProject(t, cfg, "acme")
+	tm, _ := Load("marketing")
+	u, err := NewUpdate(proj, tm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, it := range u.Items {
+		got[it.What] = it.State
+	}
+	for _, f := range tm.Files {
+		if got["departments/marketing/"+f] != UpdateMissing {
+			t.Fatalf("%s = %q, want missing (items %v)", f, got["departments/marketing/"+f], got)
+		}
+	}
+	if err := u.Apply(proj); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range tm.Files {
+		b, err := os.ReadFile(filepath.Join(root, "departments", "marketing", f))
+		if err != nil || string(b) != string(tm.FileTexts[f]) {
+			t.Fatalf("%s not written with the template's text: %v", f, err)
+		}
+	}
+	u, _ = NewUpdate(loadProject(t, cfg, "acme"), tm)
+	if u.Missing() != 0 {
+		t.Fatalf("missing after the update: %+v", u.Items)
+	}
+}
+
+// TestUpdateNeverOverwritesAStarter: a starter that is there, with any
+// text, is not an item at all, and one that appears between the look and
+// the write is kept (the write refuses).
+func TestUpdateNeverOverwritesAStarter(t *testing.T) {
+	cfg, root := oldMarketing(t)
+	mine := filepath.Join(root, "departments", "marketing", "subreddits.md")
+	mustWriteFile(t, mine, "| r/mine |\n")
+	proj := loadProject(t, cfg, "acme")
+	tm, _ := Load("marketing")
+	u, err := NewUpdate(proj, tm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range u.Items {
+		if it.What == "departments/marketing/subreddits.md" {
+			t.Fatalf("an existing starter is an item: %+v", it)
+		}
+	}
+	late := filepath.Join(root, "departments", "marketing", "cms-ghost.sh")
+	mustWriteFile(t, late, "# mine\n")
+	if err := u.Apply(proj); err == nil || !strings.Contains(err.Error(), "cms-ghost.sh") {
+		t.Fatalf("apply over a starter that appeared: %v", err)
+	}
+	for p, want := range map[string]string{mine: "| r/mine |\n", late: "# mine\n"} {
+		if b, _ := os.ReadFile(p); string(b) != want {
+			t.Fatalf("%s overwritten: %q", p, b)
+		}
 	}
 }
 

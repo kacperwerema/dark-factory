@@ -52,7 +52,7 @@ models in hall_part.go, styles in static/workshop-hall-parts.css ("L2: hall dril
 
 {{define "wb/part-station"}}
 <section class="wb-part-panel wb-part-panel--wide" data-testid="hall.part.issues">
-    <h2 class="wb-h2">In this station <span class="wb-hst-count">{{.Station.Count}}</span></h2>
+    <h2 class="wb-h2">In this station {{template "wb/status-badges" .Station}}<span class="wb-hst-count">{{.Station.Count}}</span></h2>
     <div class="wb-part-crates">{{range .Station.Crates}}{{template "wb/crate" .}}{{else}}<div class="wb-muted">No issue is in <span class="wb-mono-inline">{{.Status}}</span>.</div>{{end}}</div>
 </section>
 {{template "wb/part-prompt" .}}
@@ -84,8 +84,8 @@ models in hall_part.go, styles in static/workshop-hall-parts.css ("L2: hall dril
         {{with .GreenSha}}<dt>last green</dt><dd class="wb-mono-inline">{{.}}</dd>{{end}}
         {{if .Red}}{{with .RedSince}}<dt>red since</dt><dd class="wb-mono-inline">{{.}}</dd>{{end}}{{with .Failed}}<dt>failed</dt><dd class="wb-mono-inline wb-tone-red">{{.}}</dd>{{end}}{{end}}
     </dl>
-    {{if .Failures}}<div class="wb-eyebrow">FAILING</div><ul class="wb-part-actions">{{range .Failures}}<li class="wb-mono-inline">{{.}}</li>{{end}}</ul>{{end}}
-    <a class="wb-part-edge-go" href="{{.StatusURL}}">The Status page has every run</a>
+    {{if .Failures}}<div class="wb-eyebrow">FAILING</div><ul class="wb-part-actions" data-testid="hall.part.ci.failing">{{range .Failures}}<li class="wb-mono-inline">{{.}}</li>{{end}}</ul>{{end}}
+    <a class="wb-part-edge-go" href="{{.StatusURL}}" data-testid="hall.part.ci.status_link">The Status page has every run</a>
 </section>
 <section class="wb-part-panel" data-testid="hall.part.ci.run">
     <h2 class="wb-h2">What it runs</h2>

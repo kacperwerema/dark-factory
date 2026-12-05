@@ -31,7 +31,6 @@ func TestReportPage(t *testing.T) {
 		`>3<span class="wb-you-words"> waiting on you</span></a>`,
 		// Title band and its buttons.
 		`data-copy-md="/p/status/status.md"`, `href="/p/status/status.md" data-testid="report.raw_md"`,
-		`href="/p/status/status?classic=1" data-testid="report.classic"`,
 		// The three cards: a gate, a playtest and a question wait.
 		`data-testid="report.card.waiting"`, `data-testid="report.card.agents"`, `data-testid="report.card.next"`,
 		`<b>1</b> <span>to approve</span>`, `<b>1</b> <span>to check</span>`, `question from an agent`,
@@ -45,22 +44,15 @@ func TestReportPage(t *testing.T) {
 		`data-testid="report.shipped"`, `data-testid="report.health"`, `href="/p/status/health"`,
 		`data-testid="report.unlock"`, `data-testid="report.unlock.milestones"`, `data-copy="issue-cli set-meta &lt;slug&gt; --key version --value 0.1"`,
 	)
-	if strings.Contains(body, `data-testid="status.page"`) {
-		t.Error("/status renders the classic page")
-	}
 }
 
-func TestReportClassicAndMarkdownUnchanged(t *testing.T) {
+func TestStatusMarkdownIsNotTheReport(t *testing.T) {
 	proj := setupStatusProject(t, time.Now())
 	withMockTmuxSessions(t, nil)
 	stubAgentsGit(t)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	_, classic := getResp(t, ts.URL+"/p/status/status?classic=1")
-	if !strings.Contains(classic, `data-testid="status.page"`) || strings.Contains(classic, `data-testid="report.page"`) {
-		t.Error("?classic=1 does not render the classic page")
-	}
 	resp, md := getResp(t, ts.URL+"/p/status/status.md")
 	if resp.StatusCode != 200 || !strings.HasPrefix(md, "# Status status, ") || !strings.Contains(md, "## Waiting on you (3)") {
 		t.Errorf("status.md changed:\n%s", md)
@@ -76,7 +68,7 @@ func TestCompanyPageLinksTheReport(t *testing.T) {
 	withMockTmuxSessions(t, nil)
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, html := getResp(t, ts.URL+"/p/agents/company?classic=1")
+	_, html := getResp(t, ts.URL+"/p/agents/company")
 	assertContains(t, html, `aria-current="page" data-testid="view.board">Board</span>`, `href="/p/agents/status" data-testid="view.report"`)
 }
 

@@ -3,7 +3,7 @@ Workshop Board components of the company floor (L1, /p/<project>/company;
 factory/company-floor-v2-…). View models in company_floor.go, styles in
 static/workshop-floor.css ("L1: the company floor"), behaviour in
 static/company-floor.js. Tiles have a fixed size from the plan; what does not
-fit is in the inspector. The classic company page is at ?classic=1.
+fit is in the inspector.
 
   wb/fl-header     one header row: crumbs, goal chips, counts      data: FloorData
   wb/fl-yolo       the 34px YOLO strip (and the YOLO script's hook)  data: WbYOLO
@@ -11,11 +11,13 @@ fit is in the inspector. The classic company page is at ?classic=1.
   wb/fl-stations   a line as a fixed strip                         data: FloorTile
   wb/fl-sub        a department or nested group inside a wing      data: FloorSub
   wb/fl-roads      corridors and connection roads under the tiles  data: FloorPlan
-  wb/fl-rail       Waiting on you, Room | After YOLO, message box  data: FloorData
+  wb/fl-rail       Waiting on you, Room | After YOLO | Radio, message box  data: FloorData
   wb/fl-insp       one room in the rail                            data: FloorInspector
   wb/fl-num        one of a tile's three numbers                   data: FloorNum
   wb/fl-goals      a tile's goals as bars (detail level)           data: []WbGoal
   wb/fl-list       the floor on a phone: one row per room          data: []FloorListRow
+  wb/fl-actions    the project's one-shot agent buttons (HQ)       data: []WbProjectAction
+  wb/action-dialog what a project action did, step by step         data: none
 */}}
 
 {{define "wb/fl-header"}}
@@ -182,7 +184,7 @@ tile's head does. */}}
 {{define "wb/fl-roads"}}<svg class="wb-fl-roads" width="{{.W}}" height="{{.H}}" viewBox="0 0 {{.W}} {{.H}}" role="group" aria-label="Roads between the rooms" data-testid="floor.roads">
     <g class="wb-fl-corr-bed" aria-hidden="true">{{range .Corridors}}<polyline points="{{.Points}}"/>{{end}}</g>
     <g class="wb-fl-corr-line" aria-hidden="true">{{range .Corridors}}<polyline points="{{.Points}}"/>{{end}}</g>
-    {{range .Roads}}<a href="{{.URL}}" class="wb-fl-road{{if .Traffic}} wb-fl-road--traffic{{end}}{{if .Undeclared}} wb-fl-road--off{{end}}" data-a="{{.A}}" data-b="{{.B}}" data-testid="floor.road"><title>{{.Title}}</title><polyline class="wb-fl-road-bed" points="{{.Points}}"/><polyline class="wb-fl-road-line" points="{{.Points}}"/>{{if .ShowCounter}}<circle cx="{{.LabelX}}" cy="{{.LabelY}}" r="9"/><text x="{{.LabelX}}" y="{{.LabelY}}" dy="4" text-anchor="middle">{{.Count}}</text>{{end}}</a>{{end}}
+    {{range .Roads}}<a href="{{.URL}}" class="wb-fl-road{{if .Traffic}} wb-fl-road--traffic{{end}}{{if .Undeclared}} wb-fl-road--off{{end}}" data-a="{{.A}}" data-b="{{.B}}" data-testid="floor.road"><title>{{.Title}}</title><polyline class="wb-fl-road-bed" points="{{.Points}}"/><polyline class="wb-fl-road-line" points="{{.Points}}"/>{{range .Parcels}}<g class="wb-fl-parcel" data-testid="floor.parcel" data-kind="{{.Kind}}" style="fill:{{.Color}}" aria-hidden="true">{{if eq .Kind "output"}}<rect x="-5" y="-5" width="10" height="10" rx="1.5"/>{{else if eq .Kind "handoff"}}<path d="M0 -6 L6 5 L-6 5 Z"/>{{else if eq .Kind "dependency"}}<path d="M0 -6 L6 0 L0 6 L-6 0 Z"/>{{else}}<ellipse rx="5" ry="5"/>{{end}}<animateMotion dur="{{.Dur}}" begin="{{.Begin}}" path="{{.Path}}" repeatCount="indefinite" calcMode="linear"/></g>{{end}}{{if .ShowCounter}}<circle cx="{{.LabelX}}" cy="{{.LabelY}}" r="9"/><text x="{{.LabelX}}" y="{{.LabelY}}" dy="4" text-anchor="middle">{{.Count}}</text>{{end}}</a>{{end}}
 </svg>{{end}}
 
 {{define "wb/fl-insp"}}<section class="wb-fl-insp" id="room-{{.Box}}" data-room="{{.Box}}" data-title="{{.Title}}"{{if not .Open}} hidden{{end}} data-testid="floor.inspector.{{.Box}}">
@@ -193,6 +195,7 @@ tile's head does. */}}
     {{with .HQ}}
         {{with .Shelf}}<div class="wb-fl-isec"><h3>OUTPUTS{{with .Latest}} · {{len .}}{{end}}{{if $.HQ.Shelf.ToReview}} · {{$.HQ.Shelf.ToReview}} TO REVIEW{{end}}</h3><div class="wb-fl-isec-body">{{template "wb/hq-shelf" .}}</div></div>{{end}}
         <div class="wb-fl-isec"><h3>WORK</h3>{{range .Foot}}{{if not .URL}}<div class="wb-fl-irow"><span>{{.Text}}</span></div>{{end}}{{end}}</div>
+        {{with .Actions}}{{template "wb/fl-actions" .}}{{end}}
         {{with .Goals}}<div class="wb-fl-isec"><h3>GOALS</h3><div class="wb-fl-isec-body">{{range .}}<div class="wb-rollup-goal">{{template "wb/goal" .Goal}}{{range .Children}}<div class="wb-rollup-child">{{template "wb/goal" .}}</div>{{end}}</div>{{end}}</div></div>{{end}}
         {{with .Spend}}<div class="wb-fl-isec"><h3>SPEND · THIS WEEK</h3><div class="wb-fl-isec-body">{{template "wb/room-spend" .}}</div></div>{{end}}
         {{with .Handoffs}}<div class="wb-fl-isec"><h3>HANDOFFS</h3><div class="wb-fl-isec-body">{{template "wb/room-handoffs" .}}</div></div>{{end}}
@@ -229,6 +232,17 @@ tile's head does. */}}
     </div>
 </section>{{end}}
 
+{{/* Rows start disabled: static/project-actions.js enables them. */}}
+{{define "wb/fl-actions"}}<details class="wb-fl-isec wb-fl-acts" data-testid="floor.actions"><summary data-testid="floor.actions.open">PROJECT ACTIONS · {{len .}}</summary>{{range .}}<button type="button" class="wb-fl-irow wb-fl-act" disabled data-project-action="{{.URL}}" data-label="{{.Label}}" title="{{.Label}}" data-testid="floor.actions.row.{{tid .ID}}"><span>{{.Label}}</span><span class="wb-muted">starts {{.Agent}}</span></button>{{end}}</details>{{end}}
+
+{{define "wb/action-dialog"}}<dialog class="wb-act-dialog" aria-labelledby="wb-act-h" data-action-dialog data-testid="floor.actions.dialog">
+    <h2 class="wb-act-h" id="wb-act-h"></h2>
+    <div class="wb-act-steps" role="status" data-testid="floor.actions.steps"></div>
+    <div class="wb-mono wb-act-session" data-testid="floor.actions.session" hidden></div>
+    <details class="wb-act-prompt" data-fold data-testid="floor.actions.prompt" hidden><summary>Prompt sent</summary><pre></pre></details>
+    <form method="dialog" class="wb-act-foot"><button class="wb-btn wb-btn--paper" data-testid="floor.actions.close">Close</button></form>
+</dialog>{{end}}
+
 {{define "wb/fl-rail"}}
 <aside class="wb-fl-rail" id="waiting" aria-label="Waiting and inspector" data-testid="floor.rail">
     <div class="wb-fl-wait" data-testid="floor.waiting">
@@ -239,6 +253,7 @@ tile's head does. */}}
     <div class="wb-fl-tabs" role="tablist" aria-label="Rail">
         <a role="tab" class="wb-fl-tab" href="#room-{{.Pick}}" aria-selected="true" data-tab="room" data-testid="floor.tab.room">Room ·&nbsp;<span data-room-name>{{range .Inspectors}}{{if .Open}}{{.Title}}{{end}}{{end}}</span></a>
         <a role="tab" class="wb-fl-tab wb-fl-tab--yolo" href="#yolo" aria-selected="false" data-tab="yolo" data-testid="floor.tab.yolo">After YOLO · {{.AfterYOLO}}</a>
+        <a role="tab" class="wb-fl-tab" href="#radio" aria-selected="false" data-tab="radio" data-testid="floor.tab.radio">Radio</a>
     </div>
     <div class="wb-fl-rail-body">
         <div class="wb-fl-panel" data-panel="room" role="tabpanel">
@@ -251,6 +266,10 @@ tile's head does. */}}
             {{range .YOLOQueue}}<a class="wb-qrow" href="{{.URL}}" data-testid="floor.after_yolo.row"><span class="wb-fl-yolo-pill">{{.Detail}}</span><span class="wb-qrow-slug">{{.Slug}}</span><span aria-hidden="true" class="wb-qrow-go">›</span></a>{{end}}
             {{if .YOLOMore}}<a class="wb-fl-more" href="{{.YOLOReviewURL}}">{{.YOLOMore}} more on the review page</a>{{end}}
             {{else}}<div class="wb-fl-empty" data-testid="floor.after_yolo.empty">Nothing waits for review after YOLO.{{if not (and .Header.YOLO .Header.YOLO.On)}} YOLO is off: turn it on from the YOLO switch in the header.{{end}}</div>{{end}}
+        </div>
+        <div class="wb-fl-panel" id="radio" data-panel="radio" role="tabpanel" data-testid="floor.radio.panel">
+            <p class="wb-fl-insp-note">What the CEO and agents said, newest first.</p>
+            {{template "wb/radio" .Radio}}
         </div>
     </div>
     <div class="wb-fl-msg" data-spawn-box>{{template "wb/message-box" .Message}}</div>

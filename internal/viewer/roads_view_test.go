@@ -1,9 +1,6 @@
 package viewer
 
 import (
-	"encoding/json"
-	"html"
-	"regexp"
 	"testing"
 
 	"github.com/kacperwerema/dark-factory/internal/connections"
@@ -71,30 +68,5 @@ func TestCompanyRoadsFoldPairsAndRelays(t *testing.T) {
 	}
 	if r := got["hq-design"]; r.Route != "quiet" || r.Open != 0 || r.Label != "HQ ⇄ Design: declared, no traffic yet" {
 		t.Errorf("quiet road = %+v", r)
-	}
-}
-
-func TestCompanyPageCarriesRoads(t *testing.T) {
-	a := setupAgentsProject(t)
-	stubAgentsGit(t)
-	stubLeadPane(t, "")
-	withMockTmuxSessions(t, nil)
-	withConnections(t, &a)
-	ts := newTestServer(t, []tracker.Project{a})
-	defer ts.Close()
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
-	assertContains(t, company, `<template data-road-parts>`, `data-testid="company.connections.road"`, `data-testid="company.connections.parcel"`)
-	m := regexp.MustCompile(`(?s)<script type="application/json" data-roads>(.*?)</script>`).FindStringSubmatch(company)
-	if m == nil {
-		t.Fatal("no roads data on the page")
-	}
-	var roads []WbRoad
-	if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &roads); err != nil {
-		t.Fatalf("roads data: %v: %s", err, m[1])
-	}
-	// Marketing → HQ → Product (relayed) and Product → Marketing
-	// (dependency): HQ ⇄ Marketing, HQ ⇄ Product, Product ⇄ Marketing.
-	if len(roads) != 3 {
-		t.Errorf("roads = %+v, want 3", roads)
 	}
 }

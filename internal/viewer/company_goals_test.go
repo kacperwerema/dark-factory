@@ -43,7 +43,7 @@ func TestCompanyGoals(t *testing.T) {
 	}
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	code, html := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	code, html := getBody(t, ts.URL+"/p/agents/company")
 	if code != 200 {
 		t.Fatalf("status %d: %s", code, html)
 	}
@@ -53,8 +53,8 @@ func TestCompanyGoals(t *testing.T) {
 		// A stale value is muted, with its date in the tooltip.
 		`wb-goal-chip--off" data-testid="company.goal" title="stale: from 2020-01-15"`, `<span class="wb-goal-val">400 EUR / 1000 EUR</span>`,
 		// HQ: mission and the roll-up.
-		`data-testid="company.room.mission">Grow the client roster</div>`, `data-testid="company.hq.rollup"`,
-		`data-testid="company.hq.rollup.child"`, `<span class="wb-goal-name">Marketing · Pages refreshed</span>`,
+		`<p class="wb-fl-insp-note">Grow the client roster</p>`, `<div class="wb-rollup-goal">`,
+		`<div class="wb-rollup-child">`, `<span class="wb-goal-name">Marketing · Pages refreshed</span>`,
 		`<i style="width:75%;background:#E2559B"></i>`,
 		// Rooms and the line.
 		`data-testid="company.room.goals"`, `Every client site weekly`, `<span class="wb-goal-val">30 / 40</span>`,

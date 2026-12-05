@@ -128,11 +128,8 @@ func runCmsUp(ctx *Context, args []string) error {
 	email := fs.String("email", "", "the owner's sign-in email (default: git config user.email)")
 	title := fs.String("title", "", "the site's title (default: the project's name)")
 	dry := fs.Bool("dry-run", false, "print the plan and the compose, change nothing")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, maxArgs(0, &usageError{msg: cmsUsage})); err != nil {
 		return err
-	}
-	if fs.NArg() != 0 {
-		return &usageError{msg: cmsUsage}
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
@@ -145,11 +142,57 @@ func runCmsUp(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	st := cmsState{Project: key, Email: strings.TrimSpace(*email), Title: strings.TrimSpace(*title), Port: *port}
-	old, hadState := readCmsState(dir)
-	if hadState {
-		if set["port"] && old.Port != *port {
-			return fmt.Errorf("the Ghost in %s runs on port %d: pass --port %d, or remove that folder to start over", dir, old.Port, old.Port)
+	st, err := cmsSettle(proj, key, dir, cmsState{Project: key, Email: strings.TrimSpace(*email), Title: strings.TrimSpace(*title), Port: *port}, set["port"])
+	if err != nil {
+		return err
+	}
+	compose := cmsCompose(st.Port)
+	if *dry {
+		return printCmsPlan(ctx, dir, key, st, compose)
+	}
+	if err := cmsPreflight(ctx, proj, st, dir); err != nil {
+		return err
+	}
+	run := &cmsUpRun{w: ctx.Stdout}
+	if ctx.JSONOutput {
+		run.w = ctx.Stderr
+	}
+	base, err := run.upGhost(dir, key, st, compose)
+	if err != nil {
+		return err
+	}
+	g := newGhostSetup(base)
+	if err := g.waitReady(cmsComposeProject(key)); err != nil {
+		return err
+	}
+	run.step("ghost", "running", base)
+	if err := run.setUpGhost(g, dir, key, st); err != nil {
+		return err
+	}
+	next := cmsNext(proj, dir, key, st)
+	if ctx.JSONOutput {
+		return writeJSON(ctx.Stdout, struct {
+			Dir   string    `json:"dir"`
+			URL   string    `json:"url"`
+			Email string    `json:"email"`
+			Steps []cmsStep `json:"steps"`
+			Next  []string  `json:"next"`
+		}{dir, base, st.Email, run.steps, next})
+	}
+	fmt.Fprintln(run.w, "\nNext:")
+	for _, n := range next {
+		fmt.Fprintf(run.w, "  %s\n", n)
+	}
+	return nil
+}
+
+// cmsSettle fills st from the ghost.json an earlier run left in dir, then
+// from the project: a port other than the running Ghost's is refused when
+// --port was given (portSet).
+func cmsSettle(proj *tracker.Project, key, dir string, st cmsState, portSet bool) (cmsState, error) {
+	if old, hadState := readCmsState(dir); hadState {
+		if portSet && old.Port != st.Port {
+			return st, fmt.Errorf("the Ghost in %s runs on port %d: pass --port %d, or remove that folder to start over", dir, old.Port, old.Port)
 		}
 		st.Port = old.Port
 		if st.Email == "" {
@@ -165,11 +208,13 @@ func runCmsUp(ctx *Context, args []string) error {
 	if st.Email == "" {
 		st.Email = gitUserEmail(projectRoot(proj))
 	}
-	compose := cmsCompose(st.Port)
-	if *dry {
-		return printCmsPlan(ctx, dir, key, st, compose)
-	}
+	return st, nil
+}
 
+// cmsPreflight refuses cms up before it starts or writes anything: for a
+// worker, off macOS, without docker or an email, under a blocked mem-guard,
+// and for a folder inside a git work tree.
+func cmsPreflight(ctx *Context, proj *tracker.Project, st cmsState, dir string) error {
 	// The owner runs it: it starts a container and writes Keychain.
 	issues, _ := tracker.LoadIssues(proj.IssueDir)
 	if me := guardWho(ctx, issues, "cms up"); me.Role == tracker.RoleWorker {
@@ -194,85 +239,65 @@ func runCmsUp(ctx *Context, args []string) error {
 	if repo := gitWorkTreeAbove(dir); repo != "" {
 		return fmt.Errorf("%s is inside the git work tree at %s: the compose and Ghost's content stay outside every repository. Set XDG_DATA_HOME to a folder outside it", dir, repo)
 	}
+	return nil
+}
 
-	w := ctx.Stdout
-	if ctx.JSONOutput {
-		w = ctx.Stderr
-	}
-	var steps []cmsStep
-	step := func(name, state, note string) {
-		steps = append(steps, cmsStep{name, state, note})
-		line := fmt.Sprintf("✓ %s: %s", name, state)
-		if note != "" {
-			line += " (" + note + ")"
-		}
-		fmt.Fprintln(w, line)
-	}
+// cmsUpRun is one cms up's steps, each printed to w as it is done.
+type cmsUpRun struct {
+	w     io.Writer
+	steps []cmsStep
+}
 
+func (c *cmsUpRun) step(name, state, note string) {
+	c.steps = append(c.steps, cmsStep{name, state, note})
+	line := fmt.Sprintf("✓ %s: %s", name, state)
+	if note != "" {
+		line += " (" + note + ")"
+	}
+	fmt.Fprintln(c.w, line)
+}
+
+// upGhost writes the compose outside any repository (one already there is
+// kept) and ghost.json, and starts Ghost; it returns Ghost's base URL.
+func (c *cmsUpRun) upGhost(dir, key string, st cmsState, compose string) (string, error) {
 	// 1. The compose, outside any repository.
 	if err := os.MkdirAll(filepath.Join(dir, "content"), 0o755); err != nil {
-		return err
+		return "", err
 	}
 	composePath := filepath.Join(dir, cmsComposeFile)
 	switch b, err := os.ReadFile(composePath); {
 	case err == nil && string(b) == compose:
-		step("compose", "already there", composePath)
+		c.step("compose", "already there", composePath)
 	case err == nil:
-		step("compose", "kept", composePath+" differs from cms up's: yours stays as it is")
+		c.step("compose", "kept", composePath+" differs from cms up's: yours stays as it is")
 	case os.IsNotExist(err):
 		if err := gitfile.WriteAtomic(composePath, []byte(compose), 0o644); err != nil {
-			return err
+			return "", err
 		}
-		step("compose", "written", composePath)
+		c.step("compose", "written", composePath)
 	default:
-		return err
+		return "", err
 	}
 	if err := writeCmsState(dir, st); err != nil {
-		return err
+		return "", err
 	}
 
-	// 2. Start Ghost and wait for it.
+	// 2. Start Ghost; the caller waits for it.
 	up := exec.Command("docker", "compose", "-p", cmsComposeProject(key), "-f", composePath, "up", "--detach")
 	up.Dir = dir
-	up.Stdout, up.Stderr = w, w
+	up.Stdout, up.Stderr = c.w, c.w
 	if err := up.Run(); err != nil {
-		return fmt.Errorf("docker compose up failed (%v): see its output above. The compose is %s", err, composePath)
+		return "", fmt.Errorf("docker compose up failed (%v): see its output above. The compose is %s", err, composePath)
 	}
-	base := cmsBase(st.Port)
-	g := newGhostSetup(base)
-	if err := g.waitReady(cmsComposeProject(key)); err != nil {
-		return err
-	}
-	step("ghost", "running", base)
+	return cmsBase(st.Port), nil
+}
 
-	// 3. The owner account: the password goes to Keychain before Ghost has it.
-	owner := tracker.SecretRef{Scheme: "keychain", Name: cmsOwnerItem, Account: key}
-	adminRef := tracker.SecretRef{Scheme: "keychain", Name: cmsAdminKeyItem, Account: key}
-	done, err := g.isSetUp()
+// setUpGhost sets up the owner account (or signs in to the one there), puts
+// the integration's admin key in Keychain and turns link tagging off.
+func (c *cmsUpRun) setUpGhost(g *ghostSetup, dir, key string, st cmsState) error {
+	password, err := c.ownerAccount(g, dir, key, st)
 	if err != nil {
 		return err
-	}
-	var password string
-	if done {
-		pw, ok := tracker.SecretValue(owner)
-		if !ok {
-			return fmt.Errorf("Ghost at %s is set up already, but Keychain has no %s for it, so cms up can't sign in: sign in at %s/ghost yourself and make the integration (docs/stand-up-the-cms.md), or start over by removing %s", base, owner, base, filepath.Join(dir, "content"))
-		}
-		password = pw
-		step("owner account", "already set up", "signing in with the password in Keychain")
-	} else {
-		pw, err := cmsPassword()
-		if err != nil {
-			return err
-		}
-		if err := tracker.SecretWrite(owner, pw); err != nil {
-			return fmt.Errorf("the owner password could not go to Keychain, so Ghost was not set up: %v", err)
-		}
-		if err := g.setup(st, pw); err != nil {
-			return err
-		}
-		password = pw
-		step("owner account", "set up", st.Email+", password in Keychain "+owner.String())
 	}
 	g.secrets = append(g.secrets, password)
 
@@ -280,8 +305,9 @@ func runCmsUp(ctx *Context, args []string) error {
 	if err := g.signIn(st.Email, password); err != nil {
 		return err
 	}
+	adminRef := tracker.SecretRef{Scheme: "keychain", Name: cmsAdminKeyItem, Account: key}
 	if tracker.SecretPresent(adminRef) {
-		step("admin key", "already in Keychain", adminRef.String())
+		c.step("admin key", "already in Keychain", adminRef.String())
 	} else {
 		k, reused, err := g.adminKey()
 		if err != nil {
@@ -295,28 +321,45 @@ func runCmsUp(ctx *Context, args []string) error {
 		if reused {
 			state = "integration reused"
 		}
-		step("admin key", state, "\""+cmsIntegration+"\", key in Keychain "+adminRef.String())
+		c.step("admin key", state, "\""+cmsIntegration+"\", key in Keychain "+adminRef.String())
 	}
 	if err := g.linkTaggingOff(); err != nil {
 		return err
 	}
-	step("link tagging", "off", "links go out as written, no ?ref=")
-
-	next := cmsNext(proj, dir, key, st)
-	if ctx.JSONOutput {
-		return writeJSON(ctx.Stdout, struct {
-			Dir   string    `json:"dir"`
-			URL   string    `json:"url"`
-			Email string    `json:"email"`
-			Steps []cmsStep `json:"steps"`
-			Next  []string  `json:"next"`
-		}{dir, base, st.Email, steps, next})
-	}
-	fmt.Fprintln(w, "\nNext:")
-	for _, n := range next {
-		fmt.Fprintf(w, "  %s\n", n)
-	}
+	c.step("link tagging", "off", "links go out as written, no ?ref=")
 	return nil
+}
+
+// ownerAccount returns the owner's password: read back from Keychain when
+// Ghost is set up already, else made, written to Keychain, then given to
+// Ghost's setup.
+func (c *cmsUpRun) ownerAccount(g *ghostSetup, dir, key string, st cmsState) (string, error) {
+	// 3. The owner account: the password goes to Keychain before Ghost has it.
+	owner := tracker.SecretRef{Scheme: "keychain", Name: cmsOwnerItem, Account: key}
+	done, err := g.isSetUp()
+	if err != nil {
+		return "", err
+	}
+	if done {
+		pw, ok := tracker.SecretValue(owner)
+		if !ok {
+			return "", fmt.Errorf("Ghost at %s is set up already, but Keychain has no %s for it, so cms up can't sign in: sign in at %s/ghost yourself and make the integration (docs/stand-up-the-cms.md), or start over by removing %s", g.base, owner, g.base, filepath.Join(dir, "content"))
+		}
+		c.step("owner account", "already set up", "signing in with the password in Keychain")
+		return pw, nil
+	}
+	pw, err := cmsPassword()
+	if err != nil {
+		return "", err
+	}
+	if err := tracker.SecretWrite(owner, pw); err != nil {
+		return "", fmt.Errorf("the owner password could not go to Keychain, so Ghost was not set up: %v", err)
+	}
+	if err := g.setup(st, pw); err != nil {
+		return "", err
+	}
+	c.step("owner account", "set up", st.Email+", password in Keychain "+owner.String())
+	return pw, nil
 }
 
 // cmsNext is what the owner does after cms up: sign in, turn the connector

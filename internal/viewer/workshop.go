@@ -344,8 +344,7 @@ type WbDeptLead struct {
 
 // WbRoomHQ is HQ: the CEO's room, its mission and the business goals.
 type WbRoomHQ struct {
-	// Box is the room's connections key (hq); static/connections.js finds
-	// the room by it.
+	// Box is the room's connections key (hq).
 	Box  string
 	Head WbRoomHead
 	Desk WbCEODesk
@@ -360,6 +359,14 @@ type WbRoomHQ struct {
 	// Handoffs: what waits for the CEO's forward, what HQ asked for.
 	Handoffs *WbHandoffs
 	Foot     []WbFootItem
+	// Actions are the workflow's project_actions, run from HQ's inspector.
+	Actions []WbProjectAction
+}
+
+// WbProjectAction is one project_actions button: what it starts and the
+// route it posts to, the one the classic sidebar posts to.
+type WbProjectAction struct {
+	ID, Label, Agent, URL string
 }
 
 // WbStation is one stop on the factory line: a status from workflow.yaml,
@@ -488,7 +495,9 @@ type WbHallStation struct {
 	Name, Status, Who, URL string
 	Count, More            int
 	Owner                  bool
-	Crates                 []WbCrate
+	// Optional: forward moves may skip it; Global: any status may enter it.
+	Optional, Global bool
+	Crates           []WbCrate
 }
 
 // WbCrate is an issue on the line, carried by its worker (Robot) if it has
@@ -498,6 +507,8 @@ type WbCrate struct {
 	Slug, Title, URL, Note       string
 	Robot                        *WbRobot
 	Question, CI, YOLO, Selected bool
+	// Details is the block under the crate (hall_crate.go).
+	Details *WbCrateDetails
 }
 
 // WbDoneStation is the end of the line: what was done this week.
@@ -518,6 +529,8 @@ type WbParking struct {
 	Count int
 	URL   string
 	Items []WbParked
+	// Optional and Global are the parked status's, as on a station.
+	Optional, Global bool
 }
 
 // WbParked is one parked issue.

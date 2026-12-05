@@ -93,7 +93,7 @@ func TestMinimalWorkflowIsClean(t *testing.T) {
 	if len(rep.Findings) != 0 {
 		t.Errorf("findings on a clean workflow: %+v", rep.Findings)
 	}
-	if strings.Join(rep.Checks, ",") != "undated,workflow,schema,template,placeholders,sections,departments,untracked,paths,contexts,roles,rules,owner-only,na-boxes,owner-marker,after-install,show-footer,criteria,types,reports,routing,workers,memory,evals,department,critique,hints,decisions,testids,shas,goal-without-work,roadmap-behind,worktrees" {
+	if strings.Join(rep.Checks, ",") != "undated,workflow,schema,template,placeholders,sections,departments,untracked,paths,contexts,roles,rules,owner-only,na-boxes,owner-marker,after-install,show-footer,criteria,types,reports,routing,workers,memory,evals,department,critique,hints,decisions,comment-refs,testids,shas,goal-without-work,roadmap-behind,worktrees" {
 		t.Errorf("checks = %v", rep.Checks)
 	}
 }
@@ -499,6 +499,62 @@ func TestTestingPromptListsTheNAForms(t *testing.T) {
 		for _, f := range tracker.NAForms[:len(tracker.NAForms)-1] {
 			if !strings.Contains(prompt, "`"+f.Form+"`") {
 				t.Errorf("%s: the testing prompt doesn't list the form %q", name, f.Form)
+			}
+		}
+	}
+}
+
+// The form for a repro that is a go test names the boxes it is for: on a
+// bugfix the repro box is the owner's, so the form is refused there. The
+// prompt, check --help (tracker.NAForms) and the docs say so in the same
+// words, and YOLO's filter, which drops sentences that stop for the owner,
+// keeps both that and the owner-box rule.
+func TestTheReproNAFormNamesItsBoxes(t *testing.T) {
+	form := tracker.NAForms[0]
+	if !strings.HasPrefix(form.Form, "the repro is an automated test") {
+		t.Fatalf("NAForms[0] = %q, want the repro form", form.Form)
+	}
+	for _, want := range []string{"the guided-check box", "a tweak's manual-check box", "never a bugfix's repro box"} {
+		if !strings.Contains(form.When, want) {
+			t.Errorf("the repro form's use %q doesn't say %q", form.When, want)
+		}
+	}
+	docs, err := os.ReadFile("../../docs/CLI/overview.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := "| `" + form.Form + "` | " + form.When + " |"; !strings.Contains(string(docs), row) {
+		t.Errorf("docs/CLI/overview.md lacks the row %s", row)
+	}
+	dev, err := workflowupgrade.ReadTemplate("development")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := os.ReadFile("../../workflow.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string][]byte{"development template": dev, "workflow.yaml": repo} {
+		var wf tracker.WorkflowConfig
+		if err := yaml.Unmarshal(raw, &wf); err != nil {
+			t.Fatal(err)
+		}
+		prompt := ""
+		for _, s := range wf.Statuses {
+			if s.Name == "testing" {
+				prompt = s.Prompt
+			}
+		}
+		yolo, _ := tracker.YOLOGuidance(prompt)
+		for mode, text := range map[string]string{"YOLO off": prompt, "YOLO on": yolo} {
+			for _, want := range []string{
+				"`" + form.Form + "` (" + form.When + ")",
+				"An N/A never skips the owner's boxes",
+				"a bugfix whose repro is a go test names it in its `tests:` comment",
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s, %s: the testing prompt doesn't say %q", name, mode, want)
+				}
 			}
 		}
 	}

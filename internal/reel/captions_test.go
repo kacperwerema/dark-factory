@@ -120,6 +120,41 @@ func TestCaptionLinesOverAnotherVoice(t *testing.T) {
 	}
 }
 
+// The template's props carry both languages: the voice's (language) and
+// the captions' (captions.language, the voice's when the storyboard names
+// none), so a template picks its own on-screen text by language.
+func TestPlanCarriesBothLanguages(t *testing.T) {
+	for name, c := range map[string]struct {
+		voice, captions string
+		want, wantCaps  any
+	}{
+		"captions in another language": {"pl", "en", "pl", "en"},
+		"captions follow the voice":    {"pl", "", "pl", "pl"},
+		"no language":                  {"", "", nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, p := captionedStoryboard(t, func(m map[string]any) {
+				m["language"] = c.voice
+				m["captions"].(map[string]any)["language"] = c.captions
+			})
+			data, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var props map[string]any
+			if err := json.Unmarshal(data, &props); err != nil {
+				t.Fatal(err)
+			}
+			if got := props["language"]; got != c.want {
+				t.Errorf("props language = %v, want %v", got, c.want)
+			}
+			if got := props["captions"].(map[string]any)["language"]; got != c.wantCaps {
+				t.Errorf("props captions.language = %v, want %v", got, c.wantCaps)
+			}
+		})
+	}
+}
+
 // AC2: QA's caption-scene fails a line that runs past its scene.
 func TestCaptionSceneFailsPastScene(t *testing.T) {
 	_, p := captionedStoryboard(t, func(m map[string]any) {

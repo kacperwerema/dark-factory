@@ -1,0 +1,18 @@
+{
+  "command": "balance --list",
+  "keys": {
+    ".": "object",
+    "notes": "array",
+    "notes[]": "object",
+    "notes[].change": "string",
+    "notes[].comment_id": "number",
+    "notes[].date": "string",
+    "notes[].earlier_notes": "number",
+    "notes[].hypothesis": "string",
+    "notes[].metric": "string",
+    "notes[].pass": "number",
+    "notes[].slug": "string",
+    "notes[].state": "string",
+    "unsorted": "array"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "transitions": [
+    {
+      "from": "s1",
+      "to": "s2",
+      "ts": "2026-11-01T12:00:03Z",
+      "static_tokens": 4,
+      "dynamic_tokens": 5,
+      "actual_tokens": 6,
+      "approved_at": "2026-11-01T12:00:07Z",
+      "branch_head": "s8",
+      "merge_sha": "s9"
+    }
+  ],
+  "last_approval": {
+    "status": "s10",
+    "at": "2026-11-01T12:00:11Z"
+  },
+  "dispatches": [
+    {
+      "at": "2026-11-01T12:00:12Z",
+      "session": "s13",
+      "agent": "s14",
+      "model": "s15",
+      "base_branch": "s16",
+      "base_sha": "s17"
+    }
+  ],
+  "rounds": [
+    {
+      "check": "s18",
+      "red": true,
+      "at": "2026-11-01T12:00:19Z",
+      "head": "s20",
+      "why": "s21",
+      "cannot_fix": true,
+      "failures": [
+        "s22"
+      ]
+    }
+  ],
+  "briefings": [
+    {
+      "at": "2026-11-01T12:00:23Z",
+      "kind": "s24",
+      "status": "s25",
+      "session": "s26",
+      "bytes": 27,
+      "tokens": 28,
+      "memories": [
+        "s29"
+      ],
+      "decisions": [
+        "s30"
+      ]
+    }
+  ]
+}

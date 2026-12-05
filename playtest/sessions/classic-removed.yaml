@@ -1,0 +1,41 @@
+session: classic-removed
+issue: ui/remove-the-classic-decisions-updates-health-stats-retros-docs-and-systems-pages-classic1
+title: Old ?classic=1 links of Decisions, Updates, Health, Stats, Retros, Docs and Systems open the Workshop Board page
+scenario: systems
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP2
+    title: Each old link opens the Workshop page; an unknown system is its 404
+    proves: [AC1]
+    setup:
+      - open: /p/{project}/decisions?classic=1
+    act:
+      - check: { visible: decisions.log }
+      - open: /p/{project}/health?classic=1
+      - check: { visible: health.page }
+      - open: /p/{project}/stats?classic=1
+      - check: { visible: stats.page }
+      - open: /p/{project}/retros?classic=1
+      - check: { visible: retro.page }
+      - open: /p/{project}/docs?classic=1
+      - check: { exists: docs.binder }
+      - open: /p/{project}/docs/ai/play-calls?classic=1
+      - check: { visible: docs.reader }
+      - open: /stats?classic=1
+      - check: { visible: stats.overview }
+      - open: /updates?classic=1
+      - check: { visible: updates_overview.page }
+      - open: /p/{project}/systems?classic=1
+      - check: { visible: systems.wb.page }
+      - open: /p/{project}/systems/AI/Play%20calls?classic=1
+      - check: { visible: system.wb.page }
+      - open: /p/{project}/systems/AI?classic=1
+    checks:
+      - visible: system.wb.page
+      - absent: nav.sidebar
+      - http: { path: "/p/{project}/systems/Nope?classic=1", status: 404, contains: "systems.wb.notfound" }

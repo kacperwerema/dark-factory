@@ -17,13 +17,14 @@ import (
 // with the worktree). With no flag it says each folder's state; --own
 // removes the links (the link only, never through it) and runs the lock
 // file's install in the worktree, for a branch that changes dependencies;
-// --shared links again where node_modules is missing and the lock file
-// matches the main checkout's.
+// --shared links again where node_modules is missing or holds only a cache
+// (.vite) and the lock file matches the main checkout's; under
+// worktree_deps: own it places the tree's own copies instead of links.
 func runWorktreeDeps(ctx *Context, args []string) error {
 	const usage = "usage: issue-cli worktree deps [--own | --shared] [--dir <worktree>]"
 	fs := newFlagSet("worktree deps", ctx)
 	own := fs.Bool("own", false, "remove the links to the main checkout's node_modules and install this worktree's own")
-	shared := fs.Bool("shared", false, "link the main checkout's node_modules where this worktree has none and the lock file matches")
+	shared := fs.Bool("shared", false, "link the main checkout's node_modules where this worktree has none, or only a cache, and the lock file matches")
 	dirFlag := fs.String("dir", "", "the worktree (default: the one you are in)")
 	if err := parseFlags(ctx, fs, args); err != nil {
 		return err
@@ -69,12 +70,29 @@ func runWorktreeDeps(ctx *Context, args []string) error {
 		fmt.Fprintf(ctx.Stdout, "✓ %s has its own node_modules now\n", wt)
 		return nil
 	case *shared:
-		st, ok := agentrun.DepsStep(main, agentrun.ShareDeps(main, wt))
+		place := agentrun.ShareDeps
+		if sameDir(gitmain.Root(projectRoot(ctx.Project)), main) && !ctx.Project.LoadWorkflow().WorktreeDepsShared() {
+			place = agentrun.CopyDeps // worktree_deps: own: no links into the main checkout
+		}
+		links := place(main, wt)
+		st, ok := agentrun.DepsStep(main, links)
+		if ok {
+			fmt.Fprintln(ctx.Stdout, "✓ "+st.Name)
+		}
+		for _, l := range links {
+			nm := filepath.Join(l.Dir, "node_modules")
+			switch l.State {
+			case agentrun.DepOwn:
+				ok = true
+				fmt.Fprintf(ctx.Stdout, "kept %s: this worktree's own folder, with packages in it (to share the main checkout's, remove the folder and run this again)\n", nm)
+			case agentrun.DepOther:
+				ok = true
+				fmt.Fprintf(ctx.Stdout, "kept %s: a link to another folder than the main checkout's\n", nm)
+			}
+		}
 		if !ok {
 			fmt.Fprintln(ctx.Stdout, "nothing to share: the main checkout has no node_modules with a lock file this worktree also has")
-			return nil
 		}
-		fmt.Fprintln(ctx.Stdout, "✓ "+st.Name)
 		return nil
 	}
 	dirs := agentrun.MainDepDirs(main)
@@ -86,7 +104,12 @@ func runWorktreeDeps(ctx *Context, args []string) error {
 		link := filepath.Join(wt, d, "node_modules")
 		state := "none (issue-cli worktree deps --shared links it)"
 		if fi, err := os.Lstat(link); err == nil {
+			held, cache := agentrun.CacheOnly(link)
 			switch {
+			case cache && held == "nothing":
+				state = "an empty folder, no packages (issue-cli worktree deps --shared replaces it)"
+			case cache:
+				state = "only a cache (" + held + "), no packages (issue-cli worktree deps --shared replaces it)"
 			case fi.Mode()&os.ModeSymlink == 0:
 				state = "its own folder"
 			default:

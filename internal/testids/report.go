@@ -11,7 +11,6 @@ func init() {
 		"report.badge",
 		"report.copy_md",
 		"report.raw_md",
-		"report.classic",
 		"report.action.*",
 		"report.card.*",
 		"report.bottleneck",
@@ -76,5 +75,20 @@ func init() {
 		"report.released.row.*",
 		"report.released.empty",
 		"report.released.full",
+		// The Epics card (wb/epics).
+		"report.epics",
+		"report.epics.tab.active",
+		"report.epics.tab.not_started",
+		"report.epics.tab.all",
+		"report.epics.version",
+		"report.epics.filter",
+		"report.epics.panel.*",
+		"report.epics.area.*",
+		"report.epics.area.*.more",
+		"report.epics.empty",
+		"report.epic.*",
+		"report.epic.close.*",
+		"report.epic.later.*",
+		"report.epic.running.*",
 	)
 }

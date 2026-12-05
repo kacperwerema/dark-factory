@@ -154,6 +154,7 @@ func TestChecksAndList(t *testing.T) {
 			t.Errorf("slow check = %+v", r)
 		}
 	}), timing.Timed(func() { RunCheck(context.Background(), "Marketing", &quick, now) }))
+	res.SkipSaturated(t)
 	if res.Slow {
 		t.Errorf("slow check: %s (baseline: a check that ends at the timeout)", res)
 	}

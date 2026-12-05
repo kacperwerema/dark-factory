@@ -356,3 +356,55 @@ func TestDryRunEndsWithTheSkipDryRunHint(t *testing.T) {
 	_ = runTransition(jctx, []string{"cli/sample", "--to", "done", "--dry-run"})
 	assertNotContains(t, jout.String(), "Skip --dry-run")
 }
+
+// Next names the --check form with the ids the move waits on, in start and
+// after a move: the gated section's open boxes, not the owner's.
+func TestNextNamesTheBoxesTheMoveWaitsOn(t *testing.T) {
+	proj, _ := tickFixture(t)
+	asWorkerOn(t, "cli/sample")
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runStart(ctx, []string{"cli/sample"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "(this move waits on I2, I3: once done, add --check I2 I3 to tick and move in one call)"
+	if got := strings.Count(stdout.String(), want); got != 1 {
+		t.Fatalf("start names it %d times, want once:\n%s", got, stdout)
+	}
+	if strings.Contains(stdout.String(), "waits on H") || strings.Contains(stdout.String(), "HT1:") {
+		t.Fatalf("an owner box is offered:\n%s", stdout)
+	}
+
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runTransition(ctx, []string{"cli/sample", "--to", "testing", "--check", "I2", "I3"}); err != nil {
+		t.Fatalf("the printed ids: %v\n%s", err, stdout)
+	}
+	if strings.Contains(stdout.String(), "this move waits on") {
+		t.Fatalf("only an owner box is open at testing:\n%s", stdout)
+	}
+}
+
+// Past maxHintBoxes the line names no ids; a criterion its proof ticks is
+// never offered.
+func TestNextBoxesHintIsShortAndLeavesCriteriaOut(t *testing.T) {
+	var b strings.Builder
+	printCheckHint(&b, []string{"I1", "I2", "I3", "I4", "I5", "I6", "I7"}, true)
+	if got := b.String(); !strings.Contains(got, "add --check <id>") || strings.Contains(got, "I7") {
+		t.Fatalf("7 ids: %q", got)
+	}
+	b.Reset()
+	printCheckHint(&b, nil, false)
+	if b.Len() != 0 {
+		t.Fatalf("no box: %q", b.String())
+	}
+	wf := &tracker.WorkflowConfig{Transitions: []tracker.WorkflowTransition{{From: "in progress", To: "testing", Actions: []tracker.WorkflowAction{
+		{Type: "validate", Rule: "all_checkboxes_checked"}, {Type: "validate", Rule: "section_checkboxes_checked: Implementation"},
+	}}}}
+	issue := &tracker.Issue{Status: "in progress", BodyRaw: "## Acceptance criteria\n- [ ] a\n\n## Implementation\n- [ ] b\n"}
+	none := func(tracker.CheckboxItem) string { return "" }
+	if got := nextMoveBoxes(wf, issue, "testing", none); !slices.Equal(got, []string{"AC1", "I1"}) {
+		t.Fatalf("boxes = %v, want AC1 I1, each once", got)
+	}
+	if got := nextMoveBoxes(wf, issue, "", none); got != nil {
+		t.Fatalf("no next status: %v", got)
+	}
+}

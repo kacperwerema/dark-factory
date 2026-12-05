@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -31,11 +32,10 @@ func runWorkflowScan(ctx *Context, args []string) error {
 	forget := fs.String("forget", "", "comma-separated feature ids to drop from the record (re-opens a declined feature)")
 	deptFlag := fs.String("department", "", "read this department's own workflow file (projects.yaml departments: workflow:)")
 	tmpl := fs.String("template", "", "scan a bundled template (development, review, …) instead of the project's workflow.yaml")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		return maxArgs(0, fmt.Errorf("workflow scan takes no arguments, got %q\n\n%s", strings.Join(fs.Args(), " "), scanUsage))(fs)
+	}); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("workflow scan takes no arguments, got %q\n\n%s", strings.Join(fs.Args(), " "), scanUsage)
 	}
 	if *tmpl != "" {
 		if *deptFlag != "" || *installed != "" || *declined != "" || *forget != "" {

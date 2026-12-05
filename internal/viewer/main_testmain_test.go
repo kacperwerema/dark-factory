@@ -1,12 +1,14 @@
 package viewer
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/agentrun"
+	"github.com/kacperwerema/dark-factory/internal/fseventsd"
 	"github.com/kacperwerema/dark-factory/internal/leaks"
 	"github.com/kacperwerema/dark-factory/internal/tmuxguard"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
@@ -32,6 +34,13 @@ func TestMain(m *testing.M) {
 	// the owner's Codex or Claude Code folders (internal/tmuxguard).
 	cleanupTmux := tmuxguard.Isolate()
 	code := m.Run()
+	// Nor does any test record this machine's fseventsd into the package's
+	// one state dir: a real reading over 2 GB put a fourth row in every
+	// later test's Needs you count (fseventsd.Live, 2026-11-26).
+	if rs := fseventsd.Load(fseventsd.Path()); err == nil && len(rs) > 0 {
+		fmt.Fprintf(os.Stderr, "TestMain: a test recorded this machine's fseventsd into the shared state dir: %+v\n", rs)
+		code = 1
+	}
 	cleanupTmux()
 	if err == nil {
 		os.RemoveAll(dir)

@@ -262,7 +262,7 @@ static/ceo-chat.js).
 </div>
 {{end}}
 
-{{define "wb/leads-dept"}}<li><a href="{{.ChatURL}}" data-testid="leads.dept_lead.{{tid .Department}}">{{.Department}} lead</a> <span class="wb-mono-inline">{{.Session}}</span> {{if .Live}}{{template "wb/lead-state" .State}}{{else}}<span class="wb-chip wb-chip--idle">not running</span>{{end}}{{with .Children}}<ul class="wb-ceo-card-depts wb-ceo-card-depts--group" data-testid="leads.group.{{tid $.Department}}">{{range .}}{{template "wb/leads-dept" .}}{{end}}</ul>{{end}}</li>{{end}}
+{{define "wb/leads-dept"}}<li><a href="{{.ChatURL}}" data-testid="leads.dept_lead.{{tid .Department}}">{{.Department}} lead</a> <span class="wb-mono-inline">{{.Session}}</span> {{if .Live}}<span data-testid="leads.dept_lead.{{tid .Department}}.live">{{template "wb/lead-state" .State}}</span>{{else}}<span class="wb-chip wb-chip--idle">not running</span>{{end}}{{with .Children}}<ul class="wb-ceo-card-depts wb-ceo-card-depts--group" data-testid="leads.group.{{tid $.Department}}">{{range .}}{{template "wb/leads-dept" .}}{{end}}</ul>{{end}}</li>{{end}}
 
 {{define "wb/lead-state"}}<span class="wb-chip wb-lead-state wb-lead-state--{{.}}" data-state="{{.}}" data-testid="lead_chat.switcher.state">{{if ne . "unknown"}}{{if ne . "off"}}<span class="wb-chip-dot"></span>{{end}}{{end}}{{leadStateText .}}</span>{{end}}
 

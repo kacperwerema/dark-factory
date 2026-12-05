@@ -24,7 +24,6 @@ import (
 // several systems. A system's files come from its paths: globs in
 // workbench.systems; a system without them falls back to the files its
 // issues name, and the map is a draft until every system has paths. Design: issues/Factory/designs/workshop-board/L2-systems.
-// The classic index stays at ?classic=1 (systems.go, systems.html).
 
 const (
 	// systemsCrateMax is how many crates a workshop draws before "+N".
@@ -171,16 +170,15 @@ type WbUnlockCard struct {
 
 // SystemsWbData is the whole Systems page.
 type SystemsWbData struct {
-	Header     WbHeader
-	Lot        MapLot
-	Figures    []WbFigure
-	Legend     []WbCrateKey
-	Workshops  []WbWorkshop
-	NoSystem   string
-	CodeMap    WbCodeMap
-	SharedHot  *WbWarning
-	Unlock     *WbUnlockCard
-	ClassicURL string
+	Header    WbHeader
+	Lot       MapLot
+	Figures   []WbFigure
+	Legend    []WbCrateKey
+	Workshops []WbWorkshop
+	NoSystem  string
+	CodeMap   WbCodeMap
+	SharedHot *WbWarning
+	Unlock    *WbUnlockCard
 	// NotFound names the system or family a /systems/<name> link asked for
 	// that does not exist (served with 404).
 	NotFound string
@@ -212,7 +210,7 @@ func (s *Server) buildSystemsWb(p *tracker.Project, prefix string, issues []*tra
 	st := newStatusTones(wf)
 	groups, none := groupSystems(issues, wf.Workbench)
 
-	d := SystemsWbData{Lot: lot, Legend: wbCrateKeys(), ClassicURL: prefix + "/systems?classic=1"}
+	d := SystemsWbData{Lot: lot, Legend: wbCrateKeys()}
 	d.Header = systemsHeader(p, prefix, lot)
 
 	waits, workerOf := s.systemsWho(p, prefix, st, groups, lot.agents)

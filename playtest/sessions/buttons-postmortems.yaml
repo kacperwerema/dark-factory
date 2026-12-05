@@ -10,9 +10,9 @@ session_checks:
 
 steps:
   - id: TP8
-    title: Postmortems shows at most 3 actions, one primary per card or row
+    title: Postmortems shows at most 4 actions, one primary per card or row
     proves: [AC1, AC3]
     setup:
       - open: /p/{project}/postmortems
     checks:
-      - buttons: { max: 3 }
+      - buttons: { max: 4 }

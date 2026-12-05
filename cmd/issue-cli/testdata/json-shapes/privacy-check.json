@@ -1,0 +1,15 @@
+{
+  "command": "privacy check",
+  "keys": {
+    ".": "object",
+    "lines": "array",
+    "lines[]": "object",
+    "lines[].fix": "string",
+    "lines[].kind": "string",
+    "lines[].label": "string",
+    "lines[].level": "string",
+    "lines[].sentence": "string",
+    "project": "string",
+    "red": "bool"
+  }
+}

@@ -46,12 +46,13 @@ func (c Criterion) OwnerProven() bool {
 }
 
 // Tickable reports whether the criterion's proof may tick its box: it is
-// proven, and when only the owner can prove it, the owner did.
+// proven, nothing holds it open (Hold), and when only the owner can prove
+// it, the owner did.
 func (c Criterion) Tickable() bool {
 	if c.Owner != "" {
 		return c.OwnerProven()
 	}
-	return c.Proven()
+	return c.Proven() && c.Hold == ""
 }
 
 // OwnerWaiting is the unticked boxes only the owner can check that they

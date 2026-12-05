@@ -92,7 +92,7 @@ func TestTaskTrace(t *testing.T) {
 	tr := Transcript{Messages: []trace.Message{{At: start.Add(time.Minute), Input: 100, Output: 10}, {At: start.Add(12 * time.Minute), Input: 50}}}
 	const prompt = "the prompt PROMPTMARKER"
 	rec := TaskRecord{Started: start, WallSec: 16 * 60, FinalStatus: "done"}
-	spans := sb.trace(rec, tr, "claude", prompt)
+	spans := sb.trace(rec, tr, "claude", []benchWorker{{at: start, status: sb.status, prompt: prompt, refs: sb.refs}})
 	if len(spans) != 2 || spans[0].Status != "in progress" || spans[1].Status != "testing" {
 		t.Fatalf("spans %+v", spans)
 	}
@@ -102,6 +102,15 @@ func TestTaskTrace(t *testing.T) {
 	}
 	if spans[1].Tokens.In != 50 || !*spans[1].Gate.FirstTry || spans[1].Agents[0] != "claude" {
 		t.Errorf("second span %+v", spans[1])
+	}
+	// Two workers: each one's briefing and session on the span it started.
+	second := benchWorker{at: start.Add(11 * time.Minute), status: "testing", prompt: "the stage briefing"}
+	spans = sb.trace(rec, tr, "claude", []benchWorker{{at: start, status: "in progress", prompt: prompt}, second})
+	if len(spans) != 2 || strings.Join(spans[0].Sessions, ",") != "bench-1" || strings.Join(spans[1].Sessions, ",") != "bench-2" {
+		t.Fatalf("sessions per span: %+v", spans)
+	}
+	if b := spans[1].Briefing; b == nil || b.Session != "bench-2" || b.Bytes != len("the stage briefing") || spans[0].Briefing.Session != "bench-1" {
+		t.Errorf("briefings: %+v / %+v", spans[0].Briefing, spans[1].Briefing)
 	}
 	var buf bytes.Buffer
 	if err := trace.Write(filepath.Join(dir, "t.jsonl"), spans); err != nil {

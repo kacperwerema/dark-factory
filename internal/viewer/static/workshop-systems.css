@@ -12,7 +12,6 @@
 .wb-main--page { align-items: stretch; }
 .wb-systems { flex: 999 1 720px; min-width: 0; padding: 22px 24px 40px; display: flex; flex-direction: column; gap: 16px; }
 .wb-systems-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
-.wb-classic-link { margin-left: auto; font-size: 12.5px; font-weight: 700; }
 /* crate dots: an issue by its state */
 .wb-cdot { display: inline-block; flex: none; width: 20px; height: 16px; border-radius: 4px; border: 1.5px solid var(--ink); background: #fff; }
 .wb-cdot--you { background: var(--you); }

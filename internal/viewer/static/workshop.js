@@ -150,10 +150,10 @@
   });
 
   // Refresh once a minute while the page is in view, unless a details panel
-  // is open.
+  // or a dialog is open. A fold marked data-fold doesn't count: its page remembers it.
   setInterval(function () {
     var typing = document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.value;
-    if (document.visibilityState === 'visible' && !document.querySelector('details[open], [data-hold-open]:not([hidden])') && !typing) location.reload();
+    if (document.visibilityState === 'visible' && !document.querySelector('dialog[open], details[open]:not([data-fold]), [data-hold-open]:not([hidden])') && !typing) location.reload();
   }, 60000);
 
   // Live refresh, as the classic pages do: a project page polls the
@@ -201,44 +201,76 @@
     toast.classList.add('wb-toast--on');
     setTimeout(function () { toast.classList.remove('wb-toast--on'); }, 2200);
   }
-  document.querySelectorAll('.wb-copyref').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var ref = btn.getAttribute('data-ref');
-      if (!navigator.clipboard) { say(ref); return; }
-      navigator.clipboard.writeText(ref).then(function () { say('Copied ' + ref); }, function () { say(ref); });
+  // Listened for on the document, so a day put in later has them too.
+  function onClick(sel, fn) {
+    document.addEventListener('click', function (e) {
+      var el = e.target.closest && e.target.closest(sel);
+      if (el) fn(el, e);
     });
+  }
+  onClick('.wb-copyref', function (btn) {
+    var ref = btn.getAttribute('data-ref');
+    if (!navigator.clipboard) { say(ref); return; }
+    navigator.clipboard.writeText(ref).then(function () { say('Copied ' + ref); }, function () { say(ref); });
   });
   // Confirm records the owner's words on the decision itself (no CEO).
-  document.querySelectorAll('form[data-confirm]').forEach(function (form) {
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var input = form.querySelector('input[name=text]');
-      var box = form.querySelector('input[name=hard]');
-      var hard = form.getAttribute('data-hard') === '1' || (box && box.checked);
-      var msg = form.querySelector('.wb-site-msg');
-      var btn = form.querySelector('button[type=submit]');
-      btn.disabled = true;
-      msg.textContent = 'Confirming…';
-      fetch(form.getAttribute('data-confirm'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: input ? input.value.trim() : '', hard: !!hard }) })
-        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
-        .then(function (res) {
-          if (!res.ok) { msg.textContent = 'Not confirmed: ' + (res.body.error || 'error'); btn.disabled = false; return; }
-          msg.textContent = 'Confirmed ' + res.body.ref + '.';
-          say('Confirmed ' + res.body.ref);
-          setTimeout(function () { location.reload(); }, 600);
-        })
-        .catch(function (err) { msg.textContent = 'Not confirmed: ' + err; btn.disabled = false; });
-    });
+  document.addEventListener('submit', function (e) {
+    var form = e.target.closest && e.target.closest('form[data-confirm]');
+    if (!form) return;
+    e.preventDefault();
+    var input = form.querySelector('input[name=text]');
+    var box = form.querySelector('input[name=hard]');
+    var hard = form.getAttribute('data-hard') === '1' || (box && box.checked);
+    var msg = form.querySelector('.wb-site-msg');
+    var btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    msg.textContent = 'Confirming…';
+    fetch(form.getAttribute('data-confirm'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: input ? input.value.trim() : '', hard: !!hard }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
+      .then(function (res) {
+        if (!res.ok) { msg.textContent = 'Not confirmed: ' + (res.body.error || 'error'); btn.disabled = false; return; }
+        msg.textContent = 'Confirmed ' + res.body.ref + '.';
+        say('Confirmed ' + res.body.ref);
+        setTimeout(function () { location.reload(); }, 600);
+      })
+      .catch(function (err) { msg.textContent = 'Not confirmed: ' + err; btn.disabled = false; });
   });
-  document.querySelectorAll('[data-question]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var input = document.getElementById('wb-msg-input');
-      if (!input || input.disabled) return;
-      input.value = btn.getAttribute('data-question');
-      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-    });
+  onClick('[data-question]', function (btn) {
+    var input = document.getElementById('wb-msg-input');
+    if (!input || input.disabled) return;
+    input.value = btn.getAttribute('data-question');
+    input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+  // A folded day opens in place: its section alone is fetched and takes the
+  // folded one's place, and the URL keeps the day for the next refresh.
+  // Anything else (a modified click, no answer) follows the link, which
+  // draws the same day.
+  onClick('a[data-day-part]', function (link, e) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    if (link.hasAttribute('aria-busy')) return;
+    link.setAttribute('aria-busy', 'true');
+    var section = link.closest('[data-day]');
+    var day = section.getAttribute('data-day');
+    var follow = function () { location.href = link.href; };
+    fetch(link.getAttribute('data-day-part'), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (html) {
+        var next = html && new DOMParser().parseFromString(html, 'text/html').querySelector('[data-day]');
+        if (!next) { follow(); return; }
+        var shown = section.querySelectorAll('.wb-thread').length;
+        section.replaceWith(next);
+        var url = new URL(location.href);
+        if (url.searchParams.getAll('open').indexOf(day) < 0) url.searchParams.append('open', day);
+        url.hash = '';
+        history.replaceState(null, '', url.pathname + url.search);
+        // Keyboard focus goes to the first card that was not there before.
+        var first = next.querySelectorAll('.wb-thread-title')[shown];
+        if (first) first.focus({ preventScroll: true });
+      })
+      .catch(follow);
   });
   // A room's connectors stay unfolded when the URL names them (after Check now).
   document.querySelectorAll('details.wb-connectors').forEach(function (box) {

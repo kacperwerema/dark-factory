@@ -34,7 +34,7 @@ func score(ctx context.Context, sb *sandbox, t Task, rec *TaskRecord) {
 	}
 	rec.HiddenTotal = len(t.HiddenTests)
 	if rec.HiddenTotal > 0 {
-		rec.HiddenPassed = len(goHidden(ctx, sb.work, t))
+		rec.HiddenPassed = len(goHiddenWith(ctx, sb.goCmd, sb.work, t, nil))
 	}
 	rec.CheckOK = true
 	if t.Check != "" {
@@ -51,6 +51,14 @@ func goHidden(ctx context.Context, dir string, t Task) map[string]bool {
 // goHiddenEnv is goHidden with the go command's environment (nil: this
 // process's).
 func goHiddenEnv(ctx context.Context, dir string, t Task, env []string) map[string]bool {
+	return goHiddenWith(ctx, "", dir, t, env)
+}
+
+// goHiddenWith is goHiddenEnv with the go command to run ("": go).
+func goHiddenWith(ctx context.Context, goCmd, dir string, t Task, env []string) map[string]bool {
+	if goCmd == "" {
+		goCmd = "go"
+	}
 	pkgs := map[string]bool{}
 	for _, h := range t.Hidden {
 		if strings.HasSuffix(h, "_test.go") {
@@ -67,7 +75,7 @@ func goHiddenEnv(ctx context.Context, dir string, t Task, env []string) map[stri
 	}
 	tctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(tctx, "go", args...)
+	cmd := exec.CommandContext(tctx, goCmd, args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	out, _ := cmd.Output()

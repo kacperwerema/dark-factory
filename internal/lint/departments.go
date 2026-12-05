@@ -34,202 +34,254 @@ import (
 // department it isn't in (unfiledFindings); a mission or goal still the
 // bundled template's sample (depttemplate.SampleFields).
 func checkDepartments(env *Env) []Finding {
-	p := env.Project
-	var out []Finding
-	add := func(owner, msg, fix string) {
-		out = append(out, Finding{Where: "projects.yaml (" + owner + ")", Message: msg, Fix: fix})
+	l := newDeptLint(env)
+	l.companyAndProduct()
+	for _, d := range l.p.Departments {
+		l.department(d)
 	}
-	hqGoals := map[string]bool{}
+	l.sampleFields()
+	return l.projectWide()
+}
+
+// deptLint gathers checkDepartments' findings in the order they are found.
+type deptLint struct {
+	env *Env
+	p   *tracker.Project
+	out []Finding
+	// hqGoals are HQ's goal ids, lower-cased: what rolls_up: may name.
+	hqGoals map[string]bool
+}
+
+func newDeptLint(env *Env) *deptLint {
+	l := &deptLint{env: env, p: env.Project, hqGoals: map[string]bool{}}
+	if l.p.Company != nil {
+		for _, g := range l.p.Company.Goals {
+			l.hqGoals[strings.ToLower(g.ID)] = true
+		}
+	}
+	return l
+}
+
+func (l *deptLint) add(owner, msg, fix string) {
+	l.out = append(l.out, Finding{Where: "projects.yaml (" + owner + ")", Message: msg, Fix: fix})
+}
+
+// addAll adds fs under owner, each with its own message and fix.
+func (l *deptLint) addAll(owner string, fs []Finding) {
+	for _, f := range fs {
+		l.add(owner, f.Message, f.Fix)
+	}
+}
+
+// companyAndProduct checks HQ's and Product's entries: their goals and
+// prompt, budget:, and the keys that are ignored on them.
+func (l *deptLint) companyAndProduct() {
+	p := l.p
 	if p.Company != nil {
-		for _, g := range p.Company.Goals {
-			hqGoals[strings.ToLower(g.ID)] = true
-		}
-	}
-	// group is the group owner sits under (nil: none); its goals are what
-	// owner's goals may roll up into besides HQ's.
-	check := func(owner, prompt string, gs []tracker.Goal, hq bool, group *tracker.Department) {
-		groupGoals := map[string]bool{}
-		if group != nil {
-			for _, g := range group.Goals {
-				groupGoals[strings.ToLower(g.ID)] = true
-			}
-		}
-		if prompt != "" {
-			path := prompt
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(p.Root(), path)
-			}
-			if _, err := os.Stat(path); err != nil {
-				add(owner, fmt.Sprintf("prompt: %s does not exist", prompt), "create "+path+" or fix prompt:")
-			}
-		}
-		seen := map[string]bool{}
-		missing := map[string][]string{}
-		missingJob := map[string]string{}
-		var missingOrder []string
-		defer func() {
-			for _, path := range missingOrder {
-				ids := missing[path]
-				label := "goal " + ids[0]
-				if len(ids) > 1 {
-					label = "goals " + strings.Join(ids, ", ")
-				}
-				msg := fmt.Sprintf("%s: source file %s does not exist", label, path)
-				if r := missingJob[path]; r != "" {
-					msg += fmt.Sprintf(" (job %s writes it on its first run: issue-cli goal write %s <id>=<value>...)", r, r)
-				}
-				add(owner, msg, "")
-			}
-		}()
-		for _, g := range gs {
-			id := strings.ToLower(strings.TrimSpace(g.ID))
-			label := "goal " + g.ID
-			switch {
-			case id == "":
-				add(owner, "a goal has no id:", "")
-				continue
-			case seen[id]:
-				add(owner, fmt.Sprintf("goal id %q appears twice", g.ID), "")
-			}
-			seen[id] = true
-			if !slices.Contains(goals.Periods, strings.ToLower(g.Period)) {
-				add(owner, fmt.Sprintf("%s: period %q is not week, month, quarter or none", label, g.Period), "")
-			}
-			if !slices.Contains(goals.Directions, strings.ToLower(g.Direction)) {
-				add(owner, fmt.Sprintf("%s: direction %q is not up or down", label, g.Direction), "")
-			}
-			switch src := g.Source; {
-			case src == "" || strings.EqualFold(src, "manual"):
-			case strings.HasPrefix(src, "file:"):
-				path, _, err := goals.ParseFileSource(strings.TrimPrefix(src, "file:"))
-				if err != nil {
-					add(owner, label+": "+err.Error(), "")
-					break
-				}
-				source := path
-				if key, ok := goals.JobKeyOf(source); ok && goals.JobOf(p, source) == nil {
-					add(owner, fmt.Sprintf("%s: %s names no job %s (the job writing it decides when its value is stale: name the file after a job of this department's jobs:)", label, source, key), "")
-				}
-				path, err = goals.ResolvePath(p, path)
-				if err != nil {
-					add(owner, label+": "+err.Error(), "")
-					break
-				}
-				if _, err := os.Stat(path); err != nil {
-					// One finding per file: a job's metric file feeds
-					// several goals.
-					if missing[path] == nil {
-						missingOrder = append(missingOrder, path)
-						if r := goals.JobOf(p, source); r != nil {
-							missingJob[path] = r.Key
-						}
-					}
-					missing[path] = append(missing[path], g.ID)
-				}
-			default:
-				add(owner, fmt.Sprintf("%s: source %q is not manual or file:<path>#<metric id>", label, src), "")
-			}
-			switch {
-			case g.RollsUp == "":
-			case hq:
-				add(owner, label+": rolls_up: on an HQ goal (HQ goals are what department goals roll up into)", "")
-			case group != nil && !hqGoals[strings.ToLower(g.RollsUp)] && !groupGoals[strings.ToLower(g.RollsUp)]:
-				add(owner, fmt.Sprintf("%s: rolls_up: %q names no %s goal and no HQ goal (company.goals)", label, g.RollsUp, group.Name), "")
-			case group == nil && !hqGoals[strings.ToLower(g.RollsUp)]:
-				add(owner, fmt.Sprintf("%s: rolls_up: %q names no HQ goal (company.goals)", label, g.RollsUp), "")
-			}
-		}
-	}
-	if p.Company != nil {
-		check("company", p.Company.Prompt, p.Company.Goals, true, nil)
+		l.check("company", p.Company.Prompt, p.Company.Goals, true, nil)
 		if b := p.Company.Budget; b != nil && b.Err != "" {
-			add("company", b.Err, tracker.BudgetShape)
+			l.add("company", b.Err, tracker.BudgetShape)
 		}
 	}
 	if d := p.Product; d != nil {
-		check(tracker.ProductName, d.Prompt, d.Goals, false, nil)
+		l.check(tracker.ProductName, d.Prompt, d.Goals, false, nil)
 		if b := d.Budget; b != nil && b.Err != "" {
-			add(tracker.ProductName, b.Err, tracker.BudgetShape)
+			l.add(tracker.ProductName, b.Err, tracker.BudgetShape)
 		}
 		if strings.TrimSpace(d.Parent) != "" {
-			add(tracker.ProductName, "parent: on the Product entry is ignored: Product is never in a group", "remove parent: from the Product entry")
+			l.add(tracker.ProductName, "parent: on the Product entry is ignored: Product is never in a group", "remove parent: from the Product entry")
 		}
 		if len(d.Systems) > 0 {
-			add(tracker.ProductName, "systems: on the Product entry is ignored: Product holds every issue no other department claims", "remove systems: from the Product entry")
+			l.add(tracker.ProductName, "systems: on the Product entry is ignored: Product holds every issue no other department claims", "remove systems: from the Product entry")
 		}
 	}
 	if p.Company != nil && len(p.Company.Connectors) > 0 {
-		add("company", "connectors: on company: are ignored: connectors belong to a department", "move them under the department that uses them")
+		l.add("company", "connectors: on company: are ignored: connectors belong to a department", "move them under the department that uses them")
 	}
 	if d := p.Product; d != nil && len(d.Connectors) > 0 {
-		add(tracker.ProductName, "connectors: on the Product entry are ignored: connectors belong to a department other than Product", "move them under the department that uses them")
+		l.add(tracker.ProductName, "connectors: on the Product entry are ignored: connectors belong to a department other than Product", "move them under the department that uses them")
 	}
-	for _, d := range p.Departments {
-		check(d.Name, d.Prompt, d.Goals, false, p.GroupOf(d.Name))
-		if b := d.Budget; b != nil && b.Err != "" {
-			add(d.Name, b.Err, tracker.BudgetShape)
-		}
-		for _, f := range parentFindings(p, d) {
-			add(d.Name, f.Message, f.Fix)
-		}
-		for _, f := range checkJobs(p, d.Name, d.Jobs) {
-			add(d.Name, f.Message, f.Fix)
-		}
-		for _, f := range connectorFindings(d) {
-			add(d.Name, f, "")
-		}
-		for _, f := range publishRouteFindings(p, d) {
-			add(d.Name, f.Message, f.Fix)
-		}
-		for _, f := range restWideFindings(d) {
-			add(d.Name, f.Message, f.Fix)
-		}
-		for _, f := range atFindings(p, d) {
-			add(d.Name, f.Message, f.Fix)
-		}
-		for _, f := range checkFileGates(p, d.Name, env.Issues) {
-			add(d.Name, f.Message, f.Fix)
-		}
-		for _, f := range partnerFindings(p, d) {
-			add(d.Name, f.Message, f.Fix)
-		}
-		for _, f := range licenceFindings(env, d) {
-			add(d.Name, f.Message, f.Fix)
-		}
-		out = append(out, partnerApprovalFindings(env, d)...)
-		out = append(out, subredditFindings(p, d)...)
+}
+
+// department checks one entry of departments:.
+func (l *deptLint) department(d tracker.Department) {
+	p, env := l.p, l.env
+	l.check(d.Name, d.Prompt, d.Goals, false, p.GroupOf(d.Name))
+	if b := d.Budget; b != nil && b.Err != "" {
+		l.add(d.Name, b.Err, tracker.BudgetShape)
 	}
-	for _, sm := range depttemplate.SampleFields(p) {
-		fix := tracker.InjectProject(p, sm.UpdateCommand())
+	l.addAll(d.Name, parentFindings(p, d))
+	l.addAll(d.Name, checkJobs(p, d.Name, d.Jobs))
+	for _, f := range connectorFindings(d) {
+		l.add(d.Name, f, "")
+	}
+	l.addAll(d.Name, publishRouteFindings(p, d))
+	l.addAll(d.Name, restWideFindings(d))
+	l.addAll(d.Name, atFindings(p, d))
+	l.addAll(d.Name, checkFileGates(p, d.Name, env.Issues))
+	l.addAll(d.Name, partnerFindings(p, d))
+	l.addAll(d.Name, licenceFindings(env, d))
+	l.out = append(l.out, partnerApprovalFindings(env, d)...)
+	l.out = append(l.out, subredditFindings(p, d)...)
+}
+
+// sampleFields flags a mission or goals still the bundled template's sample.
+func (l *deptLint) sampleFields() {
+	for _, sm := range depttemplate.SampleFields(l.p) {
+		fix := tracker.InjectProject(l.p, sm.UpdateCommand())
 		if sm.Mission != "" {
-			add(sm.Name, fmt.Sprintf("mission is still the %s template's sample (%q): set this project's own", sm.Template.Key, sm.Mission), fix)
+			l.add(sm.Name, fmt.Sprintf("mission is still the %s template's sample (%q): set this project's own", sm.Template.Key, sm.Mission), fix)
 		}
 		if n := len(sm.Goals); n > 0 {
 			what := "goal " + sm.Goals[0] + " is"
 			if n > 1 {
 				what = "goals " + strings.Join(sm.Goals, ", ") + " are"
 			}
-			add(sm.Name, fmt.Sprintf("%s still the %s template's sample (name, target and period as bundled): set this project's own, drop one with --drop-goal <id>, or keep one as it is by setting it to the same value", what, sm.Template.Key), fix)
+			l.add(sm.Name, fmt.Sprintf("%s still the %s template's sample (name, target and period as bundled): set this project's own, drop one with --drop-goal <id>, or keep one as it is by setting it to the same value", what, sm.Template.Key), fix)
 		}
 	}
-	for _, f := range connectionFindings(p) {
-		add("connections", f.Message, f.Fix)
-	}
+}
+
+// projectWide adds the checks over the whole project (connections:, HQ's
+// and Product's jobs, handoff gates, the job log, unfiled issues, the
+// outputs shelf) and returns every finding.
+func (l *deptLint) projectWide() []Finding {
+	p, env := l.p, l.env
+	l.addAll("connections", connectionFindings(p))
 	if p.Company != nil && len(p.Company.Jobs) > 0 {
-		add("company", "jobs: on HQ are not run: a recurring job belongs to a department", "move the jobs under a department in departments:")
+		l.add("company", "jobs: on HQ are not run: a recurring job belongs to a department", "move the jobs under a department in departments:")
 	}
 	if p.Product != nil {
 		// Product's jobs run too (factory/nightly-self-improvement-loop-…#Q1).
-		for _, f := range checkJobs(p, tracker.ProductName, p.Product.Jobs) {
-			add(tracker.ProductName, f.Message, f.Fix)
-		}
+		l.addAll(tracker.ProductName, checkJobs(p, tracker.ProductName, p.Product.Jobs))
 	}
 	for _, f := range handoffGateFindings(p) {
-		add(f.Where, f.Message, f.Fix)
+		l.add(f.Where, f.Message, f.Fix)
 	}
-	out = append(out, checkJobLog(env)...)
-	out = append(out, unfiledFindings(env)...)
-	return append(out, checkOutputs(env)...)
+	l.out = append(l.out, checkJobLog(env)...)
+	l.out = append(l.out, unfiledFindings(env)...)
+	l.out = append(l.out, brandFindings(p)...)
+	return append(l.out, checkOutputs(env)...)
+}
+
+// missingSources collects the goal source files that aren't there, one
+// finding per file: a job's metric file feeds several goals.
+type missingSources struct {
+	ids   map[string][]string
+	job   map[string]string
+	order []string
+}
+
+func (m *missingSources) note(p *tracker.Project, path, source, id string) {
+	if m.ids[path] == nil {
+		m.order = append(m.order, path)
+		if r := goals.JobOf(p, source); r != nil {
+			m.job[path] = r.Key
+		}
+	}
+	m.ids[path] = append(m.ids[path], id)
+}
+
+// check checks one owner's prompt: and goals. group is the group owner
+// sits under (nil: none); its goals are what owner's goals may roll up into
+// besides HQ's.
+func (l *deptLint) check(owner, prompt string, gs []tracker.Goal, hq bool, group *tracker.Department) {
+	groupGoals := map[string]bool{}
+	if group != nil {
+		for _, g := range group.Goals {
+			groupGoals[strings.ToLower(g.ID)] = true
+		}
+	}
+	l.promptExists(owner, prompt)
+	missing := &missingSources{ids: map[string][]string{}, job: map[string]string{}}
+	seen := map[string]bool{}
+	for _, g := range gs {
+		id := strings.ToLower(strings.TrimSpace(g.ID))
+		label := "goal " + g.ID
+		switch {
+		case id == "":
+			l.add(owner, "a goal has no id:", "")
+			continue
+		case seen[id]:
+			l.add(owner, fmt.Sprintf("goal id %q appears twice", g.ID), "")
+		}
+		seen[id] = true
+		if !slices.Contains(goals.Periods, strings.ToLower(g.Period)) {
+			l.add(owner, fmt.Sprintf("%s: period %q is not week, month, quarter or none", label, g.Period), "")
+		}
+		if !slices.Contains(goals.Directions, strings.ToLower(g.Direction)) {
+			l.add(owner, fmt.Sprintf("%s: direction %q is not up or down", label, g.Direction), "")
+		}
+		l.goalSource(owner, label, g, missing)
+		l.rollsUp(owner, label, g, hq, group, groupGoals)
+	}
+	for _, path := range missing.order {
+		ids := missing.ids[path]
+		label := "goal " + ids[0]
+		if len(ids) > 1 {
+			label = "goals " + strings.Join(ids, ", ")
+		}
+		msg := fmt.Sprintf("%s: source file %s does not exist", label, path)
+		if r := missing.job[path]; r != "" {
+			msg += fmt.Sprintf(" (job %s writes it on its first run: issue-cli goal write %s <id>=<value>...)", r, r)
+		}
+		l.add(owner, msg, "")
+	}
+}
+
+// promptExists flags a prompt: file that isn't there.
+func (l *deptLint) promptExists(owner, prompt string) {
+	if prompt == "" {
+		return
+	}
+	path := prompt
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(l.p.Root(), path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		l.add(owner, fmt.Sprintf("prompt: %s does not exist", prompt), "create "+path+" or fix prompt:")
+	}
+}
+
+// goalSource checks g's source:; a file that isn't there goes to missing.
+func (l *deptLint) goalSource(owner, label string, g tracker.Goal, missing *missingSources) {
+	p := l.p
+	switch src := g.Source; {
+	case src == "" || strings.EqualFold(src, "manual"):
+	case strings.HasPrefix(src, "file:"):
+		path, _, err := goals.ParseFileSource(strings.TrimPrefix(src, "file:"))
+		if err != nil {
+			l.add(owner, label+": "+err.Error(), "")
+			return
+		}
+		source := path
+		if key, ok := goals.JobKeyOf(source); ok && goals.JobOf(p, source) == nil {
+			l.add(owner, fmt.Sprintf("%s: %s names no job %s (the job writing it decides when its value is stale: name the file after a job of this department's jobs:)", label, source, key), "")
+		}
+		path, err = goals.ResolvePath(p, path)
+		if err != nil {
+			l.add(owner, label+": "+err.Error(), "")
+			return
+		}
+		if _, err := os.Stat(path); err != nil {
+			missing.note(p, path, source, g.ID)
+		}
+	default:
+		l.add(owner, fmt.Sprintf("%s: source %q is not manual or file:<path>#<metric id>", label, src), "")
+	}
+}
+
+// rollsUp checks g's rolls_up: names a goal it may roll up into.
+func (l *deptLint) rollsUp(owner, label string, g tracker.Goal, hq bool, group *tracker.Department, groupGoals map[string]bool) {
+	switch {
+	case g.RollsUp == "":
+	case hq:
+		l.add(owner, label+": rolls_up: on an HQ goal (HQ goals are what department goals roll up into)", "")
+	case group != nil && !l.hqGoals[strings.ToLower(g.RollsUp)] && !groupGoals[strings.ToLower(g.RollsUp)]:
+		l.add(owner, fmt.Sprintf("%s: rolls_up: %q names no %s goal and no HQ goal (company.goals)", label, g.RollsUp, group.Name), "")
+	case group == nil && !l.hqGoals[strings.ToLower(g.RollsUp)]:
+		l.add(owner, fmt.Sprintf("%s: rolls_up: %q names no HQ goal (company.goals)", label, g.RollsUp), "")
+	}
 }
 
 // unfiledFindings flags open issues whose system: names a department while

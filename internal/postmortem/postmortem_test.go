@@ -2,6 +2,7 @@ package postmortem
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -370,5 +371,65 @@ func TestBriefListsAt(t *testing.T) {
 	}
 	if !strings.Contains(got, "  At: <optional, memory only") {
 		t.Errorf("the brief's shape lacks At:\n%s", got)
+	}
+}
+
+// The brief and a refusal name the limit a memory's Text: is held to, and a
+// text over it is refused with how much to cut.
+func TestShapeNamesTheMemoryLimit(t *testing.T) {
+	want := fmt.Sprintf("  Text: <the memory, at most %d characters, or the text to add", memory.MaxText)
+	if got := Brief(Run{Slug: "x/one", Title: "One"}); !strings.Contains(got, want) {
+		t.Errorf("brief lacks %q:\n%s", want, got)
+	}
+	item := "- [ ] A1: Do a thing\n  Differently: a fresh agent would run the check first\n  Place: memory fact\n  Text: " + strings.Repeat("x", memory.MaxText+19) + "\n"
+	_, err := Check(sections+"## Proposed actions\n\n"+item, repo(t), nil)
+	if err == nil || !strings.Contains(err.Error(), "cut 19,") || !strings.Contains(err.Error(), want) {
+		t.Errorf("19 over: %v", err)
+	}
+}
+
+// A sub-heading or a fenced comment stays in its section; the next heading
+// of the same level ends it.
+func TestSectionText(t *testing.T) {
+	fence := "```"
+	part := "a\n\n### Sub\nb\n" + fence + "sh\n# comment\n## Known\n" + fence + "\nc"
+	body := "## Steps\nx\n## did not work\n" + part + "\n\n## Known\nk\n## Proposed actions\n# Top\nz\n"
+	for _, c := range []struct {
+		name, want string
+		ok         bool
+	}{
+		{"Did not work", part, true},
+		{"Known", "k", true},
+		{"Proposed actions", "", true},
+		{"Worked", "", false},
+	} {
+		for _, b := range []string{body, strings.ReplaceAll(body, "\n", "\r\n")} {
+			if got, ok := SectionText(b, c.name); got != c.want || ok != c.ok {
+				t.Errorf("%s: %q %v, want %q %v", c.name, got, ok, c.want, c.ok)
+			}
+		}
+	}
+}
+
+// A secret-looking Text is one problem, whatever the place: memory's own
+// text check must not report it a second time.
+func TestASecretTextIsReportedOnce(t *testing.T) {
+	root := repo(t)
+	for name, place := range map[string]string{"memory": "memory fact", "file": "file CLAUDE.md"} {
+		t.Run(name, func(t *testing.T) {
+			acts := Actions(sections + "## Proposed actions\n\n- [ ] A1: Do a thing\n  Differently: a fresh agent would run the check first\n  Place: " + place + "\n  Text: the key is sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n")
+			if len(acts) != 1 {
+				t.Fatalf("actions: %+v", acts)
+			}
+			var got []string
+			for _, p := range acts[0].problems(root, nil) {
+				if strings.HasPrefix(p, "Text:") {
+					got = append(got, p)
+				}
+			}
+			if len(got) != 1 || !strings.Contains(got[0], "secret") {
+				t.Fatalf("want one Text: secret problem, got %q", got)
+			}
+		})
 	}
 }

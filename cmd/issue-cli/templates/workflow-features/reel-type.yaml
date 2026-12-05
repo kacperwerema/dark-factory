@@ -23,7 +23,7 @@ what: |
   the same shelf approval and an owner_only done stamp (the owner's words).
   The brief names where the reel's media come from (copied onto the work
   branch), and render keeps each voice's spelling of the brand name in
-  reels/pronunciation.md.
+  the brand profile's voice.pronunciation (departments/brand.yaml).
 why: |
   The studio flow asks the owner six times per video; a reel needs one review
   of the finished video plus publishing (the reels epic's D-2). Reels advertise
@@ -70,7 +70,7 @@ snippet: |
           prompt: |
             Make the storyboard JSON for the script and the template shape (the reel kit's schema; `issue-cli reel validate <storyboard.json>`), and name it under ## Legal check (`storyboard: <path>`): render → review checks its narration and captions too.
             Voice and paid clips come only through the department's connectors (`issue-cli connector exec <dept>/elevenlabs -- ...`, `issue-cli connector exec <dept>/kling -- ...`), which keep to the month's spend cap; real material first (app recordings, the project's own clips).
-            Brand pronunciation: listen to the brand and product names in the first take of each voice before you make the rest (a TTS voice can misread a made-up name). Keep the spelling each voice says right in the project's reel config, reels/pronunciation.md, one line per voice placement (`narrator: <Brand> → <spelling>, checked on <take>`); read it before every take and put the spelling only into the TTS text, never into the captions or the script.
+            Brand pronunciation: listen to the brand and product names in the first take of each voice before you make the rest (a TTS voice can misread a made-up name). Keep the spelling each voice says right in the project's brand profile, voice.pronunciation in departments/brand.yaml, one entry per word and voice placement (`- {word: <Brand>, say: <spelling>, voice: narrator, checked: <take>}`; issue-cli brand check), which every Video briefing carries. Read it before every take and put the spelling only into the TTS text, never into the captions or the script.
             Heavy tools: where mem-guard is installed, run `mem-guard check` before anything that loads a model, starts a browser or a big server, or fetches many pages, and don't start while it says BLOCKED. One local model and one browser at a time; plain fetches first. A render starts a browser (Remotion's Chrome).
             Render (`issue-cli reel render <storyboard.json> --out <mp4>`), run the QA (`issue-cli reel qa <mp4> --storyboard <storyboard.json>`) until it is green, and put it on the shelf with its QA report (`issue-cli reel shelve <mp4> --storyboard <storyboard.json> --title "..." --issue <slug>`). Tick ## Render, then move to review.
         - name: "review"

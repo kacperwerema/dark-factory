@@ -373,7 +373,8 @@ func TestReportsCountsOnlyAgentFollowUps(t *testing.T) {
 
 // A report that cites a vendor price or an API field with no source URL and
 // no UNVERIFIED list warns, naming its newest good output; a URL, the list,
-// a newer output that adds one, or the owner's approval clears it.
+// a newer output that adds one, or the owner's approval clears it. Our own
+// token cost and a star table cite no vendor price.
 func TestCheckReportsUnsourcedVendorFacts(t *testing.T) {
 	env, added := followUpEnv(t, map[string][]string{
 		"guessed":  {"# R\n\nThe Pro plan costs $29/mo and the API's `max_tokens` field caps it.\n"},
@@ -383,6 +384,8 @@ func TestCheckReportsUnsourcedVendorFacts(t *testing.T) {
 		"fixed":    {"# R\n\nCosts $29/mo.\n", "# R\n\nCosts $29/mo.\n\nUNVERIFIED: the price, the pricing page was down.\n"},
 		"no-facts": {"# R\n\nThe board shows each issue.\n"},
 		"approved": {"# R\n\nCosts $29/mo.\n"},
+		"own-cost": {"# R\n\nThe 92 sessions made 4,983 turns, about 138M tokens: about $70.\n"},
+		"stars":    {"# R\n\n| Candidate | Stars |\n|---|---|\n| Mixpost Lite | 3.9k |\n"},
 	})
 	if _, err := outputs.Review(env.Project, added["approved"][0].ID, outputs.StateApproved, "ok", "", "owner", time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)

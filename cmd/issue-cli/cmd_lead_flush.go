@@ -61,15 +61,11 @@ func runLeadFlush(ctx *Context, args []string) error {
 	fs := newFlagSet("lead flush", ctx)
 	runFlag := fs.String("run", "", "the lead-flush job's run issue")
 	file := fs.String("file", "", "note, summary: the file to write from")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, minArgs(1, &usageError{msg: leadFlushUsage}), maxArgs(1)); err != nil {
 		return err
 	}
 	step := fs.Arg(0)
 	switch {
-	case fs.NArg() == 0:
-		return &usageError{msg: leadFlushUsage}
-	case fs.NArg() > 1:
-		return unexpectedArgError(fs, fs.Arg(1))
 	case step != "pack" && step != "note" && step != "summary" && step != "close":
 		return &usageError{msg: fmt.Sprintf("unknown lead flush step %q\n\n%s", step, leadFlushUsage)}
 	}

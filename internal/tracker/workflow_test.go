@@ -92,50 +92,6 @@ func TestEntryPrompts(t *testing.T) {
 	}
 }
 
-func TestGetBoardColumns_ConfiguredReturnsInOrder(t *testing.T) {
-	wf := &WorkflowConfig{
-		Statuses: []WorkflowStatus{
-			{Name: "idea"},
-			{Name: "backlog"},
-			{Name: "in progress"},
-			{Name: "done"},
-		},
-		Board: WorkflowBoardConfig{
-			Columns: []string{"in progress", "backlog", "done"},
-		},
-	}
-	got := wf.GetBoardColumns()
-	want := []string{"in progress", "backlog", "done"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("index %d: got %q, want %q", i, got[i], want[i])
-		}
-	}
-}
-
-func TestGetBoardColumns_FallsBackToAllStatuses(t *testing.T) {
-	wf := &WorkflowConfig{
-		Statuses: []WorkflowStatus{
-			{Name: "idea"},
-			{Name: "backlog"},
-			{Name: "done"},
-		},
-	}
-	got := wf.GetBoardColumns()
-	want := []string{"idea", "backlog", "done"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("index %d: got %q, want %q", i, got[i], want[i])
-		}
-	}
-}
-
 func TestGetBoardCardFields_ConfiguredReturnsInOrder(t *testing.T) {
 	wf := &WorkflowConfig{
 		Board: WorkflowBoardConfig{
@@ -179,26 +135,66 @@ func TestWorkflowSchemaSections_EveryYAMLFieldHasDescTag(t *testing.T) {
 	// Drift guard: every yaml-tagged field on any workflow struct must also
 	// carry a `desc:"..."` tag. WorkflowSchemaSections() is what
 	// `issue-cli process schema` prints, so a missing desc tag = a field
-	// that silently ships with no agent-visible documentation.
-	types := []reflect.Type{
-		reflect.TypeOf(WorkflowConfig{}),
-		reflect.TypeOf(WorkflowStatus{}),
-		reflect.TypeOf(WorkflowTransition{}),
-		reflect.TypeOf(WorkflowAction{}),
-		reflect.TypeOf(WorkflowBoardConfig{}),
-		reflect.TypeOf(WorkflowOverlay{}),
-	}
-	for _, tp := range types {
-		for i := 0; i < tp.NumField(); i++ {
-			f := tp.Field(i)
-			yamlTag := f.Tag.Get("yaml")
-			if yamlTag == "" || yamlTag == "-" {
-				continue
-			}
-			if f.Tag.Get("desc") == "" {
-				t.Errorf("%s.%s has yaml tag %q but no desc tag", tp.Name(), f.Name, yamlTag)
+	// that silently ships with no agent-visible documentation. It walks the
+	// sections, so it covers every struct TestWorkflowSchemaCoversEveryYAMLStruct
+	// proves they reach.
+	for _, sec := range WorkflowSchemaSections() {
+		for _, f := range sec.Fields {
+			if f.Description == "" {
+				t.Errorf("%s (%s).%s has a yaml tag but no desc tag", sec.Path, sec.Title, f.Name)
 			}
 		}
+	}
+}
+
+// TestWorkflowSchemaCoversEveryYAMLStruct walks every type reachable from
+// WorkflowConfig through yaml-tagged fields (pointers, slices, arrays and
+// maps included) on its own, and wants each struct with a yaml key in
+// WorkflowSchemaSections, so a struct added under workflow.yaml can't be left
+// out of process schema.
+func TestWorkflowSchemaCoversEveryYAMLStruct(t *testing.T) {
+	inSections := map[string]bool{}
+	for _, sec := range WorkflowSchemaSections() {
+		if inSections[sec.Title] {
+			t.Errorf("struct %s has two sections", sec.Title)
+		}
+		inSections[sec.Title] = true
+	}
+	seen := map[reflect.Type]bool{}
+	var visit func(tp reflect.Type)
+	visit = func(tp reflect.Type) {
+		switch tp.Kind() {
+		case reflect.Ptr, reflect.Slice, reflect.Array:
+			visit(tp.Elem())
+			return
+		case reflect.Map:
+			visit(tp.Key())
+			visit(tp.Elem())
+			return
+		case reflect.Struct:
+		default:
+			return
+		}
+		if seen[tp] {
+			return
+		}
+		seen[tp] = true
+		tagged := false
+		for i := 0; i < tp.NumField(); i++ {
+			f := tp.Field(i)
+			if tag := f.Tag.Get("yaml"); tag == "" || tag == "-" {
+				continue
+			}
+			tagged = true
+			visit(f.Type)
+		}
+		if tagged && !inSections[tp.Name()] {
+			t.Errorf("struct %s has yaml keys and is reached from WorkflowConfig but has no schema section", tp.Name())
+		}
+	}
+	visit(reflect.TypeOf(WorkflowConfig{}))
+	if len(seen) < 40 {
+		t.Errorf("walk reached only %d types; the walk is broken", len(seen))
 	}
 }
 

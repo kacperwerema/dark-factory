@@ -235,6 +235,42 @@ func TestReleasePublishDryRunListsMainCommitsWithoutRefs(t *testing.T) {
 	}
 }
 
+// A guided check script on the release branch that main lacks (a pick
+// brought it with a mixed commit) shows in the dry run by file name, read
+// from git, not only from the card.
+func TestReleasePublishDryRunListsStrayCheckScripts(t *testing.T) {
+	proj, root, _ := makePrivacyFixture(t, snapshotsBlock+"workbench:\n  changelog: CHANGELOG.md\n")
+	os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte("# Changelog\n\n## Unreleased\n\n- feature A\n"), 0o644)
+	gitIn(t, root, "add", "CHANGELOG.md")
+	gitIn(t, root, "commit", "-q", "-m", "docs: changelog")
+	public := filepath.Join(filepath.Dir(root), "public.git")
+	gitIn(t, filepath.Dir(root), "init", "-q", "--bare", "-b", "main", public)
+	gitIn(t, root, "remote", "add", "public", public)
+	gitIn(t, root, "push", "-q", "public", "main")
+	gitIn(t, root, "config", "issue-cli.publicbase", gitOut(t, root, "rev-parse", "main"))
+	cut, err := privacy.Cut(root, "v0.54.0", "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(cut.Worktree, "scripts", "checks"), 0o755)
+	os.WriteFile(filepath.Join(cut.Worktree, "scripts", "checks", "direct-publishing.sh"), []byte("echo check\n"), 0o644)
+	gitIn(t, cut.Worktree, "add", "scripts")
+	gitIn(t, cut.Worktree, "commit", "-q", "-m", "fix: a mixed pick")
+	proj.ViewerURL = releaseViewer(t, `{"milestone":{"version":"0.54","cut":"v0.54.0","rc":true,"candidate":"v0.54.0-rc.1","checks":[]}}`)
+	prev, _ := os.Getwd()
+	if err := os.Chdir(cut.Worktree); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prev) })
+
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runRelease(ctx, []string{"publish", "v0.54.0", "--dry-run"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, stdout.String(), "Guided check scripts on release/v0.54 that main no longer has")
+	assertContains(t, stdout.String(), "\n  scripts/checks/direct-publishing.sh\n")
+}
+
 // A patch release (v0.54.1) is cut on the existing release/v0.54 without
 // the milestone check, and publish reads the card's patch row.
 func TestReleaseCutAndPublishAPatch(t *testing.T) {
@@ -324,4 +360,67 @@ func TestReleaseRefusesAVersionOlderThanTheNewestPublished(t *testing.T) {
 	if got := supportedWorktrees(root, wts); len(got) != 1 || got[0] != wts[1] {
 		t.Errorf("supportedWorktrees = %v, want only release-v0.63", got)
 	}
+}
+
+// A patch with nothing under ## Unreleased can never publish (the card's
+// patch changelog check), so the cut refuses it before tagging and a pick
+// that leaves ## Unreleased empty warns; a picked changelog line lets the
+// cut through.
+func TestReleasePatchCutRefusesWithNothingUnreleased(t *testing.T) {
+	proj, root, _ := makePrivacyFixture(t, "workbench:\n  changelog: CHANGELOG.md\n")
+	os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte("# Changelog\n\n## Unreleased\n\n- feature A\n"), 0o644)
+	gitIn(t, root, "add", "CHANGELOG.md")
+	gitIn(t, root, "commit", "-q", "-m", "docs(changelog): feature A")
+	proj.ViewerURL = releaseViewer(t, `{"milestone":{"version":"0.54","cut":"v0.54.0","rc":true,"ready":false,"cut_next":"v0.54.0-rc.1","checks":[]}}`)
+	ctx, _, _ := newTestContext(proj, false)
+	if err := runRelease(ctx, []string{"cut", "v0.54.0"}); err != nil {
+		t.Fatal(err)
+	}
+	// v0.54.0 is published: its heading replaces ## Unreleased on the branch.
+	wt := filepath.Join(root, ".worktrees", "release-v0.54")
+	os.WriteFile(filepath.Join(wt, "CHANGELOG.md"), []byte("# Changelog\n\n## v0.54.0 — 2026-11-20\n\n- feature A\n"), 0o644)
+	gitIn(t, wt, "commit", "-q", "-am", "docs(changelog): v0.54.0")
+
+	// A fix without its changelog line: the pick warns.
+	os.WriteFile(filepath.Join(root, "fix.go"), []byte("package main // fix\n"), 0o644)
+	gitIn(t, root, "add", "fix.go")
+	gitIn(t, root, "commit", "-q", "-m", "fix: P\n\nRefs: ui/p")
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runRelease(ctx, []string{"pick", "ui/p"}); err != nil {
+		t.Fatal(err)
+	}
+	warning := "warning: none of the picked commits adds a changelog line and release/v0.54 has nothing under ## Unreleased"
+	assertContains(t, stdout.String(), warning)
+
+	// The cut refuses in one line and tags nothing.
+	ctx, stdout, _ = newTestContext(proj, false)
+	err := runRelease(ctx, []string{"cut", "v0.54.1"})
+	if err == nil {
+		t.Fatal("cut v0.54.1 with nothing under ## Unreleased succeeded")
+	}
+	assertContains(t, err.Error(), "not cutting v0.54.1: release/v0.54 has no ## v0.54.1 heading and nothing under ## Unreleased in CHANGELOG.md")
+	assertContains(t, err.Error(), "pick a commit with its changelog line")
+	if strings.Contains(err.Error(), "\n") || stdout.Len() != 0 {
+		t.Errorf("want one line, got err %q, stdout %q", err, stdout.String())
+	}
+	if tags := gitOut(t, root, "tag", "-l", "v0.54.1-rc.*"); tags != "" {
+		t.Errorf("a refused cut tagged %q", tags)
+	}
+
+	// The changelog line added on main and picked: no warning, the cut tags.
+	data, _ := os.ReadFile(filepath.Join(root, "CHANGELOG.md"))
+	os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte(strings.Replace(string(data), "## Unreleased\n\n", "## Unreleased\n\n- fix P\n", 1)), 0o644)
+	gitIn(t, root, "commit", "-q", "-am", "docs(changelog): fix P\n\nRefs: ui/q")
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runRelease(ctx, []string{"pick", "ui/q"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stdout.String(), "warning:") {
+		t.Errorf("a pick with its changelog line warned:\n%s", stdout.String())
+	}
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runRelease(ctx, []string{"cut", "v0.54.1"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, stdout.String(), "✓ Tagged v0.54.1-rc.1 on release/v0.54")
 }

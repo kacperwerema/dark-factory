@@ -160,29 +160,7 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request, proj *tra
 		http.Error(w, "this project has no workflow.yaml based on a bundled template", http.StatusNotFound)
 		return
 	}
-	q := r.URL.Query()
-	// The hall's Updates screen (updates_wb.go); the classic tab at ?classic=1.
-	if q.Get("classic") != "1" {
-		s.handleUpdatesWb(w, r, proj, prefix, plan)
-		return
-	}
-	data := buildUpdatesData(proj, prefix, plan, q.Get("category"), q.Get("install"))
-	for i := range data.Chips {
-		sep := "?"
-		if strings.Contains(data.Chips[i].Href, "?") {
-			sep = "&"
-		}
-		data.Chips[i].Href += sep + "classic=1"
-	}
-	data.Flash, data.Undo, data.FlashErr = updatesFlash(q)
-	if id := q.Get("declined"); id != "" {
-		for i := range data.Declined {
-			data.Declined[i].Just = data.Declined[i].ID == id
-		}
-	}
-	if err := s.tmpl.ExecuteTemplate(w, "updates.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	s.handleUpdatesWb(w, r, proj, prefix, plan)
 }
 
 func buildUpdatesData(proj *tracker.Project, prefix string, plan *workflowupgrade.Plan, category, open string) *UpdatesData {
@@ -273,13 +251,8 @@ func buildUpdatesData(proj *tracker.Project, prefix string, plan *workflowupgrad
 }
 
 // updatesRedirect sends the browser back to the tab with a flash key.
-// A form from the classic tab (classic=1) goes back to the classic tab.
 func updatesRedirect(w http.ResponseWriter, r *http.Request, prefix, key, value string) {
-	to := prefix + "/updates?" + key + "=" + url.QueryEscape(value)
-	if r.FormValue("classic") == "1" {
-		to += "&classic=1"
-	}
-	http.Redirect(w, r, to, http.StatusSeeOther)
+	http.Redirect(w, r, prefix+"/updates?"+key+"="+url.QueryEscape(value), http.StatusSeeOther)
 }
 
 // handleUpdatesRecord declines (decline) or re-opens (reopen) a feature in
@@ -463,20 +436,15 @@ func (s *Server) handleUpdatesOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		return a.ToDecide > b.ToDecide
 	})
-	// The Workshop Board page (wb/upd-tally, wb/upd-project); the classic
-	// table at ?classic=1.
-	page := "updates_overview.html"
-	if r.URL.Query().Get("classic") != "1" {
-		page = "updates_overview_wb.html"
-		data.Header = WbHeader{Crumbs: []WbCrumb{{Label: "Map", URL: mapURL}, {Label: "Workflow updates", Current: true}}, Quiet: true, WaitingURL: "/needs-you", Waiting: s.needsYouEverywhere()}
-		data.Tally = []WbUpdTally{
-			{Key: "projects", Label: pluralWord(data.Projects, "project", "projects"), Value: data.Projects},
-			{Key: "behind", Label: "stamped, behind", Value: data.Behind, Tone: youIf(data.Behind)},
-			{Key: "never_scanned", Label: "never scanned", Value: data.NeverScanned},
-			{Key: "to_decide", Label: "to decide", Value: data.ToDecide, Tone: youIf(data.ToDecide)},
-		}
+	// The Workshop Board page (wb/upd-tally, wb/upd-project).
+	data.Header = WbHeader{Crumbs: []WbCrumb{{Label: "Map", URL: mapURL}, {Label: "Workflow updates", Current: true}}, Quiet: true, WaitingURL: "/needs-you", Waiting: s.needsYouEverywhere()}
+	data.Tally = []WbUpdTally{
+		{Key: "projects", Label: pluralWord(data.Projects, "project", "projects"), Value: data.Projects},
+		{Key: "behind", Label: "stamped, behind", Value: data.Behind, Tone: youIf(data.Behind)},
+		{Key: "never_scanned", Label: "never scanned", Value: data.NeverScanned},
+		{Key: "to_decide", Label: "to decide", Value: data.ToDecide, Tone: youIf(data.ToDecide)},
 	}
-	if err := s.tmpl.ExecuteTemplate(w, page, data); err != nil {
+	if err := s.tmpl.ExecuteTemplate(w, "updates_overview_wb.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

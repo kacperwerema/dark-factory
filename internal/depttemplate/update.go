@@ -102,9 +102,17 @@ var earlierTexts = map[string]earlier{
 				"b2e18d1eb95f8bb78b1abcd6bfe358be2f2a7feef99653e049e9f6ffdfedb73e",
 				// Before the reel type.
 				"5781a3e0041459174ee88e6c0b1981aeca99931d555502a4c5628dec0e7929b2",
+				// Before the reel rules.
+				"0e79caef8c29205a9bad5fcef124b34aef16e6612d433e3f29fb51171d5bef2c",
 			},
-			// No earlier workflow: the reel type (a status, types:) is more
-			// than wording, so workflow upgrade offers it (catalog reel-type).
+			// No workflow from before the reel type: it (a status, types:) is
+			// more than wording, so workflow upgrade offers it (catalog
+			// reel-type).
+			"workflow": {
+				// Before render named voice.pronunciation in brand.yaml
+				// instead of reels/pronunciation.md.
+				"86093c0390ec4b383c5e8946dd3fa85d15431eebbb2eeac02ed9ceec10da5d15",
+			},
 		},
 	},
 	"gtm": {
@@ -125,6 +133,9 @@ const (
 	UpdateCurrent = "current" // already the template's text
 	UpdateOld     = "old"     // an earlier template's text, untouched: Apply replaces it
 	UpdateEdited  = "edited"  // the owner's own text: kept
+	// UpdateMissing is a files: starter the template gained after the
+	// install: Apply writes it, never over a file that is there by then.
+	UpdateMissing = "missing"
 )
 
 // UpdateItem is one file or projects.yaml value of an installed department.
@@ -236,6 +247,17 @@ func NewUpdate(proj *tracker.Project, t *Template) (*Update, error) {
 			}
 		}
 	}
+	// A files: starter is the owner's once written, so one that is there is
+	// never compared; one the install lacks (the template gained it later,
+	// Video's social.env.example) is written by Apply.
+	for _, f := range t.Files {
+		rel := "departments/" + u.Key + "/" + f
+		abs := filepath.Join(proj.Root(), filepath.FromSlash(rel))
+		if _, err := os.Lstat(abs); err == nil || !os.IsNotExist(err) {
+			continue
+		}
+		u.Items = append(u.Items, UpdateItem{What: rel, File: true, abs: abs, tmpl: f, data: t.FileTexts[f], State: UpdateMissing})
+	}
 	addField("role", d.Role, t.Role, e.Role, "role")
 	addField("mission", d.Mission, t.Mission, e.Mission, "mission")
 	for _, g := range t.Goals {
@@ -248,8 +270,11 @@ func NewUpdate(proj *tracker.Project, t *Template) (*Update, error) {
 	return u, nil
 }
 
-// Pending counts the items Apply replaces.
-func (u *Update) Pending() int { return u.count(UpdateOld) }
+// Pending counts the items Apply replaces or adds.
+func (u *Update) Pending() int { return u.count(UpdateOld) + u.count(UpdateMissing) }
+
+// Missing counts the files: starters Apply adds.
+func (u *Update) Missing() int { return u.count(UpdateMissing) }
 
 // Edited counts the owner's own texts Apply keeps.
 func (u *Update) Edited() int { return u.count(UpdateEdited) }
@@ -266,9 +291,17 @@ func (u *Update) count(state string) int {
 
 // Apply replaces every old item with the template's text: files first
 // (each read again: one edited since the plan is kept), then the
-// projects.yaml values, each spliced in as text so comments stay.
+// projects.yaml values, each spliced in as text so comments stay. A missing
+// files: starter is written only while it is still missing.
 func (u *Update) Apply(proj *tracker.Project) error {
 	e := earlierTexts[u.Template.Key]
+	for _, it := range u.Items {
+		if it.State == UpdateMissing {
+			if err := writeNew(it.abs, it.data); err != nil {
+				return fmt.Errorf("adding %s: %w (files written before it stay written; run the update again to finish)", it.What, err)
+			}
+		}
+	}
 	for _, it := range u.Items {
 		if it.State != UpdateOld || !it.File {
 			continue
@@ -297,6 +330,23 @@ func (u *Update) Apply(proj *tracker.Project) error {
 		}
 	}
 	return nil
+}
+
+// writeNew writes data to a file that must not exist yet (O_EXCL): one
+// that appeared since it was looked for is never overwritten.
+func writeNew(abs string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return err
+	}
+	fh, err := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, werr := fh.Write(data)
+	if cerr := fh.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
 }
 
 // SideFile is a file SideFiles wrote, or kept because one with other text

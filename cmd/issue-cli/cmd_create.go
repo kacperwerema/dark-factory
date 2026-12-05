@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"github.com/kacperwerema/dark-factory/internal/goalwork"
 	"os"
@@ -32,6 +33,12 @@ raw, as append does, so backticks and $ survive the shell.
 an epic on the board (type epic, or already another issue's parent) is
 refused.
 
+--label experiment, --label trial or --label design-first (repeatable)
+writes labels: the markers that keep an issue's gates the owner's under
+YOLO (experiment: every gate; trial: only the gate that adopts it). A title
+starting "Try:" (a trial, as a sweep or a post-mortem proposes one) is
+labelled trial by itself. On an issue already filed: update <slug> --label.
+
 --goal <key> writes goal: (the projects.yaml goal it serves: hq/clients,
 marketing/pages, or a bare id only one owner has); an unknown key is
 refused with the keys the project has. The goal-without-work lint check
@@ -44,10 +51,24 @@ make leak-check scans. The title keeps the name.
 
 create warns when a done issue may already hold the new one: its brief's
 first lines name the same sweep source and item (an output id such as
-o-20261117-f9bc, "report f9bc", or the report issue's slug, and "item N"
-or "follow-up N"), or its title shares at least 5 words and half of the
-shorter title's. It names the done issues and the close --fixed-by line;
-it never refuses.
+o-20261117-f9bc, "report f9bc", the report issue's slug, or "from <slug>"
+or "found by <slug>" for another issue's finding, and "item N",
+"follow-up N" or "finding N"), one title of 3 or more words is the start
+of the other, or its title shares at least 5 words and half of the
+shorter title's. It names the done issues and the close --fixed-by line.
+An open issue from the same source and item (a child already filed for
+that finding) warns with the close --duplicate-of line. It never refuses.
+
+create also warns when the title's key terms (its 6 rarest words, each in
+at most 3% of the board's titles) are in another issue's title, open or
+done, an active queue idea or a line of the changelog's ## Unreleased: 3
+of them name it. It lists the 3 best and the line for the best one:
+close --duplicate-of for an open issue, close --fixed-by for a done one
+or a shipped line, queue link for a queue idea.
+
+create warns when a chore's body names a code file under cmd/,
+internal/, scripts/ or playtest/ (a chore commits no code), with the
+set-type line; it never refuses.
 
 When workflow.yaml defines types of work, --type picks the issue's path
 (default: default_type); the issue starts at that type's first status.
@@ -59,9 +80,16 @@ The company page draws it as a request between the two rooms. When
 projects.yaml declares connections: requests:, a department lead or worker
 asking off those routes is refused with the routes it has.
 
+The title may come as the one positional instead of --title:
+create "Fix heat overflow" --system Combat is create --title "Fix heat
+overflow" --system Combat. Unquoted words, or a positional beside --title,
+are refused with the --title "…" form.
+
 Example:
   issue-cli create --title "Fix heat overflow" --system Combat --status idea
+  issue-cli create "Fix heat overflow" --system Combat --type bugfix
   issue-cli create --title "Bigger play cards" --system UI --type tweak
+  issue-cli create --title "Try: search reads comments" --system CLI
   issue-cli create --title "Ten client case studies" --goal hq/clients
   issue-cli create --title "Board: card colours" --system UI --parent ui/board-redesign
   issue-cli create --title "Engine: brand fields" --system Factory --requested-by marketing
@@ -86,15 +114,26 @@ func runCreate(ctx *Context, args []string) error {
 	bodyFileFlag := fs.String("body-file", "", "read the body from a file (or - for stdin); avoids shell mangling")
 	parentFlag := fs.String("parent", "", parentFlagHelp)
 	goalFlag := fs.String("goal", "", "the goal it serves (a projects.yaml goal key: hq/clients); writes goal:")
-	if err := parseFlags(ctx, fs, args); err != nil {
+	var labelFlag multiFlag
+	fs.Var(&labelFlag, "label", ownerLabelFlagHelp)
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		return createTitleRefusal(fs, *titleFlag, fs.Args())
+	}); err != nil {
 		return err
+	}
+	if fs.NArg() == 1 {
+		*titleFlag = fs.Arg(0)
 	}
 	body, err := resolveBodyInput(ctx, normalizeEscapedText(*bodyFlag), flagWasSet(fs, "body"), *bodyFileFlag, flagWasSet(fs, "body-file"))
 	if err != nil {
 		return err
 	}
 	if *titleFlag == "" {
-		return fmt.Errorf("--title is required\n\nExample:\n  issue-cli create --title \"Fix heat overflow\" --system Combat --status idea")
+		return fmt.Errorf("--title is required (or the title as the one positional)\n\nExample:\n  issue-cli create --title \"Fix heat overflow\" --system Combat --status idea")
+	}
+	labels, err := checkOwnerLabels(labelFlag)
+	if err != nil {
+		return fmt.Errorf("create: %w", err)
 	}
 	var extra [][2]string
 	if flagWasSet(fs, "parent") {
@@ -118,9 +157,28 @@ func runCreate(ctx *Context, args []string) error {
 	_, err = writeNewIssue(ctx, newIssueSpec{
 		Title: *titleFlag, System: *systemFlag, Status: *statusFlag, Priority: *priorityFlag,
 		Type: *typeFlag, Department: *deptFlag, RequestedBy: *requestedFlag, Body: body,
-		Extra: extra,
+		Extra: extra, Labels: labels,
 	})
 	return err
+}
+
+// createTitleRefusal lets create take its title as the one positional
+// (create "Fix heat overflow" --system Combat), as agents type it: words, the
+// positionals parsed. Several words, or one beside --title, are refused with
+// the --title form.
+func createTitleRefusal(fs *flag.FlagSet, title string, words []string) error {
+	switch {
+	case len(words) == 0:
+		return nil
+	case title != "":
+		return &usageError{msg: fmt.Sprintf("create: the title is given twice: --title %s and %s\n\nPass one: issue-cli create --title %s …%s",
+			hintValue(title), hintValue(words[0]), hintValue(title), helpHint(fs))}
+	case len(words) > 1:
+		joined := strings.Join(words, " ")
+		return &usageError{msg: fmt.Sprintf("create: unexpected arguments %s: a title with spaces needs quotes\n\nRun: issue-cli create --title %s …%s",
+			hintValue(joined), hintValue(joined), helpHint(fs))}
+	}
+	return nil
 }
 
 // newIssueSpec is what create writes; handoff fills Extra and Body too.
@@ -130,6 +188,8 @@ type newIssueSpec struct {
 	Extra [][2]string
 	// Body goes before the status template.
 	Body string
+	// Labels are written to labels:; a "Try:" title adds trial.
+	Labels []string
 }
 
 // newIssue is the file writeNewIssue made.
@@ -140,14 +200,13 @@ type newIssue struct {
 // writeNewIssue checks spec, writes the issue file and prints create's
 // lines.
 func writeNewIssue(ctx *Context, spec newIssueSpec) (*newIssue, error) {
-	title, system, status, priority := spec.Title, spec.System, spec.Status, spec.Priority
-	deptFlag, requestedFlag, typeFlag := &spec.Department, &spec.RequestedBy, &spec.Type
+	title, system := spec.Title, spec.System
 	proj := ctx.Project
-	dept, err := departmentFlag(proj, *deptFlag)
+	dept, err := departmentFlag(proj, spec.Department)
 	if err != nil {
 		return nil, err
 	}
-	if *deptFlag == "" {
+	if spec.Department == "" {
 		dept = proj.DepartmentOf(&tracker.Issue{System: system})
 	}
 	base, err := proj.WorkflowFor(dept)
@@ -155,7 +214,7 @@ func writeNewIssue(ctx *Context, spec newIssueSpec) (*newIssue, error) {
 		return nil, err
 	}
 	me := whoAmI(proj, nil)
-	requestedBy, err := requestedByFor(proj, me, *requestedFlag, dept)
+	requestedBy, err := requestedByFor(proj, me, spec.RequestedBy, dept)
 	if err != nil {
 		return nil, err
 	}
@@ -163,21 +222,82 @@ func writeNewIssue(ctx *Context, spec newIssueSpec) (*newIssue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create: %w", err)
 	}
-	typ := strings.TrimSpace(*typeFlag)
-	if typ != "" {
-		if !base.HasTypes() {
-			return nil, fmt.Errorf("--type %q: this project defines no types (add a types: block to workflow.yaml; see docs/Workflow/types.md)", typ)
-		}
-		if _, ok := base.Types[typ]; !ok {
-			return nil, fmt.Errorf("unknown type %q (types: %s)", typ, strings.Join(base.TypeNames(), ", "))
-		}
+	typ, err := newIssueType(base, spec.Type)
+	if err != nil {
+		return nil, err
 	}
-	typ, _ = base.ResolveType(typ)
 	// The type's path decides which statuses exist; the backlog cut-off is
 	// the base position so a type without backlog still can't start late.
 	wf := base.ForType(typ)
-	statusOrder := wf.GetStatusOrder()
+	status, err := newIssueStatus(base, wf, typ, spec.Status)
+	if err != nil {
+		return nil, err
+	}
 
+	dir := proj.IssueDir
+	if system != "" {
+		dir = filepath.Join(dir, system)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, fmt.Errorf("failed to create system directory: %w", err)
+		}
+	}
+
+	slug, private, filename := newIssueFile(proj, system, title)
+	if _, err := os.Stat(filename); err == nil {
+		return nil, fmt.Errorf("issue already exists: %s\nUse 'update' to modify existing issues.", filename)
+	}
+
+	n := newIssueFields{slug: slug, private: private, status: status, typ: typ, dept: dept, requestedBy: requestedBy,
+		labels: withTrialLabel(title, spec.Labels), tmpl: wf.TemplateForStatus(status), route: route}
+	content := newIssueContent(ctx, spec, n)
+	if err := tracker.CheckIssueFrontmatter(content); err != nil {
+		return nil, fmt.Errorf("failed to create issue: %w", err)
+	}
+	if err := os.WriteFile(filename, []byte(content), 0644); err != nil {
+		return nil, fmt.Errorf("failed to create issue: %w", err)
+	}
+
+	display := slug
+	if system != "" {
+		display = strings.ToLower(system) + "/" + slug
+	}
+	printNewIssue(ctx, spec, base, wf, n, filename, display)
+	return &newIssue{File: filename, Slug: display, Department: dept, RequestedBy: requestedBy}, nil
+}
+
+// newIssueFields is what writeNewIssue worked out for the file beside the
+// spec.
+type newIssueFields struct {
+	slug, status, typ, dept, requestedBy string
+	// private is the private-names lines the title hit (newIssueFile).
+	private []int
+	labels  []string
+	// tmpl is the status's template, "" for none.
+	tmpl  string
+	route *connections.Decl
+}
+
+// newIssueType checks the --type flag against base's types and resolves
+// it (the default type when it is empty).
+func newIssueType(base *tracker.WorkflowConfig, typeFlag string) (string, error) {
+	typ := strings.TrimSpace(typeFlag)
+	if typ != "" {
+		if !base.HasTypes() {
+			return "", fmt.Errorf("--type %q: this project defines no types (add a types: block to workflow.yaml; see docs/Workflow/types.md)", typ)
+		}
+		if _, ok := base.Types[typ]; !ok {
+			return "", fmt.Errorf("unknown type %q (types: %s)", typ, strings.Join(base.TypeNames(), ", "))
+		}
+	}
+	typ, _ = base.ResolveType(typ)
+	return typ, nil
+}
+
+// newIssueStatus is the status a new issue starts at: status, or the
+// type's first one when it is empty, refused when it sits at or past
+// backlog.
+func newIssueStatus(base, wf *tracker.WorkflowConfig, typ, status string) (string, error) {
+	statusOrder := wf.GetStatusOrder()
 	if status == "" {
 		status = "idea"
 		for _, s := range statusOrder {
@@ -197,62 +317,60 @@ func writeNewIssue(ctx *Context, spec newIssueSpec) (*newIssue, error) {
 	// base list it sits (the marketing template's channels start at brief,
 	// after the brand foundation's statuses).
 	first := len(statusOrder) > 0 && status == statusOrder[0] && typ != ""
-	if !first && (idx == -1 || idx >= backlogIdx || wf.GetStatusIndex(status) == -1) {
-		var allowed []string
-		for _, s := range statusOrder {
-			if s == "none" {
-				continue
-			}
-			if base.GetStatusIndex(s) < backlogIdx {
-				allowed = append(allowed, "\""+s+"\"")
-			}
-		}
-		if len(allowed) == 0 {
-			// Nothing sits before backlog: an empty "allowed:" list would
-			// leave the reader guessing (retro 20261031-051750).
-			return nil, fmt.Errorf("cannot create issue with status %q — the workflow needs a status before backlog to create issues in (add one, such as \"idea\", above \"backlog\" in statuses:)", status)
-		}
-		if typ != "" {
-			return nil, fmt.Errorf("cannot create a %s issue with status %q — allowed: %s", typ, status, strings.Join(allowed, ", "))
-		}
-		return nil, fmt.Errorf("cannot create issue with status %q — allowed: %s", status, strings.Join(allowed, ", "))
+	if first || (idx != -1 && idx < backlogIdx && wf.GetStatusIndex(status) != -1) {
+		return status, nil
 	}
-
-	dir := proj.IssueDir
-	if system != "" {
-		dir = filepath.Join(dir, system)
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return nil, fmt.Errorf("failed to create system directory: %w", err)
+	var allowed []string
+	for _, s := range statusOrder {
+		if s == "none" {
+			continue
+		}
+		if base.GetStatusIndex(s) < backlogIdx {
+			allowed = append(allowed, "\""+s+"\"")
 		}
 	}
-
-	slug, private, filename := newIssueFile(proj, system, title)
-	if _, err := os.Stat(filename); err == nil {
-		return nil, fmt.Errorf("issue already exists: %s\nUse 'update' to modify existing issues.", filename)
-	}
-
-	var content strings.Builder
-	content.WriteString("---\n")
-	content.WriteString(fmt.Sprintf("title: \"%s\"\n", strings.ReplaceAll(title, "\"", "\\\"")))
-	if len(private) > 0 {
-		content.WriteString(fmt.Sprintf("slug: \"%s\"\n", slug))
-	}
-	content.WriteString(fmt.Sprintf("status: \"%s\"\n", status))
-	content.WriteString(tracker.CreatedLine(ctx.now()))
-	if system != "" {
-		content.WriteString(fmt.Sprintf("system: \"%s\"\n", system))
-	}
-	if priority != "" {
-		content.WriteString(fmt.Sprintf("priority: \"%s\"\n", priority))
+	if len(allowed) == 0 {
+		// Nothing sits before backlog: an empty "allowed:" list would
+		// leave the reader guessing (retro 20261031-051750).
+		return "", fmt.Errorf("cannot create issue with status %q — the workflow needs a status before backlog to create issues in (add one, such as \"idea\", above \"backlog\" in statuses:)", status)
 	}
 	if typ != "" {
-		content.WriteString(fmt.Sprintf("type: \"%s\"\n", typ))
+		return "", fmt.Errorf("cannot create a %s issue with status %q — allowed: %s", typ, status, strings.Join(allowed, ", "))
 	}
-	if *deptFlag != "" && dept != "" {
-		content.WriteString(fmt.Sprintf("department: \"%s\"\n", dept))
+	return "", fmt.Errorf("cannot create issue with status %q — allowed: %s", status, strings.Join(allowed, ", "))
+}
+
+// newIssueContent is the new issue's file: frontmatter, body and the
+// status's template.
+func newIssueContent(ctx *Context, spec newIssueSpec, n newIssueFields) string {
+	var content strings.Builder
+	content.WriteString("---\n")
+	content.WriteString(fmt.Sprintf("title: \"%s\"\n", strings.ReplaceAll(spec.Title, "\"", "\\\"")))
+	if len(n.private) > 0 {
+		content.WriteString(fmt.Sprintf("slug: \"%s\"\n", n.slug))
 	}
-	if requestedBy != "" {
-		content.WriteString(fmt.Sprintf("%s: \"%s\"\n", connections.RequestedByField, connections.BoxName(proj, requestedBy)))
+	content.WriteString(fmt.Sprintf("status: \"%s\"\n", n.status))
+	content.WriteString(tracker.CreatedLine(ctx.now()))
+	if spec.System != "" {
+		content.WriteString(fmt.Sprintf("system: \"%s\"\n", spec.System))
+	}
+	if spec.Priority != "" {
+		content.WriteString(fmt.Sprintf("priority: \"%s\"\n", spec.Priority))
+	}
+	if n.typ != "" {
+		content.WriteString(fmt.Sprintf("type: \"%s\"\n", n.typ))
+	}
+	if spec.Department != "" && n.dept != "" {
+		content.WriteString(fmt.Sprintf("department: \"%s\"\n", n.dept))
+	}
+	if n.requestedBy != "" {
+		content.WriteString(fmt.Sprintf("%s: \"%s\"\n", connections.RequestedByField, connections.BoxName(ctx.Project, n.requestedBy)))
+	}
+	if len(n.labels) > 0 {
+		content.WriteString("labels:\n")
+		for _, l := range n.labels {
+			content.WriteString(fmt.Sprintf("  - \"%s\"\n", l))
+		}
 	}
 	for _, kv := range spec.Extra {
 		content.WriteString(fmt.Sprintf("%s: \"%s\"\n", kv[0], strings.ReplaceAll(kv[1], "\"", "\\\"")))
@@ -262,60 +380,73 @@ func writeNewIssue(ctx *Context, spec newIssueSpec) (*newIssue, error) {
 		content.WriteString("\n" + strings.TrimRight(spec.Body, "\n") + "\n")
 	}
 
-	tmpl := wf.TemplateForStatus(status)
-	if tmpl != "" {
+	if n.tmpl != "" {
 		content.WriteString("\n")
-		content.WriteString(tmpl)
+		content.WriteString(n.tmpl)
 		content.WriteString("\n")
 	} else {
 		content.WriteString("\n")
 	}
+	return content.String()
+}
 
-	if err := tracker.CheckIssueFrontmatter(content.String()); err != nil {
-		return nil, fmt.Errorf("failed to create issue: %w", err)
-	}
-	if err := os.WriteFile(filename, []byte(content.String()), 0644); err != nil {
-		return nil, fmt.Errorf("failed to create issue: %w", err)
-	}
-
-	display := slug
-	if system != "" {
-		display = strings.ToLower(system) + "/" + slug
-	}
+// printNewIssue prints create's lines for the issue it wrote to filename.
+func printNewIssue(ctx *Context, spec newIssueSpec, base, wf *tracker.WorkflowConfig, n newIssueFields, filename, display string) {
+	proj, system, typ, requestedBy := ctx.Project, spec.System, n.typ, n.requestedBy
 	fmt.Fprintf(ctx.Stdout, "✓ Created: %s\n", filename)
 	fmt.Fprintf(ctx.Stdout, "file: %s\n", filename)
 	fmt.Fprintf(ctx.Stdout, "  Slug: %s\n", display)
-	if len(private) > 0 {
-		fmt.Fprintf(ctx.Stdout, "  ⚠ The title names a private project (line %s of the private-names list): the slug leaves it out, so the branch and every Refs: line stay clean for make leak-check. The title keeps it; the slug is pinned with slug:.\n", joinInts(private))
+	for _, l := range n.labels {
+		why := "YOLO passes none of its gates; the owner adopts it"
+		switch {
+		case l == tracker.DesignFirstLabel:
+			why = "the owner sees the design before the build, even in YOLO"
+		case l == tracker.TrialLabel:
+			why = "YOLO passes its gates up to the one that adopts it, which waits for the owner"
+			if !tracker.IsTrial(spec.Labels) {
+				why = "a trial, by its title's \"Try:\"; " + why
+			}
+		}
+		fmt.Fprintf(ctx.Stdout, "  Labelled %s: %s\n", l, why)
+	}
+	if len(n.private) > 0 {
+		fmt.Fprintf(ctx.Stdout, "  ⚠ The title names a private project (line %s of the private-names list): the slug leaves it out, so the branch and every Refs: line stay clean for make leak-check. The title keeps it; the slug is pinned with slug:.\n", joinInts(n.private))
 	}
 	if base.File != "" {
 		fmt.Fprintf(ctx.Stdout, "  Department: %s (workflow %s: %s)\n", base.Department, base.File, base.StatusNames())
 	}
 	if typ != "" {
-		fmt.Fprintf(ctx.Stdout, "  Type: %s%s\n", typ, otherTypesNote(base, typ, *typeFlag == "", display, status))
+		fmt.Fprintf(ctx.Stdout, "  Type: %s%s\n", typ, otherTypesNote(base, typ, spec.Type == "", display, n.status))
 		fmt.Fprintf(ctx.Stdout, "  Path: %s\n", wf.PathLine())
 	}
-	if name := proj.UnfiledDepartment(&tracker.Issue{System: system}); name != "" && *deptFlag == "" {
+	if name := proj.UnfiledDepartment(&tracker.Issue{System: system}); name != "" && spec.Department == "" {
 		fmt.Fprintf(ctx.Stdout, "  ⚠ System %s names a department, but this issue is Product's: %s's systems: don't list it.\n", system, name)
 		fmt.Fprintf(ctx.Stdout, "  For %s's work: issue-cli set-meta %s --key department --value %s (or create with --department %s)\n", name, display, name, name)
 	}
 	if requestedBy != "" {
 		fmt.Fprintf(ctx.Stdout, "  Requested by %s: drawn as a request %s → %s on the company page (issue-cli connections)\n",
-			connections.BoxName(proj, requestedBy), connections.BoxName(proj, requestedBy), connections.BoxName(proj, deptBox(dept)))
+			connections.BoxName(proj, requestedBy), connections.BoxName(proj, requestedBy), connections.BoxName(proj, deptBox(n.dept)))
 		if len(spec.Extra) == 0 {
-			fmt.Fprintf(ctx.Stdout, "  Tip: issue-cli handoff %s --title … --why … also records the route, and tells you when it's done (issue-cli handoffs).\n", deptBox(dept))
+			fmt.Fprintf(ctx.Stdout, "  Tip: issue-cli handoff %s --title … --why … also records the route, and tells you when it's done (issue-cli handoffs).\n", deptBox(n.dept))
 		}
-		if note := routeNote(proj, route); note != "" {
+		if note := routeNote(proj, n.route); note != "" {
 			fmt.Fprintln(ctx.Stdout, note)
 		}
 	}
-	if tmpl != "" {
+	if n.tmpl != "" {
 		fmt.Fprintln(ctx.Stdout, "✓ Template checkboxes added to issue body")
 	}
 	if issues, err := proj.LoadIssues(); err == nil {
-		warnDoneTwins(ctx.Stdout, display, findDoneTwins(proj, issues, display, title, spec.Body))
+		twins := findDoneTwins(proj, issues, display, spec.Title, spec.Body)
+		warnDoneTwins(ctx.Stdout, display, twins)
+		warned := map[string]bool{}
+		for _, t := range twins {
+			warned[t.Slug] = true
+		}
+		terms, matches := findKeyTermMatches(proj, issues, display, spec.Title, warned)
+		warnKeyTerms(ctx.Stdout, display, terms, matches)
 	}
-	return &newIssue{File: filename, Slug: display, Department: dept, RequestedBy: requestedBy}, nil
+	warnChoreCode(ctx.Stdout, display, choreCodeFiles(typ, spec.Body))
 }
 
 // newIssueFile is where create writes an issue titled title in system: its

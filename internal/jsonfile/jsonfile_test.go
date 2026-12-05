@@ -125,10 +125,11 @@ func writeFindings(t *testing.T, path string, src any) []string {
 
 // notThisWrite are the functions that write JSON aside on purpose some other way.
 var notThisWrite = map[string]string{
-	"internal/clilog/scrub.go":  "JSON lines clilogs, one record a line, rewritten after a scrub",
-	"internal/memory/embed.go":  "a vector cache: compact, one small file per text, rebuilt when lost",
-	"internal/memory/events.go": "a JSON lines log, one record a line",
-	"internal/trace/trace.go":   "a JSON lines trace, one span a line, rebuilt whole",
+	"internal/clilog/scrub.go":    "JSON lines clilogs, one record a line, rewritten after a scrub",
+	"internal/cpuload/cpuload.go": "a JSON lines log of CPU samples, one a line, rewritten whole when pruned",
+	"internal/memory/embed.go":    "a vector cache: compact, one small file per text, rebuilt when lost",
+	"internal/memory/events.go":   "a JSON lines log, one record a line",
+	"internal/trace/trace.go":     "a JSON lines trace, one span a line, rebuilt whole",
 }
 
 // TestOneJSONWrite: a JSON file rewritten in place goes through Write.

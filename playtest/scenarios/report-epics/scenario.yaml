@@ -1,0 +1,20 @@
+# The Report's Epics card: 14 open epics in 3 areas. UI has a finished one
+# (close hint), one going on in 0.2 and one not started; Campaign has 10 with
+# 0.2 children (past the cap of 8); Data has one, nothing started.
+title: Report epics
+project:
+  name: Hangar
+  slug: hangar
+issues: tracker
+workflow: workflow.yaml
+generate:
+  - { count: 1, dir: UI, title: "UI finished epic %d", status: idea, created: "2026-09-01", extra: "type: \"epic\"" }
+  - { count: 1, dir: UI, title: "UI going epic %d", status: in progress, created: "2026-09-01", extra: "type: \"epic\"" }
+  - { count: 1, dir: UI, title: "UI waiting epic %d", status: idea, created: "2026-09-01", extra: "type: \"epic\"" }
+  - { count: 1, dir: Data, title: "Data waiting epic %d with a title long enough to wrap onto a second line on a phone", status: idea, created: "2026-09-01", extra: "type: \"epic\"" }
+  - { count: 10, dir: Campaign, title: "Campaign epic %02d", status: idea, created: "2026-09-01", extra: "type: \"epic\"" }
+  - { count: 3, dir: UI, title: "UI finished part %d", status: done, created: "-3d", extra: "version: \"0.1\"\nparent: \"ui/ui-finished-epic-1\"" }
+  - { count: 2, dir: UI, title: "UI going part %d", status: done, created: "-2d", extra: "version: \"0.1\"\nparent: \"ui/ui-going-epic-1\"" }
+  - { count: 1, dir: UI, title: "UI going later %d", status: idea, created: "2026-09-20", extra: "version: \"0.2\"\nparent: \"ui/ui-going-epic-1\"" }
+  - { count: 1, dir: UI, title: "UI waiting part %d", status: idea, created: "2026-09-20", extra: "version: \"0.2\"\nparent: \"ui/ui-waiting-epic-1\"" }
+  - { count: 2, dir: Campaign, title: "Campaign 01 part %d", status: idea, created: "2026-09-20", extra: "version: \"0.2\"\nparent: \"campaign/campaign-epic-01\"" }

@@ -22,18 +22,27 @@ import (
 // app is the project's app as the kit sees it: it checks the kit's
 // signature on every event and keeps what it got.
 type app struct {
-	secret []byte
-	mu     sync.Mutex
-	events []payments.Event
-	fail   int // answer 500 this many times
-	bad    int // deliveries whose signature didn't verify
+	secret   []byte
+	verifier *payments.Verifier
+	mu       sync.Mutex
+	events   []payments.Event
+	fail     int           // answer 500 this many times
+	bad      int           // deliveries whose signature didn't verify
+	skew     time.Duration // the app's clock runs this far ahead
+	last     *http.Request // the last delivery, as captured off the wire
+	lastBody []byte
+}
+
+func newApp(secret []byte) *app {
+	return &app{secret: secret, verifier: payments.NewVerifier(secret)}
 }
 
 func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := payments.Verify(a.secret, r.Header.Get(payments.SignatureHeader), body, time.Now()); err != nil {
+	a.last, a.lastBody = r.Clone(r.Context()), body
+	if err := a.verifier.Verify(r.Header.Get(payments.SignatureHeader), body, time.Now().Add(a.skew)); err != nil {
 		a.bad++
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
@@ -88,7 +97,7 @@ const token = "test-api-token"
 
 func newKit(t *testing.T) *kit {
 	t.Helper()
-	a := &app{secret: []byte("test-events-secret")}
+	a := newApp([]byte("test-events-secret"))
 	appSrv := httptest.NewServer(a)
 	t.Cleanup(appSrv.Close)
 	sw := &swap{}
@@ -355,6 +364,37 @@ func TestWebhookOnce(t *testing.T) {
 			t.Errorf("after the retry the app got payment.paid %d times", n)
 		}
 	})
+}
+
+// A delivery captured off the wire and sent again one minute later is
+// inside the 5-minute window: the app's Verifier refuses it by its event id
+// and signed t, so the app holds the event once (report o-20261125-169a, C9).
+func TestCapturedDeliveryReplayedAfterAMinute(t *testing.T) {
+	k := newKit(t)
+	k.buyer(k.checkout(order("order-1", 4999)), "pay", payments.MethodCard)
+	if n := k.app.count(payments.EventPaymentPaid); n != 1 {
+		t.Fatalf("the app got payment.paid %d times, want 1", n)
+	}
+	k.app.mu.Lock()
+	captured, body := k.app.last, k.app.lastBody
+	k.app.skew = time.Minute
+	k.app.mu.Unlock()
+	if captured == nil || captured.Header.Get(payments.EventIDHeader) == "" {
+		t.Fatalf("no delivery captured with an event id")
+	}
+	req, _ := http.NewRequest(http.MethodPost, k.appURL, bytes.NewReader(body))
+	req.Header = captured.Header.Clone()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("replay after 1m answered %d, want 401", resp.StatusCode)
+	}
+	if n := k.app.count(payments.EventPaymentPaid); n != 1 {
+		t.Errorf("after the replay the app holds payment.paid %d times, want 1", n)
+	}
 }
 
 func TestWebhookRefused(t *testing.T) {

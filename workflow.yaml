@@ -83,13 +83,18 @@ playtest: agents
 
 # Local CI (docs/workflow.md, "Local CI"): every move of local main runs
 # make validate in .worktrees/.ci and reports red to the Status page, the
-# merged issues and the lead. ux-test is the slow tier, run on request:
+# merged issues and the lead. The fresh suite, ux-test and make race are
+# the slow tier, run nightly or on request:
 # issue-cli ci run --tier slow.
 ci:
   timeout: 20m
   run:
     - cmd: make validate
       failures: '--- FAIL: (\S+)'
+      # A red whose verdict names the test step alone re-runs its failing
+      # tests once before main is marked red: green again is a flaky test,
+      # not a red main (docs/workflow.md, Flaky re-run).
+      rerun: "go test -count=1 {packages} -run '{tests}'"
       results:
         - {kind: unit, format: go-test-json, file: unit.json}
     # make validate takes unchanged packages from go test's cache
@@ -98,11 +103,22 @@ ci:
     - cmd: make test TEST_CACHE=0 SLOW_TESTS=1 CI_RESULTS_DIR=
       tier: slow
       failures: '--- FAIL: (\S+)'
+    # The parser fuzz targets, 10 s each past their committed seeds
+    # (docs/testing.md#fuzz-targets).
+    - cmd: make fuzz-smoke
+      tier: slow
+      failures: '(?m)^--- FAIL: (\S+)'
     - cmd: make ux-test ALL=1
       tier: slow
       failures: '(?m)^FAIL (\S+/\S+)'
       results:
         - {kind: e2e, format: playtest, file: e2e.json}
+    # go test -race over the packages with goroutines of their own
+    # (docs/testing.md#race-tier). Last, so a race found doesn't keep the
+    # nightly's e2e results from being written.
+    - cmd: make race
+      tier: slow
+      failures: '--- FAIL: (\S+)'
   # Every playtest session once a night (after 03:00, when mem-guard allows),
   # so a session a page move broke shows red instead of sitting stale.
   nightly:
@@ -144,10 +160,10 @@ workbench:
         - internal/viewer/template_funcs.go
         - internal/viewer/images.go
         - internal/viewer/handlers_list.go
-        - internal/viewer/handlers_board.go
+        - internal/viewer/handlers_graph.go
         - internal/viewer/handlers_canvas.go
         - internal/viewer/handlers_detail.go
-        - internal/viewer/handlers_workboard.go
+        - internal/viewer/agent_footer.go
         - internal/viewer/issue_tab.go
         - internal/viewer/evidence*.go
         - internal/viewer/timeline*.go
@@ -216,6 +232,7 @@ workbench:
         - internal/viewer/tmux.go
         - internal/viewer/github.go
         - internal/testresults/
+        - internal/testskip/
         - docs/API/
         - internal/ci/
         - internal/health/
@@ -281,7 +298,9 @@ workbench:
         - cmd/payments-kit
         - cmd/playtest
         - cmd/telemetry-collector
+        - cmd/viewer-memory
         - internal/docnumbers
+        - internal/heapdump
         - internal/viewer
         - tools/clilog-scrub
         - tools/doc-numbers
@@ -373,6 +392,7 @@ workbench:
         - internal/payments
         - internal/reel
         - internal/payments/paymentstest
+        - internal/payments/przelewy24
         - internal/payments/standin
     - name: "Measurement"
       key: measure
@@ -412,6 +432,7 @@ workbench:
         - internal/tracker/statustest
         - internal/tracker/validations
         - internal/reellegal
+        - internal/brandprofile
         - internal/wfedit
         - internal/workflowupgrade
     - name: "Health registry"
@@ -430,6 +451,7 @@ workbench:
         - internal/chart
         - internal/clean
         - internal/clilog
+        - internal/cpuload
         - internal/diskuse
         - internal/doclinks
         - internal/docref
@@ -439,6 +461,7 @@ workbench:
         - internal/gitmain
         - internal/guidesync
         - internal/jsonfile
+        - internal/jsonshape
         - internal/liveboard
         - internal/loadavg
         - internal/memguard
@@ -455,9 +478,11 @@ workbench:
         - internal/testids
         - internal/testresults
         - internal/testshard
+        - internal/testskip
         - internal/timing
         - internal/tmuxguard
         - internal/tokens
+        - internal/uses
         - internal/viewerstate
 board:
   columns:
@@ -500,7 +525,7 @@ statuses:
     # prompt_append, not prompt: a systems: overlay replaces the prompt, so only an append
     # reaches every system (docs/Workflow/proof.md#proof-after-the-install).
     prompt_append: |
-      Catalog impact: name the files the design will change in the body, then run `issue-cli affected <slug>` (or `--files <list>`): it ends with the catalog entries those files turn red in catalog-check and the `catalog-bump` command or `Catalog: n/a <id>[,<id>...] <why>` line to write; put that in the Design's Catalog box, so the build finds no entry it didn't plan for.
+      Catalog impact: name the files the design will change in the body, then run `issue-cli affected <slug>` (or `--files <list>`): it ends with the catalog entries those files turn red in catalog-check and the `catalog-bump` command or `Catalog: n/a <id>[,<id>...] <why>` line to write; put that in the Design's Catalog box, so the build finds no entry it didn't plan for. Bump when a project that already has the entry would adopt something new (snippet, what:, setup:, question:, a new value or meaning of the key); n/a when it keeps its workflow.yaml and gets the change with the binary (docs/Workflow/overview.md#adding-or-changing-a-catalog-entry). If the build finds the other one fits, it records the switch as a D-n.
       A criterion only the installed build can prove (the installed issue-cli or viewer working in every project, a number measured after the change reached agents) names its check in its text: `- [ ] AC4 Every project's lead sees the new line (after install: issue-cli check-script <slug> --yes)`; for a measure-after window add T0 = the install of main with this change, T1 = when the window ends, and what to revert on no gain. A worker never installs and the lead installs only main, so no worker can prove it before landing: at testing it is recorded with `prove --value "after install: …"`, and the lead runs the check after the install.
   - name: "backlog"
     role: "queue"
@@ -527,8 +552,9 @@ statuses:
       Write the manual checks as a playtest session, playtest/sessions/<name>.yaml (how: issue-cli process playtest web, docs/patterns/playtest/web-app.md): step id = the Test Plan checkbox id, a scenario from playtest/scenarios/ (add one if none fits; fixtures under tracker/, never issues/), machine checks for everything a machine can see, and expect:/do:/why: only for what needs the owner's eye. New elements a step points at get a data-testid listed in its page's file under internal/testids/.
       Run `make playtest-check`, single `make ux-test ISSUE=<slug>` runs while fixing, and `make ux-test ISSUE=<slug> REPEAT=2` once, as the final run before handing over. The runner builds the scenario: never point a session at the real projects.yaml, issues tree, user state or tmux server.
       A manual check a session can't drive (CLI commands, API routes, tmux, a terminal-only flow) comes as a guided check script: start it with `issue-cli check-script <slug> --new <name>` (scripts/checks/<name>.sh on the issue branch), read the helpers in `issue-cli check-script --lib` (sandbox_project, private_tmux, clean_shell with a stand-in claude, --touches-real for anything in the owner's real session), name the box each step proves with `--box`, and pass `issue-cli check-script <slug> --yes` before handing over. Never tick the owner's Manual boxes yourself. Its sandbox never touches the real projects.yaml, issues tree, user state or tmux server.
-      A criterion that names `(after install: <command>)` is recorded, not run: `issue-cli prove <slug> <AC> --value "after install: <command>"` and `issue-cli decide <slug> --provisional --text "<AC> is checked after the install: <command>"`. The `criteria_proven` gate lists it as reported and doesn't hold testing → human-testing on it. Never ask the lead to install your branch's build to prove it (an unlanded build installed live emptied a production checkout's node_modules on 2026-11-19); the lead runs the command once main with your change is installed.
-      A box that doesn't fit the change is ticked with its reason in a named form: `issue-cli check <slug> <id> --na "<reason>"`. The forms: `the repro is an automated test (<TestName>)` (a test-only fix, a bug whose repro is a go test), `no page changes` (a CLI, tmux, runner or docs change: no playtest session, no ux-test), `runner-internal, covered by <TestName>`, `covered by playtest session <name>` (the check-script box), `cli flow covered by <TestName>` (a CLI-only change a go test walks), `page state a scenario can't build (<what>), shown by <evidence>` (a page change a scenario board can't reach), or a reason in 3 words or more. Shipping boxes have no N/A: tick them plainly when done; in a repo with no git remote the move into shipping ticks the push and PR boxes itself with `no git remote` (by hand: `--na "no git remote"`). A refused N/A says `✗ not ticked:` and exits non-zero. Don't write a check script that only wraps `make validate`. An N/A never skips the owner's boxes (Human Testing, "(owner)"): they wait for the owner, or the YOLO review queue. Docs-only work is the `docs` type, with no Test Plan.
+      A test red once and green on the re-run: look for an earlier sighting, `issue-cli search --comments <TestName>` (it reads `tests:` comments too), before you write "not reproduced, not filed". Found one: name it in your `tests:` comment and file the flake (`issue-cli create`), or add to the issue it has.
+      A criterion that names `(after install: <command>)` is recorded, not run: `issue-cli prove <slug> <AC> --value "after install: <command>"` and `issue-cli decide <slug> --provisional --text "<AC> is checked after the install: <command>"`. The `criteria_proven` gate lists it as reported and doesn't hold testing → human-testing on it; its box stays open (it isn't measured yet) until the lead posts `tests: after install of <version>: <AC> pass`, and a measure-after window's T0 is the lead's first such comment naming the AC, so write T1 as a span after T0. Never ask the lead to install your branch's build to prove it (an unlanded build installed live emptied a production checkout's node_modules on 2026-11-19); the lead runs the command once main with your change is installed.
+      A box that doesn't fit the change is ticked with its reason in a named form: `issue-cli check <slug> <id> --na "<reason>"`. The forms: `the repro is an automated test (<TestName>)` (the guided-check box or a tweak's manual-check box, when a go test is the repro; never a bugfix's repro box), `no page changes` (a CLI, tmux, runner or docs change: no playtest session, no ux-test), `runner-internal, covered by <TestName>`, `covered by playtest session <name>` (the check-script box), `cli flow covered by <TestName>` (a CLI-only change a go test walks), `page state a scenario can't build (<what>), shown by <evidence>` (a page change a scenario board can't reach), `board data only, no file changed` (a tweak whose branch changes no file: the move into testing ticks the boxes itself), or a reason in 3 words or more. Shipping boxes have no N/A: tick them plainly when done; in a repo with no git remote the move into shipping ticks the push and PR boxes itself with `no git remote` (by hand: `--na "no git remote"`). A tweak whose branch changes no file has its changelog box ticked the same way. A refused N/A says `✗ not ticked:` and exits non-zero. Don't write a check script that only wraps `make validate`. An N/A never skips the owner's boxes (Human Testing, "(owner)", a bugfix's repro box): leave them open, they are the owner's to tick, under YOLO from the review queue; a bugfix whose repro is a go test names it in its `tests:` comment. Docs-only work is the `docs` type, with no Test Plan.
   - name: "human-testing"
     role: "owner-test"
     description: "Manual verification by humans"
@@ -548,11 +574,11 @@ statuses:
       1. Add your user-facing change summary under `## Unreleased` at the top of `cmd/issue-cli/CHANGELOG.md` (create the heading if a release just took it). Do not add a version heading or bump the version: the lead cuts releases per milestone (docs/roadmap.md). Never create or push tags.
       Commit messages are conventional commits (the commit hook rejects anything else, `wip:` and git's default merge message included): `docs(changelog): <what>`, `chore(checks): remove scripts/checks/<name>.sh`, `chore(merge): main into <slug>`.
       2. Commit on your branch (`docs(changelog): …` for step 1). Then remove your scripts/checks/<name>.sh in its own commit (`chore(checks): …`): check scripts stay on the issue branch and never reach main.
-      Steps 3-4 in one command: `issue-cli ship` merges main, runs `make validate`, fast-forwards the main checkout and, when main moved meanwhile, merges again, re-checks and fast-forwards again; its last line is `ship: LANDED <sha>` (exit 0), `ship: NOT LANDED (<reason>)` (exit 1) or `ship: LANDED <sha>, check after landing FAIL (<steps>)` (exit 3: fix forward at once). Read that line, never `$?` of a pipe. `issue-cli ship --dry-run` shows the plan. The steps below are what it runs.
+      Steps 3-4 in one command: `issue-cli ship` merges main, runs `make validate`, fast-forwards the main checkout and, when main moved meanwhile, merges again, re-checks and fast-forwards again; its last line is `ship: LANDED <sha>` (exit 0), `ship: NOT LANDED (<reason>)` (exit 1) or `ship: LANDED <sha>, check after landing FAIL (<steps>)` (exit 3: fix forward at once). Read that line, never `$?` of a pipe. It runs the full `make validate` and takes minutes (its first line says so): run it with a long timeout (10 minutes) or in the background. `issue-cli ship --dry-run` shows the plan. The steps below are what it runs.
       3. `git merge main -m "chore(merge): main into <slug>"` (the local branch, not origin/main), resolve any conflicts, and run `make validate`. Keep both sides' entries under `## Unreleased` when the CHANGELOG conflicts. The merge's subject naming the slug is how the branch references the issue; without a merge, put a `Refs: <slug>` line in your last code commit's message before you run the tests, so nothing is amended after its tests: comment.
       Before step 4, run `issue-cli transition <slug> --to done --dry-run`: its "references the issue" line must pass (commits_reference_issue). If it fails, add the commit it shows; never reword an older commit, since Proves: trailers pin their shas.
       After merging main, check that your CHANGELOG entry still sits under `## Unreleased` and appears once: the file merges with `merge=union` (.gitattributes), so a release that renamed Unreleased can leave it under the new version heading without a conflict (`TestChangelogBranchEntriesUnreleased` in `make validate` fails then).
-      4. Fast-forward the main checkout (the first path in `git worktree list`) to your branch: `git -C <main checkout> merge --ff-only <your branch>`. If it refuses because main moved, repeat step 3. If it refuses because the main checkout has uncommitted changes in files you touch, stop and tell the lead. Never force anything and never `git push`.
+      4. Fast-forward the main checkout (the first path in `git worktree list`) to your branch: `git -C <main checkout> merge --ff-only <your branch>`. If it refuses because main moved, merge main again (step 3's command). When that re-merge is clean (no conflicts), `go build ./... && go vet ./...` and `go test` of the packages your branch touches (`ship`'s re-check) are enough: fast-forward at once, then run the full `make validate` on the landed tree (red: fix forward at once). After a conflict, run the full `make validate` again. Tick the "fast-forwarded" box only once `merge --ff-only` worked: check refuses it while main doesn't contain your branch head. If it refuses because the main checkout has uncommitted changes in files you touch, stop and tell the lead. Never force anything and never `git push`.
       After the fast-forward, local CI tests main by itself (`issue-cli ci status`). Never wait for it: if it goes red on your merge, the lead may re-open your issue.
       Before closing, post a `risk:` comment (`issue-cli comment <slug> --text "risk: ..."`) for anything to watch after the ship, or "risk: none".
       Once your commit is on local main and the Shipping boxes are ticked, move the issue to `done` yourself (`issue-cli transition <slug> --to "done"`); it needs no human approval. Polishing the GitHub release description is the human's responsibility. Leave the worktree in place: do not remove it yourself. The engine removes it once your branch is on main and your session has closed (the branch stays).
@@ -984,8 +1010,9 @@ types:
       - name: "in progress"
         prompt: |
           Tweak: build exactly what the body says the human decided, nothing more. No design doc.
+          Board data only (issues or memory changed through issue-cli, no file on the branch): the moves into testing and shipping tick the tests-for-changed-code, unrelated-failures, ux-test and changelog boxes with `N/A: board data only, no file changed`; every other box stays. Commit with `git commit --allow-empty` and a `Refs: <slug>` line for the ship. A file changed later refuses the move and the ship until you untick them.
           If it turns out to need new behaviour or a design decision, say in chat that the type should change to feature (in the issue viewer) and end your turn.
-          Catalog: `issue-cli affected <slug> --files <the files you will change>` names the entries an edit will turn red before you make it; run `issue-cli workflow catalog-check` on the staged change before the first commit (it checks uncommitted changes too). Each entry it names needs its version bumped (`issue-cli workflow catalog-bump <id>`), or its id in one `Catalog: n/a <id>[,<id>...] <why>` line in the commit message, entry ids first; `issue-cli workflow catalog-na <id>[,<id>...] <why>` records that line before the commit, so make validate's catalog-check is green on the uncommitted change, and the commit-msg hook writes it into the commit. A change it names no entry for, or that only moves files unchanged, needs no Catalog: line: leave it out.
+          Catalog: `issue-cli affected --files <every file you will change>` (or `issue-cli affected <slug>` once the design names them) names the entries an edit will turn red before you make it; run `issue-cli workflow catalog-check` on the staged change before the first commit (it checks uncommitted changes too). Each entry it names needs its version bumped (`issue-cli workflow catalog-bump <id>`), or its id in one `Catalog: n/a <id>[,<id>...] <why>` line in the commit message, entry ids first; `issue-cli workflow catalog-na <id>[,<id>...] <why>` records that line before the commit, so make validate's catalog-check is green on the uncommitted change, and the commit-msg hook writes it into the commit. A change it names no entry for, or that only moves files unchanged, needs no Catalog: line: leave it out. Bump or n/a: bump when a project that already has the entry would adopt something new (its snippet, what:, setup: or question: changes, or the key takes a new value or means something new), since a bump offers the entry again on that project's Updates tab; n/a when that project keeps its workflow.yaml as it is and gets the change with the binary (a fix, a refactor, a new case behind the same key, printed wording), saying which in <why> (docs/Workflow/overview.md#adding-or-changing-a-catalog-entry).
     transitions:
       - from: "idea"
         to: "in progress"
@@ -1036,6 +1063,7 @@ types:
       - name: "in progress"
         prompt: |
           Docs: change the docs, README or screenshots the body names, nothing else. There is no Test Plan: `make validate` (links, doc tests) is the check.
+          Before you move to shipping, post the `docs:` comment its gate asks for: `issue-cli comment <slug> --text "docs: <pages changed>"`.
           If it turns out to need a code change, say in chat that the type should change to tweak or feature (in the issue viewer) and end your turn.
     transitions:
       - from: "idea"
@@ -1111,7 +1139,8 @@ types:
         prompt: |
           Report: research what the body asks and write the report as one file (markdown is fine) anywhere outside the repo, for example your scratchpad. Nothing is built or committed on this issue, and there is no branch to ship.
           Put the report on the shelf with the issue: `issue-cli output add --issue <slug> --kind report --title "<title>" --file <report.md>` (it is copied with the work files, under <issues>/.outputs/files/, and listed on the issue's page). Re-run it with a new file if the report changes.
-          Code fixes the research turns up are not built here: list each under "Follow-ups" in the report and in the `report:` comment, and file each as its own issue (`issue-cli create`, or ask the lead to). A follow-up that is the owner's call (publishing, spending, picking a channel) ends "(owner)", or goes under a sub-heading or lead-in that names the owner ("Owner actions:"): lint's reports check counts only the rest, the engine and docs work an issue or queue item has to pick up.
+          Code fixes the research turns up are not built here, and a report files no issues: list each under "Follow-ups" in the report and in the `report:` comment, and the lead files them (a worker's `issue-cli create` is refused in auto mode). A follow-up that is the owner's call (publishing, spending, picking a channel) ends "(owner)", or goes under a sub-heading or lead-in that names the owner ("Owner actions:"): lint's reports check counts only the rest, the engine and docs work an issue or queue item has to pick up.
+          A score or health target the report sets ("raise the score to 90") names the arithmetic it rests on: the current value, the inputs and the formula, so the owner can check the number; a target with no arithmetic is listed as unverified.
           Vendor facts (prices, plans, limits, API fields and parameter names) come from the vendor's own page, not a search result's summary: read the page with the web-fetch agent (or WebFetch) and put its URL beside the fact. Never guess a name you could not read. End the report with an `## UNVERIFIED` list: each fact no first-party page confirmed (the page unreachable, behind a login or silent on it), or "none". Lint's reports check warns on a report that cites prices or API fields with no URL and no UNVERIFIED list.
           If it turns out the work is a code or docs change, say in chat that the type should change to feature, tweak or docs (in the issue viewer) and end your turn.
       - name: "human-testing"
@@ -1132,7 +1161,7 @@ types:
             body: |
               - [ ] The questions the report answers are listed in the body
               - [ ] Report written and on the shelf (`issue-cli output add --issue <slug> --kind report --file <report.md>`)
-              - [ ] Code fixes it found filed as their own issues, or none (none built here)
+              - [ ] Code fixes it found listed under Follow-ups for the lead to file, or none (none built or filed here)
       - from: "in progress"
         to: "human-testing"
         actions:
@@ -1142,7 +1171,7 @@ types:
             rule: "has_output: report"
           - type: "validate"
             rule: "has_comment_prefix: report:"
-            hint: "issue-cli comment {{slug}} --text \"report: <the findings in a paragraph>; follow-ups: <issues filed, or none>\""
+            hint: "issue-cli comment {{slug}} --text \"report: <the findings in a paragraph>; follow-ups: <each one, for the lead to file, or none>\""
           - type: "append_section"
             title: "Owner Review"
             body: |
@@ -1162,7 +1191,7 @@ types:
           Epic: nothing is built on this issue. Its body holds the goal, the plan, the decisions that bind its children (cite them as `<slug>#D-n`) and the open questions. Children are separate issues with `parent: <this slug>` and their own type and version. The lead moves it to "in progress" when its first child starts.
       - name: "in progress"
         prompt: |
-          Epic: children are built and ship to main one by one; the epic owns no branch. The lead keeps the child list current, records decisions that bind the whole area here with `issue-cli decide`, and watches progress on the Status page's Epics card. It closes when every child is done or parked ("close?" on the Epics card), on the human's approval.
+          Epic: children are built and ship to main one by one; the epic owns no branch. The lead keeps the child list current, records decisions that bind the whole area here with `issue-cli decide`, and watches progress on the Status page's Epics card. It closes when every child is done or parked ("close?" on the Epics card) and every box of its own is ticked but the owner's, on the human's approval; when a decision changes what a box says, edit it with `issue-cli check-edit`.
     transitions:
       - from: "idea"
         to: "in progress"
@@ -1175,6 +1204,8 @@ types:
           - type: "validate"
             rule: "children_closed"
             values: ["done", "parked"]
+          - type: "validate"
+            rule: "all_checkboxes_checked: except owner"
           - type: "require_human_approval"
             status: "done"
 
@@ -1190,7 +1221,8 @@ types:
         prompt: |
           Bugfix: first write a test that fails on the bug, then fix it. No design doc.
           If the fix changes behaviour the design decided, say in chat that the type should change to feature (in the issue viewer) and end your turn.
-          Catalog: `issue-cli affected <slug> --files <the files you will change>` names the entries an edit will turn red before you make it; run `issue-cli workflow catalog-check` on the staged change before the first commit (it checks uncommitted changes too). Each entry it names needs its version bumped (`issue-cli workflow catalog-bump <id>`), or its id in one `Catalog: n/a <id>[,<id>...] <why>` line in the commit message, entry ids first; `issue-cli workflow catalog-na <id>[,<id>...] <why>` records that line before the commit, so make validate's catalog-check is green on the uncommitted change, and the commit-msg hook writes it into the commit. A change it names no entry for, or that only moves files unchanged, needs no Catalog: line: leave it out.
+          No design means a choice a design would hold (the brief asks for one, or the fix could go two ways) is a D-n: `issue-cli decide --text "<choice>: <why>"` (`--provisional` under YOLO) when you make it, named in the Implementation notes. An adjacent path broken the same way and fixed under the same rule is part of the fix only on the record: a D-n naming the path and the shared rule, and its own failing test in the `tests:` comment; then the "no other behaviour changes" box holds. A path needing another rule is a new issue (`issue-cli create`). docs/workflow.md#decision-ledger, "Choices without a design".
+          Catalog: `issue-cli affected --files <every file you will change>` (or `issue-cli affected <slug>` once the design names them) names the entries an edit will turn red before you make it; run `issue-cli workflow catalog-check` on the staged change before the first commit (it checks uncommitted changes too). Each entry it names needs its version bumped (`issue-cli workflow catalog-bump <id>`), or its id in one `Catalog: n/a <id>[,<id>...] <why>` line in the commit message, entry ids first; `issue-cli workflow catalog-na <id>[,<id>...] <why>` records that line before the commit, so make validate's catalog-check is green on the uncommitted change, and the commit-msg hook writes it into the commit. A change it names no entry for, or that only moves files unchanged, needs no Catalog: line: leave it out. Bump or n/a: bump when a project that already has the entry would adopt something new (its snippet, what:, setup: or question: changes, or the key takes a new value or means something new), since a bump offers the entry again on that project's Updates tab; n/a when that project keeps its workflow.yaml as it is and gets the change with the binary (a fix, a refactor, a new case behind the same key, printed wording), saying which in <why> (docs/Workflow/overview.md#adding-or-changing-a-catalog-entry).
     transitions:
       - from: "idea"
         to: "in progress"
@@ -1231,7 +1263,8 @@ privacy:
 # What a Claude Code worker starts with (docs/agent-dispatch.md "Worker
 # setup"): only these MCP servers, plugins, skills and tools, plus its
 # department's connectors; leads keep the owner's whole setup. No skill and
-# no Artifact, Workflow, SendFeedback, ReportFindings or ListAgents tool:
+# no Artifact, Workflow, SendFeedback, ReportFindings, ListAgents or
+# AskUserQuestion tool:
 # Go-and-markdown work uses none of them. UI workers get the two
 # browser servers they used so far; the playtest runner drives Chrome
 # through make (chromedp), not MCP.

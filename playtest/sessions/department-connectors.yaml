@@ -17,7 +17,7 @@ steps:
     title: The Marketing room lists its connectors with secrets set or missing, and Needs you names the missing one
     proves: [AC7]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company#room-marketing
       - click: company.room.connectors
     checks:
       - visible: [company.room.connectors, company.room.connectors.failing, company.room.connectors.check_now]
@@ -45,12 +45,12 @@ steps:
     title: Check now runs the checks and the room reloads with their results
     proves: [AC6, AC7]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company#room-marketing
       - click: company.room.connectors
     act:
       - click: company.room.connectors.check_now
       - wait_for: { url: { contains: checking= } }
-      - wait_for: { url: { matches: "/company$" } }
+      - wait_for: { url: { matches: "/company(#.*)?$" } }
       - wait_for: company.room.connectors
     checks:
       - text_contains: { target: company.room.connectors, text: "✓ ok" }

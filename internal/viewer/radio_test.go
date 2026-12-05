@@ -82,7 +82,7 @@ func TestCompanyRadio_CommentsBelowTheCEO(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
 
-	_, html := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, html := getBody(t, ts.URL+"/p/agents/company")
 	assertContains(t, html,
 		`<span class="wb-msg-from">agent-ui-child</span><span>on <a href="/p/agents/issue/ui/child" data-testid="company.radio.issue">ui/child</a></span>`,
 		`<span class="wb-msg-kind wb-msg-kind--progress" data-testid="company.radio.kind">progress</span><span class="wb-msg-when">1 h</span>`,
@@ -98,7 +98,7 @@ func TestCompanyRadio_Empty(t *testing.T) {
 	stubAgentsGit(t)
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, html := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, html := getBody(t, ts.URL+"/p/agents/company")
 	assertContains(t, html, `and progress: and question: comments on the issues from the last week.`)
 }
 
@@ -131,7 +131,7 @@ func TestComments_ViewerSignsOwner(t *testing.T) {
 func TestStationQuestionAskedBy(t *testing.T) {
 	issue := &tracker.Issue{Slug: "ui/x", Status: "in progress"}
 	ask := func(c tracker.Comment) string {
-		m := stationMove("agents", nil, issue, "/u", needsYou{}, Attention{OpenQuestion: true}, nil, []tracker.Comment{c}, time.Now())
+		m := stationMove("agents", nil, issue, "/u", needsYou{}, Attention{OpenQuestion: true}, nil, nil, []tracker.Comment{c}, time.Now())
 		return m.Tasks[0].Asked
 	}
 	if got := ask(tracker.Comment{Text: "question: which API?", Author: "agent-ui-x", Date: "2026-10-30T10:00:00Z"}); !strings.HasPrefix(got, "asked by agent-ui-x ") {

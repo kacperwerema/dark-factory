@@ -1,0 +1,15 @@
+{
+  "command": "retro list",
+  "keys": {
+    ".": "object",
+    "archive": "string",
+    "retros": "array",
+    "retros[]": "object",
+    "retros[].date": "string",
+    "retros[].file": "string",
+    "retros[].issue": "string",
+    "retros[].kind": "string",
+    "retros[].path": "string",
+    "until": "string"
+  }
+}

@@ -79,6 +79,7 @@ var checks = []Check{
 	{"critique", "the fresh critic's settings: a critique: timeout that doesn't parse, an agent with no read-only command, a critique: block no edge uses, a critique gate out of the first status", checkCritique},
 	{"hints", "validate actions whose hint: the rule never shows (commits_reference_issue, handoff_answered: rules that keep their own fix text)", checkHints},
 	{"decisions", "D-n attribute groups the decision ledger can't use: a {…} naming a decision key that doesn't parse or a scope naming no system, department or type; hard without the owner's words; paths: matching no file; at: naming no status", checkDecisions},
+	{"comment-refs", "comments on open issues citing a decision with no D-n line: D-5 when the issue's ## Decisions ends at D-4, or <other>#D-9 of a known issue without one (issue-cli comment warns at write time)", checkCommentRefs},
 	{"testids", "playtest session steps (playtest/sessions) whose selector names a data-testid internal/testids does not list, so the step fails only in Chrome", checkTestIDs},
 	{"shas", "commit refs in a done issue's ## Implementation that main does not reach (the SHA from before an amend or rebase)", checkSHAs},
 	{"goal-without-work", "goals in projects.yaml (HQ, Product, departments) and open epics with no open issue, active queue item or job behind them; a project with no goals at all, once", checkGoalWithoutWork},
@@ -89,7 +90,7 @@ var checks = []Check{
 // boardChecks read the board or the repository, not only a workflow file:
 // they run once. The other checks run on Product's file and again on each
 // department's own (workbench: is project-wide, so paths runs on Product's).
-var boardChecks = map[string]bool{"rules": true, "undated": true, "na-boxes": true, "owner-marker": true, "after-install": true, "show-footer": true, "criteria": true, "types": true, "reports": true, "department": true, "departments": true, "untracked": true, "paths": true, "contexts": true, "testids": true, "decisions": true, "shas": true, "worktrees": true, "goal-without-work": true, "roadmap-behind": true}
+var boardChecks = map[string]bool{"rules": true, "undated": true, "na-boxes": true, "owner-marker": true, "after-install": true, "show-footer": true, "criteria": true, "types": true, "reports": true, "department": true, "departments": true, "untracked": true, "paths": true, "contexts": true, "testids": true, "decisions": true, "comment-refs": true, "shas": true, "worktrees": true, "goal-without-work": true, "roadmap-behind": true}
 
 // Checks lists every check in run order.
 func Checks() []Check { return append([]Check(nil), checks...) }

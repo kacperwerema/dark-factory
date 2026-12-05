@@ -1,0 +1,10 @@
+{
+  "file": "<git common dir>/issue-cli-visibility.json",
+  "type": "privacy.VisibilityCache",
+  "keys": {
+    ".": "object",
+    "checked": "string",
+    "url": "string",
+    "visibility": "string"
+  }
+}

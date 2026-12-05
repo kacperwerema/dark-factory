@@ -317,11 +317,8 @@ func runGoal(ctx *Context, args []string) error {
 	fs := newFlagSet("goal set", ctx)
 	note := fs.String("note", "", "what the value is about")
 	date := fs.String("date", "", "the day the value is for (YYYY-MM-DD; default today)")
-	if err := parseFlagsArgs(ctx, fs, args[1:]); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args[1:], exactArgs(2, &usageError{msg: "usage: issue-cli goal set <dept>/<id> <value> [--note \"...\"] [--date YYYY-MM-DD]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 2 {
-		return &usageError{msg: "usage: issue-cli goal set <dept>/<id> <value> [--note \"...\"] [--date YYYY-MM-DD]"}
 	}
 	key, raw := fs.Arg(0), fs.Arg(1)
 	rep := goals.Resolve(ctx.Project, ctx.now())
@@ -389,11 +386,8 @@ func runGoalWrite(ctx *Context, args []string) error {
 	fs := newFlagSet("goal write", ctx)
 	date := fs.String("date", "", "the day the numbers are for (YYYY-MM-DD; default today)")
 	merge := fs.Bool("merge", false, "set only these metrics and keep the file's others with their own dates")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, minArgs(2, &usageError{msg: usage})); err != nil {
 		return err
-	}
-	if fs.NArg() < 2 {
-		return &usageError{msg: usage}
 	}
 	r, err := jobs.Find(ctx.Project, fs.Arg(0))
 	if err != nil {

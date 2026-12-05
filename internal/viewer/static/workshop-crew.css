@@ -49,10 +49,6 @@
 .wb-bot--off { --body: #fff; --lamp: #C9CFDA; --eye: 2px; opacity: .75; }
 .wb .wb-stat-box--link { text-decoration: none; color: var(--ink); }
 .wb .wb-stat-box--link:hover { box-shadow: 3px 3px 0 var(--ink); }
-.wb-room-foot a { color: inherit; }
-.wb-room-foot a.wb-foot--green { color: #136B3A; }
-.wb-room-foot a.wb-foot--amber { color: #8A5A00; }
-.wb-room-foot a.wb-foot--red { color: #B42318; }
 /* The crate store (issues_wb.go): shelves of crate cards. */
 .wb-shelf { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
 @media (max-width: 640px) { .wb-shelf { padding: 14px 16px; } }

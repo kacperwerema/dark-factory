@@ -57,22 +57,21 @@ func TestStatusPageShowsRedCI(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, body := getResp(t, ts.URL+"/p/civ/status?classic=1")
+	resp, body := getResp(t, ts.URL+"/p/civ/status")
 	if resp.StatusCode != 200 {
 		t.Fatalf("status %d:\n%s", resp.StatusCode, body)
 	}
 	for _, want := range []string{
 		`data-testid="status.ci"`,
-		`class="chip chip-red" data-testid="status.ci.state">red</span>`,
+		`class="wb-chip wb-chip--red" data-testid="status.ci.state">red</span>`,
 		`main red since def5678: make validate: TestBroken`,
 		`data-testid="status.ci.blamed"`,
-		`href="/p/civ/issue/ui/a" class="status-title">a</a>`,
+		`href="/p/civ/issue/ui/a">a</a>`,
 		`and 1 commit without an issue`,
 		`data-testid="status.ci.log"`,
 		`--- FAIL: TestBroken`,
-		`data-testid="status.waiting.ci"`,
-		`data-testid="status.waiting.count">1</span>`,
-		`data-testid="nav.tab.status.count">1</a>`,
+		`Local CI red on main`,
+		`>1<span class="wb-you-words"> waiting on you</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("status page missing %q", want)
@@ -99,13 +98,13 @@ func TestStatusPageShowsGreenCI(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	_, body := getResp(t, ts.URL+"/p/civ/status?classic=1")
-	for _, want := range []string{`class="chip chip-green" data-testid="status.ci.state">green</span>`, "main green at abc1234 (12m ago)"} {
+	_, body := getResp(t, ts.URL+"/p/civ/status")
+	for _, want := range []string{`class="wb-chip wb-chip--green" data-testid="status.ci.state">green</span>`, "main green at abc1234 (12m ago)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("status page missing %q", want)
 		}
 	}
-	if strings.Contains(body, "status.waiting.ci") || strings.Contains(body, "status.ci.log") {
+	if strings.Contains(body, "Local CI red") || strings.Contains(body, "status.ci.log") {
 		t.Error("green CI must not wait on the owner or show a log")
 	}
 	_, md := getResp(t, ts.URL+"/p/civ/status.md")
@@ -122,8 +121,8 @@ func TestNoCIBlockShowsNothing(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	_, body := getResp(t, ts.URL+"/p/civ/status?classic=1")
-	if strings.Contains(body, `data-testid="status.ci`) || strings.Contains(body, "status.waiting.ci") {
+	_, body := getResp(t, ts.URL+"/p/civ/status")
+	if strings.Contains(body, `data-testid="status.ci`) || strings.Contains(body, "Local CI red") {
 		t.Error("no ci: block, but the Status page shows CI")
 	}
 	_, md := getResp(t, ts.URL+"/p/civ/status.md")
@@ -131,7 +130,7 @@ func TestNoCIBlockShowsNothing(t *testing.T) {
 		t.Errorf("status.md shows CI:\n%s", md)
 	}
 	issues, _ := tracker.LoadIssues(proj.IssueDir)
-	ctx := newMarkerCtx(&proj, "/p/civ", issues, time.Now())
+	ctx := newMarkerCtxFor(&proj, "/p/civ", issues, issues, time.Now())
 	for _, issue := range issues {
 		if m := ciMarkers(ctx, issue); m != nil {
 			t.Errorf("%s got a CI marker without a ci: block", issue.Slug)
@@ -144,7 +143,7 @@ func TestCIRedMarker(t *testing.T) {
 	st.Blamed = []string{"ui/a", "ui/b"}
 	proj, _ := ciViewProject(t, ciBlockOn, st)
 	issues, _ := tracker.LoadIssues(proj.IssueDir)
-	ctx := newMarkerCtx(&proj, "/p/civ", issues, time.Now())
+	ctx := newMarkerCtxFor(&proj, "/p/civ", issues, issues, time.Now())
 	for _, issue := range issues {
 		var got []Marker
 		if issue.Status == "done" {
@@ -161,7 +160,7 @@ func TestCIRedMarker(t *testing.T) {
 	if err := ci.WriteState(ciRootFor(&proj), &ci.State{Branch: "main", State: ci.Green}); err != nil {
 		t.Fatal(err)
 	}
-	ctx = newMarkerCtx(&proj, "/p/civ", issues, time.Now())
+	ctx = newMarkerCtxFor(&proj, "/p/civ", issues, issues, time.Now())
 	for _, issue := range issues {
 		if m := ciMarkers(ctx, issue); m != nil {
 			t.Errorf("%s still marked after green", issue.Slug)
@@ -198,7 +197,7 @@ func TestStatusPageShowsLastRuns(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	_, body := getResp(t, ts.URL+"/p/civ/status?classic=1")
+	_, body := getResp(t, ts.URL+"/p/civ/status")
 	if !strings.Contains(body, `data-testid="status.ci.runs"`) {
 		t.Fatal("no last-runs row")
 	}
@@ -218,8 +217,8 @@ func TestStatusPageShowsLastRuns(t *testing.T) {
 		t.Error("boxes are not oldest first")
 	}
 	for _, want := range []string{
-		`class="ci-run ci-run-red" role="listitem" data-testid="status.ci.run.bbbbbbb" data-state="red" title="bbbbbbb · red · 49m ago · took 1m0s · make validate: TestBroken"`,
-		`class="ci-run ci-run-running" role="listitem" data-testid="status.ci.run.eeeeeee" data-state="running" title="eeeeeee · running for 2m"`,
+		`class="wb-ci-run wb-ci-run--red" role="listitem" data-testid="status.ci.run.bbbbbbb" data-state="red" title="bbbbbbb · red · 49m ago · took 1m0s · make validate: TestBroken"`,
+		`class="wb-ci-run wb-ci-run--running" role="listitem" data-testid="status.ci.run.eeeeeee" data-state="running" title="eeeeeee · running for 2m"`,
 		"fix the build",
 	} {
 		if !strings.Contains(body, want) {
@@ -257,7 +256,7 @@ func TestStatusCardLinksTheLastRedLog(t *testing.T) {
 	defer ts.Close()
 
 	url := "/p/civ/ci/log/" + name
-	for _, page := range []string{"/p/civ/status?classic=1", "/p/civ/status"} {
+	for _, page := range []string{"/p/civ/status"} {
 		_, body := getResp(t, ts.URL+page)
 		for _, want := range []string{
 			`data-testid="status.ci.lastred"`,

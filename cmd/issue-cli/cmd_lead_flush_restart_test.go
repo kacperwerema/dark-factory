@@ -200,8 +200,10 @@ func TestLeadFlushCloseRestartsTheLeadOnARealTmuxServer(t *testing.T) {
 mv "$REC/claude.args.tmp" "$REC/claude.args"
 exec sleep 600
 `)
-	// The old tick: a shell whose command line is a lead tick --watch.
-	standin.Write(t, filepath.Join(bin, "issue-cli"), "sleep 600\n")
+	// The old tick: a shell whose command line is a lead tick --watch. It
+	// blocks in a builtin on the pipe the test holds: a child (sleep 600)
+	// would outlive the SIGTERM the close sends the shell.
+	standin.Write(t, filepath.Join(bin, "issue-cli"), "read -r line\n")
 
 	root, err := filepath.EvalSymlinks(proj.WorkDir)
 	if err != nil {
@@ -213,7 +215,14 @@ exec sleep 600
 	if out, err := exec.Command("tmux", "new-session", "-d", "-s", lead, "sleep 600").CombinedOutput(); err != nil {
 		t.Fatalf("old lead: %v %s", err, out)
 	}
+	// Its output is a pipe, not a file, so Wait returns only when every
+	// process it started has closed it too: one it leaves behind fails the test.
+	oldTickOut := &strings.Builder{}
 	oldTick := exec.Command(filepath.Join(bin, "issue-cli"), "--project", proj.Slug, "lead", "tick", "--watch", "--exit-on-news")
+	oldTick.Stdout = oldTickOut
+	if _, err := oldTick.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
 	if err := oldTick.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +256,7 @@ exec sleep 600
 	select {
 	case <-exited:
 	case <-time.After(30 * time.Second):
-		t.Fatalf("the old tick still runs:\n%s", out)
+		t.Fatalf("the old tick, or a process it started, still runs:\n%s", out)
 	}
 	assertContains(t, out, "✓ Closed "+lead)
 	assertContains(t, out, "Spawned CEO "+lead)

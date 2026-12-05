@@ -201,8 +201,9 @@ func waitFor(timeout time.Duration, cond func() bool) bool {
 // agent, a department from a template and the CEO. Each step is one a
 // friend's fresh fork broke on, or could.
 func TestNewcomerWalkthrough(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
-		t.Skip("builds both binaries")
+		t.Skip("-short: builds both binaries")
 	}
 	if runtime.GOOS == "windows" {
 		t.Skip("Linux and macOS only")
@@ -250,7 +251,7 @@ func TestNewcomerWalkthrough(t *testing.T) {
 		// bare Kill left that clean running to write clean.json under
 		// home/ after t.TempDir's cleanup had removed it (TempDir left in
 		// TMPDIR under make validate's load).
-		procs.StopTree(viewer.Process.Pid, 10*time.Second)
+		procs.StopTree(viewer.Process.Pid, 30*time.Second)
 		_ = viewer.Process.Kill()
 		_, _ = viewer.Process.Wait()
 		if t.Failed() {

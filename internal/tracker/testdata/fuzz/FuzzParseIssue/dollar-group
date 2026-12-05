@@ -1,0 +1,5 @@
+go test fuzz v1
+string("A $1 title")
+string("agent-$0")
+string("label $&")
+string("note $2")

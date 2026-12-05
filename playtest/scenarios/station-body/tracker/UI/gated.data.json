@@ -1,0 +1,8 @@
+{
+  "next_id": 4,
+  "entries": [
+    {"id": 1, "description": "Refunds over 20 EUR wait two days", "status": "open", "tier": "critical", "comment": "see github.com/o/r/pull/7"},
+    {"id": 2, "description": "The mail has no order number", "status": "resolved", "tier": "nice", "comment": ""},
+    {"id": 3, "description": "Partial refunds round down", "status": "open", "tier": "nice", "comment": ""}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "command": "project init <dir>",
+  "keys": {
+    ".": "object",
+    "config": "object",
+    "config.entry": "string",
+    "config.state": "string",
+    "dir": "string",
+    "dry_run": "bool",
+    "files": "array",
+    "files[]": "object",
+    "files[].kind": "string",
+    "files[].path": "string",
+    "files[].state": "string",
+    "git_repo": "bool",
+    "name": "string",
+    "next": "array",
+    "next[]": "string",
+    "slug": "string",
+    "template": "string"
+  }
+}

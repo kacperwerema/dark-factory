@@ -82,7 +82,7 @@ func TestQueueLine_InWhoami(t *testing.T) {
 	if err := runLeadWhoami(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	assertContains(t, stdout.String(), "Queue: 1 active, next high. At each check-in: issue-cli --project proj lead tick (it runs queue next --start)")
+	assertContains(t, stdout.String(), "Queue: 1 open, next high. At each check-in: issue-cli --project proj lead tick (it runs queue next --start)")
 }
 
 // queueShipRepo is a repo on main with work/<slug> one commit ahead.
@@ -341,5 +341,69 @@ func TestQueueMergedBlockerNeedsWorkOfItsOwn(t *testing.T) {
 
 	if _, err := runQ(t, proj, "add", "low", "--merged"); exitOf(err) != 2 {
 		t.Fatalf("--merged without --blocked-on: %v", err)
+	}
+}
+
+// With no dispatch base recorded (a dispatch that didn't cut the
+// worktree), main's head when the branch was cut must not
+// clear a --merged blocker: neither the branch_head the first transition
+// recorded nor work/<slug> still at main. The branch's reflog names where
+// it was cut; once a commit of its own is on main the blocker clears.
+func TestQueueMergedBlockerUnknownBase(t *testing.T) {
+	proj, root, base, _ := queueMergedProject(t)
+	queueGit(t, root, "branch", "-D", "work/base")
+	queueGit(t, root, "branch", "work/base", "main")
+	issue := loadLeadIssue(t, proj, "base")
+	if err := tracker.AppendTransitionStat(issue.FilePath, tracker.TransitionStat{From: "idea", To: "in progress", TS: time.Now(), BranchHead: base}); err != nil {
+		t.Fatal(err)
+	}
+	started := stubStart(t)
+	mustQ(t, proj, "add", "high", "--quote", queueWords, "--blocked-on", "base", "--merged")
+	out := mustQ(t, proj, "list")
+	assertContains(t, out, "1. [ ] high · waits for base on main")
+	if _, err := runQ(t, proj, "next", "--start"); err == nil || len(*started) != 0 {
+		t.Fatalf("blocker with no work of its own started %v: %v", *started, err)
+	}
+
+	queueGit(t, root, "checkout", "-q", "work/base")
+	os.WriteFile(filepath.Join(root, "c.txt"), []byte("c"), 0o644)
+	queueGit(t, root, "add", "c.txt")
+	queueGit(t, root, "commit", "-q", "-m", "feat: the work")
+	tip := queueGit(t, root, "rev-parse", "HEAD")
+	queueGit(t, root, "checkout", "-q", "main")
+	out = mustQ(t, proj, "list")
+	assertContains(t, out, "1. [ ] high · waits for base on main")
+	queueGit(t, root, "merge", "-q", "--ff-only", "work/base")
+	out = mustQ(t, proj, "list")
+	assertContains(t, out, "1. [ ] high · cleared: base on main at "+tip[:7])
+}
+
+// Without a reflog to say where the branch was cut and no dispatch base, a
+// head on main can't be told from the cut: the blocker holds until done.
+func TestQueueMergedBlockerNoBaseHoldsUntilDone(t *testing.T) {
+	proj, root, _, _ := queueMergedProject(t)
+	queueGit(t, root, "merge", "-q", "--ff-only", "work/base")
+	queueGit(t, root, "reflog", "expire", "--expire=all", "--all")
+	os.Remove(filepath.Join(root, ".git", "logs", "refs", "heads", "work", "base"))
+	mustQ(t, proj, "add", "high", "--quote", queueWords, "--blocked-on", "base", "--merged")
+	out := mustQ(t, proj, "list")
+	assertContains(t, out, "1. [ ] high · waits for base on main")
+}
+
+// A blocker whose branch: field is the main branch has no branch of its
+// own: --merged can't tell when its work is finished, so it is refused.
+func TestQueueMergedRefusesBlockerOnMain(t *testing.T) {
+	proj, _, _, _ := queueMergedProject(t)
+	issue := loadLeadIssue(t, proj, "base")
+	data, _ := os.ReadFile(issue.FilePath)
+	os.WriteFile(issue.FilePath, []byte(strings.Replace(string(data), "title:", "branch: main\ntitle:", 1)), 0o644)
+	out, err := runQ(t, proj, "add", "high", "--quote", queueWords, "--blocked-on", "base", "--merged")
+	if exitOf(err) != 2 {
+		t.Fatalf("--merged on a blocker on main: %v\n%s", err, out)
+	}
+	mustQ(t, proj, "add", "high", "--quote", queueWords)
+	_, err = runQ(t, proj, "block", "1", "--on", "base", "--merged")
+	if exitOf(err) != 2 || !strings.Contains(err.Error(), "without --merged") {
+		t.Fatalf("block --merged on a blocker on main: %v", err)
 	}
 }

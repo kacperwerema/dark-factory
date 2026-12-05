@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kacperwerema/dark-factory/internal/brandprofile"
 )
 
 // LeadScopeDepartmentPrefix starts a department lead's scope:
@@ -111,7 +113,9 @@ func RolePrompt(p *Project, dept string) (text, path string, err error) {
 // DepartmentPromptSection is the "## Your department" part of a worker's
 // briefing for an issue in a department; "" for Product's issues. It
 // carries the department's mission, workflow file, role prompt and the
-// goals and shelf commands.
+// goals and shelf commands, and the project's brand profile
+// (departments/brand.yaml, internal/brandprofile), or the line saying it is
+// missing or broken.
 func DepartmentPromptSection(proj *Project, issue *Issue) string {
 	if proj == nil || issue == nil {
 		return ""
@@ -149,6 +153,9 @@ func DepartmentPromptSection(proj *Project, issue *Issue) string {
 			path = rel
 		}
 		fmt.Fprintf(&b, "\n### Role (%s)\n\n%s\n", path, text)
+	}
+	if root := proj.Root(); root != "" {
+		b.WriteString(brandprofile.Section(root, key))
 	}
 	return b.String()
 }

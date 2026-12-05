@@ -495,14 +495,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, proj *trac
 	case q.Get("error") != "":
 		page.Flash, page.FlashErr = q.Get("error"), true
 	}
-	if q.Get("classic") == "" {
-		s.handleHealthWb(w, r, proj, prefix, page)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "health.html", page); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	s.handleHealthWb(w, r, proj, prefix, page)
 }
 
 // healthRecID reads health/recommendation/<id>/<action>.
@@ -514,14 +507,9 @@ func healthRecID(rest string) string {
 	return parts[2]
 }
 
-// healthRedirect goes back to the Health page with the outcome; a form from
-// the classic page (classic=1) comes back to the classic page.
+// healthRedirect goes back to the Health page with the outcome.
 func healthRedirect(w http.ResponseWriter, r *http.Request, prefix, key, value string) {
-	q := key + "=" + url.QueryEscape(value)
-	if r.FormValue("classic") == "1" {
-		q = "classic=1&" + q
-	}
-	http.Redirect(w, r, prefix+"/health?"+q+"#review", http.StatusSeeOther)
+	http.Redirect(w, r, prefix+"/health?"+key+"="+url.QueryEscape(value)+"#review", http.StatusSeeOther)
 }
 
 // handleHealthFile files a recommendation: the owner's click is the approval.

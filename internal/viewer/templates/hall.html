@@ -11,6 +11,7 @@
         <span class="wb-sub">stations = statuses from <span class="wb-mono-inline">{{.File}}</span> · one worker carries one issue</span>
     </div>
     {{with .Switch}}{{template "wb/hall-switch" .}}{{end}}
+    {{with .WorkflowError}}<div class="wb-hall-error" role="alert" data-testid="hall.error">{{.}}</div>{{else}}
     <div class="wb-hall" data-testid="hall.line">
         <div class="wb-hall-row">{{range .Top}}{{template "wb/hall-stop" .}}{{end}}</div>
         <div class="wb-belt-row wb-belt-row--right" aria-hidden="true"></div>
@@ -22,7 +23,7 @@
             {{if or (not .Dept) .Parking.URL}}{{template "wb/parking" .Parking}}{{end}}
         </div>
     </div>
-    {{with .Types}}{{template "wb/hall-types" .}}{{end}}
+    {{with $.Types}}{{template "wb/hall-types" .}}{{end}}{{end}}
     <div class="wb-legend">
         <span><b>Crate</b> = an issue</span>
         <span>· <b class="wb-you-text">stamp</b> = a gate, only you</span>

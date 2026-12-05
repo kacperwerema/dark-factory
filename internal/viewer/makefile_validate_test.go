@@ -36,7 +36,7 @@ func TestMakeValidateEndsWithOnePassOrFailLine(t *testing.T) {
 		t.Helper()
 		// The cover profiles go in the test's folder, not TMPDIR, which
 		// the guard holds to empty (internal/tmuxguard).
-		cmd := exec.Command("make", "validate", "VALIDATE_STEPS="+steps, "CLI_COVER_PROFILE="+filepath.Join(root, "cover.out"))
+		cmd := exec.Command("make", "validate", "VALIDATE_OUTPUT=full", "VALIDATE_STEPS="+steps, "CLI_COVER_PROFILE="+filepath.Join(root, "cover.out"))
 		cmd.Dir = root
 		var out strings.Builder
 		both := &lockedBuilder{}
@@ -113,6 +113,35 @@ func TestMakeValidateEndsWithOnePassOrFailLine(t *testing.T) {
 		}
 		if got, want := lastLine(out), "validate: FAIL (no steps ran)"; got != want {
 			t.Errorf("VALIDATE_STEPS=%q: last line %q, want %q:\n%s", steps, got, want, both)
+		}
+	}
+}
+
+// No step gets make's stdout on a second descriptor: a process a test leaves
+// running would hold it open, its own output on /dev/null or not, and ship
+// would wait on it after the verdict.
+func TestValidateStepsDontInheritItsStdoutOnFd3(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make not installed")
+	}
+	makefile, err := os.ReadFile(repoPath("Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := "\nstub-fd3:\n\t@if { true >&3; } 2>/dev/null; then echo fd3 open; else echo fd3 closed; fi\n"
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), append(makefile, stub...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, log := range []string{"", filepath.Join(root, "validate.log")} {
+		cmd := exec.Command("make", "validate", "VALIDATE_OUTPUT=full", "VALIDATE_STEPS=stub-fd3", "VALIDATE_LOG="+log, "CLI_COVER_PROFILE="+filepath.Join(root, "cover.out"))
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("VALIDATE_LOG=%q: %v\n%s", log, err, out)
+		}
+		if !strings.Contains(string(out), "fd3 closed") {
+			t.Errorf("VALIDATE_LOG=%q: the step has make's stdout on fd 3:\n%s", log, out)
 		}
 	}
 }
@@ -197,7 +226,7 @@ func TestValidateRunsItsCheapStepsFirst(t *testing.T) {
 			env = append(env, kv)
 		}
 	}
-	cmd := exec.Command("make", "validate", "VALIDATE_STEPS=stub-red stub-slow guard-check test stub-after", "GUARD_COVER_PROFILE="+filepath.Join(marks, "guard.out"), "CLI_COVER_PROFILE="+filepath.Join(marks, "cover.out"))
+	cmd := exec.Command("make", "validate", "VALIDATE_OUTPUT=full", "VALIDATE_STEPS=stub-red stub-slow guard-check test stub-after", "GUARD_COVER_PROFILE="+filepath.Join(marks, "guard.out"), "CLI_COVER_PROFILE="+filepath.Join(marks, "cover.out"))
 	cmd.Dir = root
 	cmd.Env = env
 	stdout, err := cmd.StdoutPipe()
@@ -340,6 +369,7 @@ func nameSet(listed map[string]bool) map[string]bool {
 // file (the briefing's shell note) isn't written twice; VALIDATE_LOG= turns
 // it off; the main checkout has none. The verdict and exit code don't change.
 func TestValidateWritesItsLogIntoTheWorktreesGitDir(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"make", "git"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " not installed")
@@ -391,7 +421,7 @@ func TestValidateWritesItsLogIntoTheWorktreesGitDir(t *testing.T) {
 	}
 	run := func(dir string, stdout io.Writer, args ...string) (combined string, err error) {
 		t.Helper()
-		cmd := exec.Command("make", append([]string{"validate", "CLI_COVER_PROFILE=" + filepath.Join(base, "cover.out")}, args...)...)
+		cmd := exec.Command("make", append([]string{"validate", "VALIDATE_OUTPUT=full", "CLI_COVER_PROFILE=" + filepath.Join(base, "cover.out")}, args...)...)
 		cmd.Dir, cmd.Env = dir, env
 		both := &lockedBuilder{}
 		if stdout == nil {
@@ -490,6 +520,126 @@ func TestValidateWritesItsLogIntoTheWorktreesGitDir(t *testing.T) {
 	}
 }
 
+// A green run of the whole step list on a clean tree leaves one line for its
+// commit in the worktree's git dir, which issue-cli ship reads. Nothing else does.
+func TestValidateRecordsItsPassPerCommit(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"make", "git"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not installed")
+		}
+	}
+	src, err := os.ReadFile(repoPath("Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := regexp.MustCompile(`(?m)^VALIDATE_STEPS \?= .*$`)
+	if !steps.Match(src) {
+		t.Fatal("no VALIDATE_STEPS default in the Makefile")
+	}
+	// The default list is the stub, so a plain make validate is the full run.
+	makefile := steps.ReplaceAllString(string(src), "VALIDATE_STEPS ?= stub") +
+		"\nstub:\n\t@sh ./stub.sh\n\nstub-ok:\n\t@echo ok\n"
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, wt := filepath.Join(base, "main"), filepath.Join(base, "wt")
+	env := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
+	for _, kv := range os.Environ() {
+		// An outer make validate hands its variables down in MAKEFLAGS.
+		switch k, _, _ := strings.Cut(kv, "="); k {
+		case "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "VALIDATE_STEPS", "VALIDATE_LOG", "GIT_DIR", "GIT_WORK_TREE":
+		default:
+			env = append(env, kv)
+		}
+	}
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(wt, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(main, "init", "-q", "-b", "main")
+	git(main, "commit", "-q", "--allow-empty", "-m", "init")
+	git(main, "worktree", "add", "-q", "-b", "one", wt)
+	write("Makefile", makefile)
+	write("stub.sh", "echo stub ran\n")
+	git(wt, "add", "-A")
+	git(wt, "commit", "-q", "-m", "makefile")
+	rec := git(wt, "rev-parse", "--path-format=absolute", "--git-path", "ship/validated")
+	// validate runs make validate and returns what it recorded.
+	validate := func(wantGreen bool, args ...string) string {
+		t.Helper()
+		_ = os.Remove(rec)
+		cmd := exec.Command("make", append([]string{"validate"}, args...)...)
+		cmd.Dir, cmd.Env = wt, env
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != wantGreen {
+			t.Fatalf("make validate %v: %v\n%s", args, err, out)
+		}
+		b, _ := os.ReadFile(rec)
+		return string(b)
+	}
+	line := func(sha string) *regexp.Regexp {
+		return regexp.MustCompile(`^` + sha + ` \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \d+s\n$`)
+	}
+
+	head := git(wt, "rev-parse", "HEAD")
+	if got := validate(true); !line(head).MatchString(got) {
+		t.Errorf("a green run on a clean tree recorded %q, want one line for %s", got, head)
+	}
+	if got := validate(true, "VALIDATE_LOG="+filepath.Join(base, "v.log")); !line(head).MatchString(got) {
+		t.Errorf("VALIDATE_LOG is not a reason to record nothing: %q", got)
+	}
+	if st := git(wt, "status", "--porcelain", "--ignored"); st != "" {
+		t.Errorf("the record must stay out of the work tree:\n%s", st)
+	}
+	for _, args := range [][]string{{"VALIDATE_STEPS=stub-ok"}, {"TEST_CACHE=1"}} {
+		if got := validate(true, args...); got != "" {
+			t.Errorf("make validate %v recorded %q", args, got)
+		}
+	}
+	write("new.txt", "n\n")
+	if got := validate(true); got != "" {
+		t.Errorf("an untracked file: recorded %q", got)
+	}
+	_ = os.Remove(filepath.Join(wt, "new.txt"))
+	write("stub.sh", "echo stub ran; echo edited\n")
+	if got := validate(true); got != "" {
+		t.Errorf("an edited file: recorded %q", got)
+	}
+	// These scripts are committed, so the tree is clean when the run starts.
+	for _, c := range []struct {
+		name, script string
+		green        bool
+	}{
+		{"a red run", "exit 3\n", false},
+		{"HEAD moved during the run", "git commit -q --allow-empty -m moved\n", true},
+		{"a file left by the run", "echo left > left.txt\n", true},
+	} {
+		write("stub.sh", c.script)
+		git(wt, "add", "stub.sh")
+		git(wt, "commit", "-q", "-m", c.name)
+		if got := validate(c.green); got != "" {
+			t.Errorf("%s: recorded %q", c.name, got)
+		}
+	}
+}
+
 // lockedBuilder takes stdout and stderr, which exec copies in two
 // goroutines, in the order they come.
 type lockedBuilder struct {
@@ -510,6 +660,7 @@ func (l *lockedBuilder) Write(p []byte) (int, error) {
 // The floor line and the red on a low or missing profile stay, and
 // cover-cli alone still runs the tests itself.
 func TestValidateCoverageFloorReadsTheTestRun(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("make"); err != nil {
 		t.Skip("make not installed")
 	}
@@ -543,7 +694,7 @@ func TestValidateCoverageFloorReadsTheTestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for steps, want := range map[string]string{"test stub-from": "from-test=1.", "stub-from": "from-test=."} {
-		cmd := exec.Command("make", "validate", "VALIDATE_STEPS="+steps, "CLI_COVER_PROFILE="+filepath.Join(root, "cover.out"))
+		cmd := exec.Command("make", "validate", "VALIDATE_OUTPUT=full", "VALIDATE_STEPS="+steps, "CLI_COVER_PROFILE="+filepath.Join(root, "cover.out"))
 		cmd.Dir = root
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
@@ -621,7 +772,7 @@ func TestValidateHandsARedSuitesOutputToTheMainFixHint(t *testing.T) {
 		}
 	}
 	run := func(extra ...string) (string, error) {
-		args := append([]string{"validate", "VALIDATE_STEPS=stub-ok test", "VALIDATE_LOG=", "MAIN_FIX_HINT=" + hint, "CLI_COVER_PROFILE=" + filepath.Join(root, "cover.out"), "GUARD_COVER_PROFILE=" + filepath.Join(root, "guard.out")}, extra...)
+		args := append([]string{"validate", "VALIDATE_STEPS=stub-ok test", "VALIDATE_LOG=", "VALIDATE_FULL_LOG=" + filepath.Join(root, "full.log"), "MAIN_FIX_HINT=" + hint, "CLI_COVER_PROFILE=" + filepath.Join(root, "cover.out"), "GUARD_COVER_PROFILE=" + filepath.Join(root, "guard.out")}, extra...)
 		cmd := exec.Command("make", args...)
 		cmd.Dir = root
 		cmd.Env = env
@@ -649,5 +800,118 @@ func TestValidateHandsARedSuitesOutputToTheMainFixHint(t *testing.T) {
 	}
 	if !strings.HasSuffix(strings.TrimRight(got, "\n"), "validate: PASS") {
 		t.Errorf("a green suite: want validate: PASS last:\n%s", got)
+	}
+}
+
+// Short output, the default outside CI: stdout keeps the verdict and the red
+// lines, and the whole run goes to the full log it names. A PASS is three
+// lines; a FAIL adds each red step's first lines that aren't noise, capped,
+// and the full log's path, the verdict still last. CI set means full output.
+func TestValidateShortOutputKeepsTheVerdictAndTheRedLines(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make not installed")
+	}
+	makefile, err := os.ReadFile(repoPath("Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stubs := "\nstub-ok:\n\t@echo ok ran; echo ok to stderr >&2\n" +
+		"\nstub-red:\n\t@printf 'ok  \\tgithub.com/x/quiet\\t0.1s\\n'; i=1; while [ $$i -le 40 ]; do echo \"red line $$i\"; i=$$((i+1)); done; exit 3\n" +
+		"\ntest:\n\t@printf 'ok  \\tgithub.com/x/a\\t0.1s\\nlog from a passing package\\n--- FAIL: TestB (0.00s)\\n    b_test.go:3: boom\\nFAIL\\nFAIL\\tgithub.com/x/b\\t0.2s\\n'; exit 1\n"
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), append(makefile, stubs...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(root, "tmp")
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		switch {
+		case key == "MAKEFLAGS", key == "MFLAGS", key == "MAKELEVEL", key == "CI", key == "TMPDIR", strings.HasPrefix(key, "VALIDATE_"):
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "TMPDIR="+tmp)
+	run := func(extraEnv []string, args ...string) (stdout string, err error) {
+		t.Helper()
+		cmd := exec.Command("make", append([]string{"validate", "VALIDATE_LOG=", "MAIN_FIX_HINT=true", "CLI_COVER_PROFILE=" + filepath.Join(root, "cover.out"), "GUARD_COVER_PROFILE=" + filepath.Join(root, "guard.out")}, args...)...)
+		cmd.Dir, cmd.Env = root, append(append([]string{}, env...), extraEnv...)
+		var out strings.Builder
+		cmd.Stdout = &out
+		cmd.Stderr = io.Discard
+		err = cmd.Run()
+		return out.String(), err
+	}
+	read := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		return string(b)
+	}
+	lines := func(s string) []string { return strings.Split(strings.TrimRight(s, "\n"), "\n") }
+	full := filepath.Join(root, "full.log")
+
+	// PASS: three lines, the whole run in the full log.
+	out, err := run(nil, "VALIDATE_STEPS=stub-ok", "VALIDATE_FULL_LOG="+full)
+	if err != nil {
+		t.Fatalf("green run: %v\n%s", err, out)
+	}
+	got := lines(out)
+	if len(got) != 3 || got[0] != "validate: full log "+full || !regexp.MustCompile(`^validate: total \d+s$`).MatchString(got[1]) || got[2] != "validate: PASS" {
+		t.Errorf("a PASS: want the full log, the total and the verdict, nothing else:\n%s", out)
+	}
+	if log := read(full); !strings.Contains(log, "ok ran") || !strings.Contains(log, "ok to stderr") || !regexp.MustCompile(`(?m)^validate: stub-ok \d+s$`).MatchString(log) {
+		t.Errorf("the full log must hold the whole run, stderr and step times too:\n%s", log)
+	}
+
+	// No VALIDATE_FULL_LOG outside a worktree: a new file under TMPDIR, kept.
+	out, err = run(nil, "VALIDATE_STEPS=stub-ok")
+	if err != nil {
+		t.Fatalf("green run: %v\n%s", err, out)
+	}
+	if path, ok := strings.CutPrefix(lines(out)[0], "validate: full log "); !ok || filepath.Dir(path) != tmp || !strings.Contains(read(path), "ok ran") {
+		t.Errorf("want a kept full log under TMPDIR named first:\n%s", out)
+	}
+
+	// FAIL: a red cheap step and a red suite.
+	out, err = run(nil, "VALIDATE_STEPS=stub-ok stub-red test", "VALIDATE_FULL_LOG="+full)
+	if err == nil {
+		t.Fatalf("a red run exited 0:\n%s", out)
+	}
+	got = lines(out)
+	if last := got[len(got)-1]; last != "validate: FAIL (stub-red, test)" {
+		t.Errorf("last line %q, want the verdict:\n%s", last, out)
+	}
+	for _, want := range []string{
+		"validate: red so far: ",
+		"validate: stub-red red, its first lines (all of it: " + full + "):\n  red line 1\n",
+		"  red line 20\nvalidate: test red, its first lines (all of it: " + full + "):\n  --- FAIL: TestB (0.00s)\n      b_test.go:3: boom\n  FAIL\n  FAIL\tgithub.com/x/b\t0.2s\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	for _, noise := range []string{"red line 21", "log from a passing package", "ok ran", "ok  \t", "[stub-ok]", "validate: stub-ok "} {
+		if strings.Contains(out, noise) {
+			t.Errorf("stdout must not hold %q (the full log does):\n%s", noise, out)
+		}
+	}
+	if log := read(full); !strings.Contains(log, "[stub-red] red line 40") || !strings.Contains(log, "ok  \tgithub.com/x/a") {
+		t.Errorf("the full log must hold every step's whole output:\n%s", log)
+	}
+
+	// CI set (local CI's runner, GitHub Actions): the whole output on stdout.
+	out, err = run([]string{"CI=true"}, "VALIDATE_STEPS=stub-ok", "VALIDATE_FULL_LOG="+full)
+	if err != nil || !strings.Contains(out, "ok ran") || strings.Contains(out, "validate: full log") || !strings.HasSuffix(strings.TrimRight(out, "\n"), "validate: PASS") {
+		t.Errorf("CI=true: want the whole output and no full log line (%v):\n%s", err, out)
 	}
 }

@@ -173,3 +173,41 @@ func TestInDesignAddsNoStarterCriteriaToAFullSection(t *testing.T) {
 		t.Fatalf("criteria section duplicated:\n%s", got)
 	}
 }
+
+// A criterion whose proof still passes stays ticked: uncheck says so, with
+// the prove --clear to run, and its Progress line is the final state. The
+// other ids in the call untick as usual.
+func TestUncheckLeavesAProvenCriterionTicked(t *testing.T) {
+	asOwner(t)
+	proj, issuePath, _ := makeProofFixture(t, "2026-10-23")
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample", "AC1", "--value", "690 vs 380"}); err != nil {
+		t.Fatalf("prove: %v", err)
+	}
+	// AC2 ticked by hand, with no proof (check refuses a criterion here).
+	body := strings.Replace(readFile(t, issuePath), "- [ ] The card glows", "- [x] The card glows", 1)
+	if err := os.WriteFile(issuePath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if err := runUncheck(ctx, []string{"cli/sample", "AC1", "AC2"}); err != nil {
+		t.Fatalf("uncheck: %v", err)
+	}
+	out := stdout.String()
+	assertContains(t, out, "✓ Unchecked: AC2 ")
+	assertContains(t, out, "  Still ticked: AC1 [Acceptance Criteria #1] The count shows on the card (its proof still passes, and the next transition would tick it again)\n    to open it: issue-cli --project test prove cli/sample AC1 --clear, then uncheck it\n")
+	assertContains(t, out, "  Progress: 1/2\n")
+	assertNotContains(t, out, "✓ Unchecked: AC1")
+	assertContains(t, readFile(t, issuePath), "- [x] The count shows on the card\n- [ ] The card glows (visual)\n")
+
+	// Its proof dropped, it unticks.
+	if err := runProve(ctx, []string{"cli/sample", "AC1", "--clear"}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	stdout.Reset()
+	if err := runUncheck(ctx, []string{"cli/sample", "AC1"}); err != nil {
+		t.Fatalf("uncheck after clear: %v", err)
+	}
+	assertContains(t, stdout.String(), "✓ Unchecked: AC1 ")
+	assertContains(t, stdout.String(), "  Progress: 0/2\n")
+}

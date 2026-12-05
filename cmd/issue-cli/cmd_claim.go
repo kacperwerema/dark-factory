@@ -19,7 +19,7 @@ func init() {
 }
 
 func runClaim(ctx *Context, args []string) error {
-	slug, rest, err := requireSlug(args, "claim")
+	slug, rest, err := issueSlug(ctx, args, "claim")
 	if err != nil {
 		return err
 	}

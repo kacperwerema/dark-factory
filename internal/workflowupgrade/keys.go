@@ -14,21 +14,22 @@ import (
 // reason. Everything else a project can set must be detected by an entry's
 // probe or taught by an entry's snippet, so `workflow upgrade` can offer it.
 var NonFeatureKeys = map[string]string{
-	"template":                   "the template stamp itself",
-	"features":                   "the feature record itself",
-	"worktree_sparse_exclude":    "tunes worktree (default issues/); not something to adopt on its own",
-	"leads.epic":                 "obsolete and ignored; lint warns when set",
-	"leads.green_branch_minutes": "how long the lead tick lets a shipping branch wait unmerged before its merge: line; a tuning knob with a default (30)",
-	"leads.idle_minutes":         "how long the lead tick lets a project start nothing while it has room before its idle: line; a tuning knob with a default (60)",
-	"ci.branch":                  "local CI's integration branch; the default (main/master) fits every project so far",
-	"ci.nice":                    "local CI's process priority; a tuning knob, not a feature",
-	"health.off":                 "turns snapshots off; the opposite of adopting a feature",
-	"health.timeout":             "per-family time limit; a tuning knob",
-	"health.exclude":             "codebase-count exclusions; a tuning knob",
-	"health.big_file_lines":      "a tuning knob for big files",
-	"health.long_func_lines":     "a tuning knob for long functions",
-	"health.score":               "per-component score overrides; a tuning knob",
-	"decisions":                  "the decisions-in-force block's cap (brief_cap), a tuning knob with a default; the decision-ledger entry (factory/decisions-cited-in-design-…) may cover it",
+	"template":                    "the template stamp itself",
+	"features":                    "the feature record itself",
+	"worktree_sparse_exclude":     "tunes worktree (default issues/); not something to adopt on its own",
+	"leads.epic":                  "obsolete and ignored; lint warns when set",
+	"leads.green_branch_minutes":  "how long the lead tick lets a shipping branch wait unmerged before its merge: line; a tuning knob with a default (30)",
+	"leads.rotate_context_tokens": "the lead context above which the lead tick says rotate; a tuning knob with a default (150000)",
+	"leads.idle_minutes":          "how long the lead tick lets a project start nothing while it has room before its idle: line; a tuning knob with a default (60)",
+	"ci.branch":                   "local CI's integration branch; the default (main/master) fits every project so far",
+	"ci.nice":                     "local CI's process priority; a tuning knob, not a feature",
+	"health.off":                  "turns snapshots off; the opposite of adopting a feature",
+	"health.timeout":              "per-family time limit; a tuning knob",
+	"health.exclude":              "codebase-count exclusions; a tuning knob",
+	"health.big_file_lines":       "a tuning knob for big files",
+	"health.long_func_lines":      "a tuning knob for long functions",
+	"health.score":                "per-component score overrides; a tuning knob",
+	"decisions":                   "the decisions-in-force block's cap (brief_cap), a tuning knob with a default; the decision-ledger entry (factory/decisions-cited-in-design-…) may cover it",
 }
 
 // KeysFile is where NonFeatureKeys lives, for the fix a problem names.
@@ -237,20 +238,44 @@ func PlannedEntries(entries []Entry, files []string) []PlannedEntry {
 			if Exempt(f) {
 				continue
 			}
-			for _, s := range e.Sources {
-				if s == PromptSource {
-					continue
-				}
-				glob, _, hasSym := strings.Cut(s, "#")
-				if MatchSource(glob, f) {
-					pe.Matches = append(pe.Matches, SourceMatch{File: f, Source: s})
-					pe.Narrow = pe.Narrow && hasSym
-					break
-				}
-			}
+			matches, narrow := plannedMatches(e, f)
+			pe.Matches = append(pe.Matches, matches...)
+			pe.Narrow = pe.Narrow && narrow
 		}
 		if len(pe.Matches) > 0 {
 			out = append(out, pe)
+		}
+	}
+	return out
+}
+
+// plannedMatches are the entry's sources: that match file f: the first that
+// lists the whole file, else every file.go#Symbol one. narrow is false
+// when the whole file counts.
+func plannedMatches(e Entry, f string) (matches []SourceMatch, narrow bool) {
+	for _, s := range e.Sources {
+		if s == PromptSource {
+			continue
+		}
+		glob, _, hasSym := strings.Cut(s, "#")
+		if !MatchSource(glob, f) {
+			continue
+		}
+		if !hasSym {
+			return []SourceMatch{{File: f, Source: s}}, false
+		}
+		matches = append(matches, SourceMatch{File: f, Source: s})
+	}
+	return matches, true
+}
+
+// PlannedTemplates are the bundled templates among files, by name:
+// catalog-check asks for a stamp bump on each one a branch changes.
+func PlannedTemplates(files []string) []string {
+	var out []string
+	for _, f := range files {
+		if isTemplate(f) {
+			out = append(out, strings.TrimSuffix(path.Base(f), ".yaml"))
 		}
 	}
 	return out

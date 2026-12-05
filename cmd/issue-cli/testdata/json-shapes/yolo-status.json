@@ -1,0 +1,20 @@
+{
+  "command": "yolo status",
+  "keys": {
+    ".": "object",
+    "never_passes": "array",
+    "never_passes[]": "object",
+    "never_passes[].approves": "string",
+    "never_passes[].from": "string",
+    "never_passes[].to": "string",
+    "never_passes[].why": "string",
+    "on": "bool",
+    "passed": "number",
+    "queue": "array",
+    "since": "string",
+    "until": "string",
+    "valves": "object",
+    "valves.ci_red_minutes": "number",
+    "valves.releases": "bool"
+  }
+}

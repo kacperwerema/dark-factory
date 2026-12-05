@@ -609,6 +609,10 @@ func (w *WorkflowConfig) lintRules() []string {
 				switch {
 				case !KnownRule(name):
 					msg = fmt.Sprintf("%s%s → %s"+unknownRuleWarning+"%q: the transition refuses with it (rules: issue-cli process schema)", where, t.From, t.To, name)
+				case name == allCheckboxesRule:
+					if err := checkAllCheckboxesArg(arg); err != nil {
+						msg = fmt.Sprintf("%s%s → %s: %v", where, t.From, t.To, err)
+					}
 				case ruleTakesSince(name):
 					if _, err := parseRuleSince(name, arg); err != nil {
 						msg = fmt.Sprintf("%s%s → %s: %v", where, t.From, t.To, err)

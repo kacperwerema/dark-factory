@@ -13,18 +13,19 @@ steps:
     title: Each room lists its handoffs with their state; HQ lists the one waiting for its forward
     proves: [AC3]
     setup:
-      - open: /p/acme/company?classic=1
+      - open: /p/acme/company
     act:
-      - wait_for: { visible: company.room.handoffs }
+      - click: floor.head.product
+      - check: { text_contains: { target: floor.inspector.product, text: "Brand page" } }
+      - click: floor.head.marketing
+      - check: { text_contains: { target: floor.inspector.marketing, text: "Call script" } }
+      - click: floor.head.hq
     checks:
-      - count: { pattern: "company.room.handoffs", equals: 4 }
-      - count: { pattern: "company.room.handoff", equals: 7 }
+      - count: { pattern: "company.room.handoffs", equals: 1 }
       - count: { pattern: "company.room.handoffs.forward", equals: 1 }
-      - text_contains: { target: company.room.hq, text: "To forward" }
-      - text_contains: { target: company.room.hq, text: "waiting on HQ to forward" }
-      - text_contains: { target: company.room.product, text: "Brand page" }
-      - text_contains: { target: company.connections, text: "1 waiting to be forwarded" }
-    targets: [company.room.hq, company.room.product, company.room.group]
+      - text_contains: { target: floor.inspector.hq, text: "To forward" }
+      - text_contains: { target: floor.inspector.hq, text: "waiting on HQ to forward" }
+    targets: [floor.inspector.hq]
 
   - id: TP5
     title: The drill-in marks each handoff with its state and route
@@ -45,10 +46,11 @@ steps:
     title: Owner check - the rooms and the line read right
     from: TP4
     proves: [AC5]
-    targets: [company.room.hq, company.room.group, company.connections.lines]
+    targets: [floor.inspector.hq, floor.roads]
     do: >-
-      Look at the company page: the HQ room, Product, and the GTM room with
-      Marketing and Sales inside, then the Connections list.
+      On the company floor click HQ, Product, then Marketing and Sales in the
+      GTM wing, and read each Handoffs block in the rail. Then follow All
+      connections in the legend.
     expect: >-
       HQ's Handoffs block lists "Brand page" under To forward with "waiting
       on HQ to forward", and "Price sheet" under Asked. Product's Inbox has
@@ -56,6 +58,6 @@ steps:
       under Inbox (at backlog, forwarded by GTM). Sales shows Call script
       under Asked and Price sheet under Inbox. The Marketing → HQ → Product
       row says "1 waiting to be forwarded". Each row opens its issue, the
-      blocks don't push the room heads or buttons out of place, and on a
-      phone they wrap without scrolling sideways.
+      blocks read without scrolling sideways, on a
+      phone too.
     why: The owner asked for both rooms and the line to show a handoff and its state; this is the first look.

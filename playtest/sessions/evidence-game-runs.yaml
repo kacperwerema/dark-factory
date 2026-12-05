@@ -1,5 +1,6 @@
 session: evidence-game-runs
-issue: ui/evidence-and-timeline-drop-game-playtest-runs-dates-without-a-timezone-and-the-games-results-schema
+issue: ui/station-timeline-and-evidence-tabs-gaps-g77-g78
+issue_was: ui/evidence-and-timeline-drop-game-playtest-runs-dates-without-a-timezone-and-the-games-results-schema
 title: A game runner's playtest runs show on the Evidence tab
 scenario: evidence-tab
 

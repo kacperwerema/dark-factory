@@ -1,0 +1,10 @@
+{
+  "command": "check-script cli/lead-tab --list",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].name": "string",
+    "[].owner_run": "bool",
+    "[].path": "string"
+  }
+}

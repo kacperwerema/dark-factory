@@ -8,13 +8,17 @@
 // saturated machine (1-minute load above the core count) a heavier
 // operation loses more of each time slice than its light baseline, so even
 // the bests drift apart: Ratio widens by SaturatedSlack there, and the
-// result says so.
+// result says so. Past OverloadFactor× the cores no ratio holds (a /systems
+// best 51× its baseline at load 114 on 14 cores): a check still slow there
+// waits for the load to fall and measures again, and when the machine is
+// still overloaded it is skipped, not failed (Result.Skipped).
 package timing
 
 import (
 	"fmt"
 	"runtime"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/loadavg"
@@ -26,6 +30,24 @@ import (
 // quiet machine), and a /status made 5× slower 11.9×: doubling Ratio 3
 // passes the first and still fails the second.
 const SaturatedSlack = 2
+
+// OverloadFactor is the load, in core counts, past which a slow check
+// proves nothing about the code: bd92098's red run measured /systems at
+// 51× its /issues.json baseline at load 114.3 on 14 cores (8×), and 2.5×
+// two minutes later at load 13.
+const OverloadFactor = 4
+
+// SettleWait is how long an overloaded check waits at most for the load to
+// fall under OverloadFactor× the cores before it measures again;
+// settlePoll is how often it reads the load meanwhile.
+const (
+	SettleWait = 30 * time.Second
+	settlePoll = 5 * time.Second
+)
+
+// Marker is in every slow result's String: local CI re-runs a red whose
+// failing tests all print it once (a timing-only red, see internal/ci).
+const Marker = "[timing.Check]"
 
 // DefaultRounds is how many baseline and operation pairs a check takes
 // before it fails: enough that a burst of load misses at least one sample.
@@ -47,13 +69,21 @@ type Check struct {
 	// short (a timeout) proves nothing past the time the uncut one takes.
 	// 0 is no cap.
 	Max time.Duration
+	// Slack is what Ratio is multiplied by on a saturated machine
+	// (SaturatedSlack when 0). 1 keeps Ratio: for a baseline that does the
+	// operation's own work, which saturation slows alike (cpuload's sample
+	// against the ps and lsof it starts, 0.9-1.1× at load 57 on 14 cores),
+	// where doubling would let an operation made 3× slower pass.
+	Slack float64
 	// Rounds is how many pairs it takes before it fails (DefaultRounds
 	// when 0).
 	Rounds int
 	// Load reads the machine's 1-minute load average and core count (ok
 	// false when it can't); nil reads this machine (MachineLoad). It is
-	// read only once the operation misses Limit and a Ratio applies.
+	// read only once the operation misses Limit.
 	Load func() (avg1 float64, cores int, ok bool)
+	// Sleep waits while an overloaded machine settles; nil is time.Sleep.
+	Sleep func(time.Duration)
 }
 
 // MachineLoad is this machine's 1-minute load and core count.
@@ -77,6 +107,11 @@ type Result struct {
 	Saturated bool
 	Load      float64
 	Cores     int
+	// Skipped is true when the check was slow twice with the load above
+	// OverloadFactor× the cores: Slow is false then, and the test skips
+	// (SkipSaturated). Remeasured is true when it measured a second time.
+	Skipped    bool
+	Remeasured bool
 }
 
 // Of times f.
@@ -99,7 +134,79 @@ func Timed(f func()) func() time.Duration {
 // then. The load is read at the first baseline, and once more before a
 // failure when that reading was under the cores (load that climbed during
 // the check).
-func (c Check) Run(op, base func() time.Duration) (r Result) {
+//
+// A run still slow with the load above OverloadFactor× the cores waits up
+// to SettleWait for the load to fall and measures again: a second slow
+// result at that load is Skipped, one under it fails.
+func (c Check) Run(op, base func() time.Duration) Result {
+	r := c.run(op, base)
+	if !r.Slow || !r.overloaded() {
+		return r
+	}
+	for waited := time.Duration(0); waited < SettleWait; waited += settlePoll {
+		c.sleep(settlePoll)
+		if !r.overloaded() {
+			break
+		}
+	}
+	again := c.run(op, base)
+	again.Remeasured = true
+	if again.Slow && again.overloaded() {
+		again.Slow, again.Skipped = false, true
+	}
+	return again
+}
+
+func (c Check) sleep(d time.Duration) {
+	if c.Sleep != nil {
+		c.Sleep(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+// overloaded takes a fresh load reading into r (load that rose during the
+// rounds counts) and reports whether it is past OverloadFactor× the cores.
+// It leaves Saturated, and so the limit r was held to, as it was.
+func (r *Result) overloaded() bool {
+	load := r.Check.Load
+	if load == nil {
+		load = MachineLoad
+	}
+	avg1, cores, ok := load()
+	if !ok || cores <= 0 {
+		return false
+	}
+	r.Load, r.Cores = avg1, cores
+	return avg1 > float64(OverloadFactor*cores)
+}
+
+// SkipSaturated skips t when the check was skipped on an overloaded
+// machine, saying so; any other result it returns, so a caller can chain
+// it: if r := c.Run(op, base).SkipSaturated(t); r.Slow { ... }.
+//
+// In a -race binary (make race, docs/testing.md#race-tier) a slow result
+// skips too: the race detector slows some paths far more than their
+// baseline (/systems 50× /issues.json), so no limit holds there, and the
+// tier is after races, not time. Self-checks read Slow without it.
+func (r Result) SkipSaturated(t testing.TB) Result {
+	t.Helper()
+	if r.Skipped {
+		t.Skip(r.String())
+	}
+	if r.Slow && RaceDetector {
+		t.Skip("race detector: timing checks don't hold under -race: " + r.String())
+	}
+	return r
+}
+
+// Missed says the operation failed the limit: Slow, or slow twice on an
+// overloaded machine (Skipped). A negative check, one that expects the
+// operation to fail (old code, a made-slow stand-in), reads Missed: Slow
+// alone reads an overloaded skip as a pass.
+func (r Result) Missed() bool { return r.Slow || r.Skipped }
+
+func (c Check) run(op, base func() time.Duration) (r Result) {
 	rounds := c.Rounds
 	if rounds <= 0 {
 		rounds = DefaultRounds
@@ -197,7 +304,11 @@ func (r *Result) readLoad() bool {
 // ratio is the Ratio in force: widened on a saturated machine.
 func (r Result) ratio() float64 {
 	if r.Saturated {
-		return r.Check.Ratio * SaturatedSlack
+		slack := r.Check.Slack
+		if slack <= 0 {
+			slack = SaturatedSlack
+		}
+		return r.Check.Ratio * slack
 	}
 	return r.Check.Ratio
 }
@@ -213,6 +324,9 @@ func (r Result) allowed() time.Duration {
 
 // String says why a slow result failed, for t.Error.
 func (r Result) String() string {
+	if r.Skipped {
+		return fmt.Sprintf("skipped: saturated (load %.1f on %d cores): best %v", r.Load, r.Cores, round(r.Best)) + r.baseNote() + fmt.Sprintf(" over %d rounds, measured twice", r.Rounds)
+	}
 	if !r.Slow {
 		return fmt.Sprintf("best %v under %v%s", round(r.Best), round(r.Allowed), r.loadNote())
 	}
@@ -229,7 +343,18 @@ func (r Result) String() string {
 		}
 	}
 	b.WriteString(r.loadNote())
+	if r.Remeasured {
+		b.WriteString(", measured twice")
+	}
+	b.WriteString(" " + Marker)
 	return b.String()
+}
+
+func (r Result) baseNote() string {
+	if r.Check.Ratio > 0 && r.BestBase > 0 {
+		return fmt.Sprintf(" against best baseline %v", round(r.BestBase))
+	}
+	return ""
 }
 
 // loadNote names the load reading, and the widened ratio when it
@@ -238,6 +363,8 @@ func (r Result) loadNote() string {
 	switch {
 	case r.Cores == 0:
 		return ""
+	case r.Saturated && r.ratio() == r.Check.Ratio:
+		return fmt.Sprintf(" (load %.1f on %d cores: saturated, ratio kept at %g×)", r.Load, r.Cores, r.ratio())
 	case r.Saturated:
 		return fmt.Sprintf(" (load %.1f on %d cores: saturated, ratio widened to %g×)", r.Load, r.Cores, r.ratio())
 	}

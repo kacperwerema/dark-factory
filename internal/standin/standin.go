@@ -6,9 +6,10 @@
 // usually, now and then over 10 s, and the result is cached per file. A
 // test that writes its stand-in fresh pays that every time. Write keeps
 // each distinct script once in a cache folder named by its sha256 (under
-// os.TempDir, shared by every test binary on the machine), runs it once
-// there as a no-op, and hard-links it to the path the test asked for: the
-// link is the same file, already checked, so the test's exec is quick.
+// os.TempDir, shared by every test binary on the machine), runs it there as
+// a no-op on every Write (macOS can drop a cached file's result), and
+// hard-links it to the path the test asked for: the link is the same file,
+// already checked, so the test's exec is quick.
 //
 //	standin.Write(t, filepath.Join(bin, "docker"), "cat \"$FIXTURE\"\n")
 //
@@ -23,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -50,11 +52,72 @@ var Dir = func() string {
 // no-op line as sh does (sh, bash, zsh). path must not exist yet. The file is read-only (a hard link shares
 // the cached file, so writing through it would change every test's copy);
 // to change a stand-in, remove it and Write again.
+//
+// A body holding the test's own t.TempDir() path is refused: that folder is
+// new every run, so the script, and its cache key, would be too, and every
+// run would pay the first-exec check again. Pass the path in an env var.
+// The test files in knownTempBodies still do; each comes off the list once
+// it is fixed, and no file joins it.
 func Write(t testing.TB, path, body string) {
 	t.Helper()
+	if dir := tempPath(t, body); dir != "" && !knownTempBody() {
+		t.Fatalf("stand-in %s: its body holds this test's temp folder %s, new every run, so the stand-in is never cached; pass the path in an env var and keep the body constant", path, dir)
+		return
+	}
 	if err := write(path, body); err != nil {
 		t.Fatalf("stand-in %s: %v", path, err)
 	}
+}
+
+// knownTempBodies are the test files that wrote a stand-in body holding a
+// t.TempDir() path when Write began refusing one (2026-11-26), by their path
+// in the module. Fix one (the path into an env var, the body constant) and
+// take it off; never add one.
+var knownTempBodies = []string{
+	"cmd/issue-cli/cmd_bench_dryrun_test.go",
+	"cmd/issue-cli/cmd_queue_calls_test.go",
+	"internal/agentrun/codex_sandbox_test.go",
+	"internal/agentrun/lead_setup_test.go",
+	"internal/agentrun/model_test.go",
+	"internal/agentrun/stalled_test.go",
+	"internal/bench/history_test.go",
+	"internal/bench/replay_test.go",
+	"internal/viewer/board_load_test.go",
+	"internal/viewer/waiting_git_calls_test.go",
+	"internal/viewer/yolo_git_calls_test.go",
+}
+
+// knownTempBody reports whether a file in knownTempBodies is on the call
+// stack: the test itself or a helper it calls through.
+func knownTempBody() bool {
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		f, more := frames.Next()
+		file := filepath.ToSlash(f.File)
+		for _, known := range knownTempBodies {
+			if strings.HasSuffix(file, "/"+known) {
+				return true
+			}
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+// tempPath is the root of t's temp folders (the parent of every
+// t.TempDir()) when body holds it, as written or with its links resolved
+// (/var and /private/var on macOS), or "".
+func tempPath(t testing.TB, body string) string {
+	root := filepath.Dir(t.TempDir())
+	if strings.Contains(body, root) {
+		return root
+	}
+	if real, err := filepath.EvalSymlinks(root); err == nil && strings.Contains(body, real) {
+		return real
+	}
+	return ""
 }
 
 func write(path, body string) error {
@@ -80,13 +143,16 @@ func Script(body string) string {
 	return shebang + "\n" + strings.TrimPrefix(Header, "#!/bin/sh\n") + rest
 }
 
-// cache is the cached, warmed copy of script, made if it is missing or
-// differs from script.
+// cache is the cached copy of script, made if it is missing or differs from
+// script, and warmed by this call either way.
 func cache(script string) (string, error) {
 	dir := Dir()
 	path := cachePath(script)
 	if b, err := os.ReadFile(path); err == nil && string(b) == script {
-		return path, nil
+		// The check's result can be gone though the file is here: a run
+		// that finds it costs a few ms, and one that doesn't waits here,
+		// not in the test's timed exec.
+		return path, warm(path)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err

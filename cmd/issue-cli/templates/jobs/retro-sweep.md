@@ -11,7 +11,7 @@ You read the retros and post-mortems written since the last sweep, group what th
        printf '%s\n' "No retros since <mark>; follow-ups: none." > "${TMPDIR:-/tmp}/no-retros.md"
        issue-cli output add --issue {{slug}} --kind report --title "Retro sweep {{period}}: no retros" --file "${TMPDIR:-/tmp}/no-retros.md"
        issue-cli comment {{slug}} "report: no retros since <mark>; follow-ups: none"
-2. Read each retro whole. Of a post-mortem, read `## Did not work` and `## Proposed actions`.
+2. Read each retro whole. Of a post-mortem, read `## Did not work` and `## Proposed actions`: `issue-cli retro list --sections` prints those two parts of every file and names the files without them (the plain retros).
 3. Group the findings by cause. A cause's count is the number of files that name it. For each cause check `issue-cli list` and `git log main`: is it open, or fixed already (name the commit)?
 4. Write the report: the causes by count, then one proposed issue per open cause, typed and sized, with the post-mortem actions it covers (slug and action number). Experiments and gate changes are listed for the owner, not proposed as issues. Put it on the shelf:
 

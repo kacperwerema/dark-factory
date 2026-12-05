@@ -1,0 +1,29 @@
+{
+  "command": "rounds loop --cannot-fix test:TestFoo --why '…'",
+  "keys": {
+    ".": "object",
+    "max_red_rounds": "number",
+    "slug": "string",
+    "streaks": "array",
+    "streaks[]": "object",
+    "streaks[].cannot_fix": "bool",
+    "streaks[].check": "string",
+    "streaks[].history": "array",
+    "streaks[].history[]": "object",
+    "streaks[].history[].at": "string",
+    "streaks[].history[].count": "number",
+    "streaks[].history[].failures": "array",
+    "streaks[].history[].failures[]": "string",
+    "streaks[].history[].n": "number",
+    "streaks[].history[].why": "string",
+    "streaks[].label": "string",
+    "streaks[].last": "object",
+    "streaks[].last.at": "string",
+    "streaks[].last.cannot_fix": "bool",
+    "streaks[].last.check": "string",
+    "streaks[].last.red": "bool",
+    "streaks[].last.why": "string",
+    "streaks[].question": "number",
+    "streaks[].rounds": "number"
+  }
+}

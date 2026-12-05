@@ -57,6 +57,10 @@ func runCIGoTest(ctx *Context, args []string) error {
 
 // goTestText copies in to raw and writes go test's non-verbose text to out.
 // A test's output is held until it ends and printed only when it failed.
+// test2json drops go test -v's "=== NAME" lines, so where parallel subtests'
+// lines interleave it writes one back each time the output turns to another
+// test, as go test -v does: local CI's timing re-run tells whose line a
+// [timing.Check] marker is by them.
 func goTestText(in io.Reader, out, raw io.Writer) (failed bool, events int, err error) {
 	type event struct {
 		Action  string
@@ -65,6 +69,7 @@ func goTestText(in io.Reader, out, raw io.Writer) (failed bool, events int, err 
 		Output  string
 	}
 	held := map[string][]string{} // package + top-level test → output lines
+	last := map[string]string{}   // package + top-level test → test of its newest line
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	w := bufio.NewWriter(out)
@@ -89,6 +94,10 @@ func goTestText(in io.Reader, out, raw io.Writer) (failed bool, events int, err 
 				}
 				continue
 			}
+			if prev := last[key]; prev != "" && prev != e.Test && !frame(e.Output) {
+				held[key] = append(held[key], "=== NAME  "+e.Test+"\n")
+			}
+			last[key] = e.Test
 			held[key] = append(held[key], e.Output)
 		case "fail", "build-fail":
 			failed = true
@@ -97,12 +106,21 @@ func goTestText(in io.Reader, out, raw io.Writer) (failed bool, events int, err 
 					w.WriteString(o)
 				}
 				delete(held, key)
+				delete(last, key)
 			}
 		case "pass", "skip":
 			if e.Test != "" && e.Test == top {
 				delete(held, key)
+				delete(last, key)
 			}
 		}
 	}
 	return failed, events, sc.Err()
+}
+
+// frame is whether a line is go test's own: a "=== RUN"-style header or a
+// "--- FAIL:"-style result, which name their test themselves.
+func frame(line string) bool {
+	t := strings.TrimLeft(line, " \t")
+	return strings.HasPrefix(t, "=== ") || strings.HasPrefix(t, "--- ")
 }

@@ -67,24 +67,24 @@ type Validator struct {
 	// against it. It returns ok=false for an issue not on the board; its
 	// ids are then only checked for shape.
 	Checklist func(issue string) (sections map[string]string, ok bool)
+	// Nearest, when set, names the board's slug closest to one that isn't
+	// on it ("" for none), for the error a dead issue: gets.
+	Nearest func(issue string) string
 	// Notes collects non-fatal remarks.
 	Notes []string
-	// Unresolved lists "<session file>: issue <slug>" for each session whose
-	// issue couldn't be resolved here; UnresolvedNote words them.
-	Unresolved []string
+
+	// issues caches each scenario's issues (scenario_issues.go).
+	issues map[string]*scenarioIssues
 }
 
-// UnresolvedNote is the one note for the sessions whose issue couldn't be
-// resolved: the session itself when it is one, a count when there are more.
-// "" for none.
-func UnresolvedNote(unresolved []string) string {
-	switch len(unresolved) {
-	case 0:
+func (v *Validator) nearestHint(issue string) string {
+	if v.Nearest == nil {
 		return ""
-	case 1:
-		return unresolved[0] + " not resolvable here; step ids checked for shape only"
 	}
-	return fmt.Sprintf("%d sessions' issues not resolvable here (not on this project's board; first: %s); their step ids checked for shape only", len(unresolved), unresolved[0])
+	if n := v.Nearest(issue); n != "" {
+		return " (nearest: " + n + ")"
+	}
+	return ""
 }
 
 // Validate returns every problem in s as file:line errors.
@@ -105,6 +105,8 @@ func (v *Validator) Validate(s *Session) []error {
 		at(1, "missing `scenario:` (a directory under %s)", v.ScenarioDir)
 	} else if _, err := os.Stat(filepath.Join(v.ScenarioDir, s.Scenario, "scenario.yaml")); err != nil {
 		at(1, "scenario %q not found: want %s", s.Scenario, filepath.Join(v.ScenarioDir, s.Scenario, "scenario.yaml"))
+	} else {
+		v.issuePaths(s, at)
 	}
 	for _, vp := range s.Checks.Viewports {
 		if _, err := ParseViewport(vp); err != nil {
@@ -134,9 +136,14 @@ func (v *Validator) Validate(s *Session) []error {
 	var ids map[string]string
 	if v.Checklist != nil && s.Issue != "" {
 		var ok bool
-		if ids, ok = v.Checklist(s.Issue); !ok {
+		switch ids, ok = v.Checklist(s.Issue); {
+		case !ok:
 			ids = nil
-			v.Unresolved = append(v.Unresolved, fmt.Sprintf("%s: issue %s", s.File, s.Issue))
+			at(1, "issue %q is not on the board%s: point issue: at the issue that owns the feature now, with the old slug in issue_was: when the step ids are its boxes", s.Issue, v.nearestHint(s.Issue))
+		case s.IssueWas != "":
+			// The step ids are the boxes of the issue the session was
+			// written for, which has left the board.
+			ids = nil
 		}
 	}
 	seen := map[string]bool{}

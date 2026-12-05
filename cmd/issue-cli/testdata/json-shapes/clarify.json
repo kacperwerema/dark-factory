@@ -1,0 +1,24 @@
+{
+  "command": "clarify cli/sample",
+  "keys": {
+    ".": "object",
+    "clarify": "object",
+    "clarify.found": "bool",
+    "clarify.questions": "array",
+    "clarify.questions[]": "object",
+    "clarify.questions[].answer": "object",
+    "clarify.questions[].answer.raw": "string",
+    "clarify.questions[].answer.state": "string",
+    "clarify.questions[].id": "string",
+    "clarify.questions[].num": "number",
+    "clarify.questions[].options": "array",
+    "clarify.questions[].options[]": "object",
+    "clarify.questions[].options[].cost": "string",
+    "clarify.questions[].options[].label": "string",
+    "clarify.questions[].options[].num": "number",
+    "clarify.questions[].options[].recommended": "bool",
+    "clarify.questions[].options[].why": "string",
+    "clarify.questions[].text": "string",
+    "slug": "string"
+  }
+}

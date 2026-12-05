@@ -21,6 +21,7 @@ import (
 // variable the viewer would run on (the orphan boards found on the owner's
 // Mac, 20 days old).
 func TestViewerExitsWithParent(t *testing.T) {
+	t.Parallel()
 	bin := testbin.Path(t, "./cmd/issue-viewer")
 	home := t.TempDir()
 	issues := filepath.Join(home, "issues")

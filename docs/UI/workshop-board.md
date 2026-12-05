@@ -28,7 +28,14 @@ to check when a page moves behind `?classic=1`, and every `wb/*` component. Its 
   nothing else is orange. Yellow-black stripes mean YOLO only.
 - **Classic pages.** A page that replaced a classic one keeps the old page at
   `?classic=1` until the Workshop page does everything the old one did; then
-  the classic page goes. A page born on the board has no `?classic=1`.
+  the classic page goes and the Workshop page ignores the flag (the issue
+  list, the company page, the agents canvas, Decisions, Updates, Health,
+  Stats, Retros, Docs and Systems, the issue page with its Timeline and
+  Evidence tabs, and the board and workboard, are gone:
+  `TestRemovedClassicPagesAnswerTheWorkshopPage`,
+  `TestStationTimelineAndEvidenceTabs`,
+  `TestRemovedBoardsOpenTheDepartmentsHall`). A page born on the board
+  has no `?classic=1`.
   What is still classic-only is listed, page by page, in the gap table of
   `ui/classic-page-gaps-move-what-still-lives-only-on-classic1-pages-into-the-workshop-board`
   (swept 2026-10-31): each row moved, sent to a child issue, or dropped
@@ -105,12 +112,12 @@ to check when a page moves behind `?classic=1`, and every `wb/*` component. Its 
   | CEO chat | `buttons-lead-chat` | leads | 6 |
   | Memory | `buttons-memory` | memory | 4 |
   | Updates | `buttons-updates` | updates | 2 per card (`within`) |
-  | YOLO review | `buttons-yolo-review` | yolo-review | 11 |
+  | YOLO review | `buttons-yolo-review` | yolo-review | 9 |
   | Health | `buttons-health` | health | 6 |
   | Decisions | `buttons-decisions` | workbench | 13 |
   | Report | `buttons-report` | status | 3 |
   | Company | `buttons-company` | company-floor | 3 (1 at 390x844) |
-  | Postmortems | `buttons-postmortems` | postmortems | 3 |
+  | Postmortems | `buttons-postmortems` | postmortems | 4 |
 
   The first four came down when the rule was written
   (`ui/fewer-buttons-one-primary-action-per-page-and-card-the-rest-under-more-the-rule-written-down-and-guarded`);
@@ -225,27 +232,45 @@ When a Workshop page takes over a route, every test and playtest session that
 opens the route for the old page breaks, on your branch and on every branch
 that merges after you. Before you open the issue for review:
 
-1. Grep for the route in Go tests, sessions and the runner:
-   `/usr/bin/grep -rn --include='*_test.go' '<route>' .`,
-   `/usr/bin/grep -rln '<route>' playtest/sessions cmd/playtest`.
+1. List what names the route: `issue-cli uses <route> --root .` (sessions,
+   tests, templates, scripts, shell scripts, code; `<route>/` for the routes
+   below it).
 2. For each hit, decide: does it check the old page (point it at
    `<route>?classic=1`) or the thing the new page now does (port it to the
    new page's test ids)?
 3. Port the old page's sessions with the page, or retire them in the same
    issue. Don't leave them for the next worker.
-4. Links elsewhere that should open the old page (sidebar, board cards,
-   classic tabs) get `?classic=1` too.
+4. Links elsewhere that should open the old page (sidebar, classic
+   tabs) get `?classic=1` too.
 5. Run `make validate` and `make ux-test S=<session> ISSUE=<slug>` for every
    session you touched. `S=` alone filters by the branch's issue and says "no
    session matches".
 6. Then run every session once: `make ux-test ISSUE=` (an empty `ISSUE=`
    runs them all; `mem-guard check` first, one run at a time). The grep in
-   step 1 misses sessions that reach the page by a link: workboard-markers
-   TP10 clicked "more in the list" and landed on the moved list page, and
+   step 1 misses sessions that reach the page by a link: a workboard step
+   clicked "more in the list" and landed on the moved list page, and
    updates TP8 and workflow-time TP4 stayed red on main after their pages
    moved because only the touched sessions ran. A red step is either a
    stale session (port it to the new ids, keeping every check it had) or a
    page that lost something (fix the page); say which in the commit.
+
+## Removing a page
+
+1. Compare what the two pages show, not only their actions: a part only the
+   old page draws is a gap to fill first.
+2. Size it in the design: `issue-cli uses <route> --root .`, the same for the
+   routes below it (`<route>/`) and for the query (`'?classic=1'`), and
+   `issue-cli uses <page>. --root .` for the page's test ids. Write the
+   session and test counts into the design.
+3. Port each session and test the list names, or retire it in this issue.
+   Change the hits one by one: a blanket replace of `?classic=1` once changed
+   another page's URL in the same file.
+4. Remove the templates, handlers, scripts, test id list entries and the CSS
+   rules only the removed markup used.
+5. Run step 2's calls again: what is left is an old link that still redirects,
+   or a miss.
+6. Run every session once (step 6 above): a session that reaches the page by
+   clicking a link names no route, so no list shows it.
 
 ## Component catalog
 
@@ -278,7 +303,6 @@ longer defined. Add the row when you add the component.
 | `wb/side` | the right panel: Waiting on you + Radio | `[]WbQueueCard` |
 | `wb/goal` | a goal in the header or a room | `WbGoal` |
 | `wb/room-goals` | a room's goals as goal chips | `[]WbGoal` |
-| `wb/mission` | a room's mission line | `string` |
 | `wb/shelf-link` | a room's way to its outputs shelf: in review, made this week | `WbShelfLink` |
 | `wb/connectors` | a room's connectors (outside tools) with Check now | `*WbConnectors` |
 | `wb/shelf-item` | one output on a shelf list | `WbShelfRow` |
@@ -289,23 +313,14 @@ longer defined. Add the row when you add the component.
 | `wb/room-handoffs` | a room's handoffs: To forward, Asked, Inbox, each with its state chip (handoffs_view.go) | `*WbHandoffs` |
 | `wb/handoff-list` | one list of a room's handoffs, at most 3 rows and +N more | `handoffListView` (`handoffList` func) |
 | `wb/hq-shelf` | the shelf in HQ: in review across departments, the newest | `*WbHQShelf` |
-| `wb/shelf-wait` | a department's outputs waiting for review, a Waiting on you row | `WbShelfWait` |
-| `wb/room-head` | a department room's roof | `WbRoomHead` |
-| `wb/room-foot` | a room's footer line | `[]WbFootItem` |
-| `wb/ceo-desk` | the CEO at its desk, latest line, talk | `WbCEODesk` |
 | `wb/dept-lead` | a department's lead at its desk: Talk to it or spawn it | `WbDeptLead` |
-| `wb/room-hq` | HQ: the CEO's room (L1) | `WbRoomHQ` |
-| `wb/stations` | the factory line from workflow.yaml | `[]WbStation` |
-| `wb/room-dept` | a department projects.yaml adds (L1) | `WbRoomDept` |
-| `wb/room-group` | a group: its lead and goals, its departments' rooms inside (L1) | `WbRoomDept with Children` |
-| `wb/room-factory` | Product, the software factory (L1) | `WbRoomFactory` |
 | `wb/new-tile` | a dashed "+" tile still to build | `WbNewTile` |
-| `wb/new-dept-tile` | the "+" tile that adds a department from a template | `WbNewDeptTile` |
-| `wb/new-dept-form` | the template choice (radios, group, Preview): the classic tile and the picker page | `WbNewDeptTile` |
+| `wb/new-dept-form` | the template choice (radios, group, Preview): the picker page | `WbNewDeptTile` |
 | `wb/queue-row` | a compact "waiting on you" row | `WbQueueCard` |
 | `wb/radio` | what the CEO and agents said | `[]WbMessage` |
 | `wb/message-box` | the box to message the CEO | `WbMessageBox` |
-| `wb/crate` | an issue on the line, with its worker | `WbCrate` |
+| `wb/crate` | an issue on the line, with its worker and what the classic card says | `WbCrate` |
+| `wb/status-badges` | a status's optional and global badges | `WbHallStation` or `WbParking` |
 | `wb/gate-card` | the owner's stamp between stations (L2) | `WbGateCard` |
 | `wb/stamp-icon` | the stamp drawing | `none` |
 | `wb/hall-station` | a station with its crates (L2) | `WbHallStation` |
@@ -318,7 +333,6 @@ longer defined. Add the row when you add the component.
 | `wb/agent-panel` | the selected issue and its worker | `WbAgentPanel` |
 | `wb/numbers` | a titled list of figures | `WbNumbers` |
 | `wb/conn-key` | the line swatch of one connection kind | `string` |
-| `wb/connections` | the company page's Connections block (its `Roads` feed the floor's roads) | `*WbConnections` |
 | `wb/parcel-key` | the legend's parcel of one kind of road traffic (request, handoff, output, dependency) | `string` |
 | `wb/conn-item` | one request, output or dependency on /connections | `WbConnItem` |
 
@@ -391,6 +405,8 @@ longer defined. Add the row when you add the component.
 | `wb/you-quote` | the owner's words, with the YOU face | `string` |
 | `wb/decision-alone` | "no words from you" / provisional: Confirm (records your words) / Question it (to the CEO) | `WbDecisionRow` |
 | `wb/decision-row` | one D-n line | `WbDecisionRow` |
+| `wb/decision-day` | a day: its cards, then its fold (one line when no card is drawn); also `?part=<day>`'s whole answer | `WbDecisionDay` |
+| `wb/decision-fold` | a day's cards not drawn, as a link with their counts | `WbDecisionFold` |
 | `wb/decision-thread` | one issue's decisions on a day | `WbDecisionThread` |
 | `wb/bars` | a titled list of bars; rows in `More` fold under "+N more" | `WbBars` |
 | `wb/count-bar` | one bar of `wb/bars` (label, track, count) | `WbCountBar` |
@@ -431,12 +447,14 @@ longer defined. Add the row when you add the component.
 | `wb/fl-tile` | one room on the plan (HQ, Product, dept, wing, plot) | `FloorTile` |
 | `wb/fl-stations` | a line as a fixed strip | `FloorTile` |
 | `wb/fl-sub` | a department or nested group inside a wing | `FloorSub` |
-| `wb/fl-roads` | corridors and connection roads under the tiles | `FloorPlan` |
-| `wb/fl-rail` | Waiting on you, Room | After YOLO, message box | `FloorData` |
+| `wb/fl-roads` | corridors and connection roads under the tiles, with their moving parcels | `FloorPlan` |
+| `wb/fl-rail` | Waiting on you, the Room, After YOLO and Radio tabs, the message box | `FloorData` |
 | `wb/fl-insp` | one room in the rail | `FloorInspector` |
 | `wb/fl-num` | one of a tile's three numbers | `FloorNum` |
 | `wb/fl-goals` | a tile's goals as bars (detail level) | `[]WbGoal` |
 | `wb/fl-list` | the floor on a phone: one row per room | `[]FloorListRow` |
+| `wb/fl-actions` | the project's one-shot agent buttons (`project_actions`), a fold in HQ's room | `[]WbProjectAction` |
+| `wb/action-dialog` | what a project action did: steps, session, prompt, or the refusal | `none` |
 
 ### templates/_workshop_hall_edit.html
 
@@ -573,6 +591,7 @@ longer defined. Add the row when you add the component.
 | `wb/bottleneck` | the dark banner: what holds things up | `WbBottleneck` |
 | `wb/bar` | a labelled done/total bar | `WbBar` |
 | `wb/where` | Where we are | `WbWhere` |
+| `wb/epics` | the Epics card: every open epic by area, tabs, Version, filter, the close hint (`static/workshop-report.js`); nil hides it | `*WbEpics` |
 | `wb/shipped` | Shipped in 7 days by system | `WbShipped` |
 | `wb/score-box` | a score in a small box | `WbScoreBox` |
 | `wb/health` | Code health | `WbHealth` |
@@ -586,7 +605,7 @@ longer defined. Add the row when you add the component.
 | `wb/active-list` | Working on: each issue in flight with its status, age and agent; agents on issues not started | `WbActiveList` |
 | `wb/active-row` | one issue in flight | `WbActiveRow` |
 | `wb/released` | Recently released: the newest releases, or what the first one will be | `WbReleased` |
-| `wb/queue` | the lead's Queue card: next 5, blocked, done today, the refill line, the verdict | `*StatusModel` |
+| `wb/queue` | the lead's Queue card: the counts, the first 5 items, done today, the refill line, the verdict | `*StatusModel` |
 | `wb/autostart` | the Auto-start card | `*StatusModel` |
 | `wb/nightly` | the Factory last night card | `*WbNightly` |
 | `wb/bench` | the Benchmark card | `*WbBench` |
@@ -631,7 +650,7 @@ longer defined. Add the row when you add the component.
 | `wb/time-split` | where the time goes | `WbTimeSplit` |
 | `wb/your-move` | the owner's steps, then the stamp | `WbYourMove` |
 | `wb/move-task` | one numbered step before the stamp | `WbMoveTask` |
-| `wb/stamp` | the gate approval with your words | `*WbStamp` |
+| `wb/stamp` | the gate approval with your words: each required approval, approve-then under a handoff status, optional approvals folded | `*WbStamp` |
 | `wb/quality-card` | one card of the quality check | `WbQualityCard` |
 | `wb/clarify` | the clarify round as one form: every question, its options with the cost, the recommendation first, Answer all | `*WbClarify` |
 | `wb/clarify-q` | one question: options as radios, the owner's words, its assumed or answered state | `WbClarifyQuestion` |
@@ -651,14 +670,23 @@ longer defined. Add the row when you add the component.
 | `wb/mockups` | the issue's mockup images and the canvas link | `*WbMockups` |
 | `wb/relations` | depends on, depended on by, decided by, each with its state | `*WbRelations` |
 | `wb/epic-children` | an epic's children by version | `*WbEpicChildren` |
-| `wb/full-body` | the body folded by section: tick a box, Expand all, Edit with the body-hash guard | `WbBody` |
+| `wb/full-body` | the body folded by section: tick a box, a comment thread on each block, the data table, Expand all, Edit with the body-hash guard | `WbBody` |
 | `wb/dispatch` | the agent panel's actions: one primary (Open in tmux while the session runs, else Dispatch) and ⋯ More with the other agent, the workflow's custom actions, Send the prompt and the dispatch prompt; the steps | `WbStationAgent` |
 | `wb/dispatch-first` | the first Dispatch button: routed, or to Claude | `WbDispatch` |
+| `wb/issue-data` | the body's data table: status and tier selects, the comment edited in place, × (asks twice), filters by status and tier; a card per row at phone width | `*WbIssueData` |
 | `wb/station-missing` | the sources the page could not read | `[]string` |
 | `wb/station-outputs` | what the issue made, from the shelf | `*WbStationOutputs` |
 | `wb/station-partner` | where the department's outside partner is with the issue: stage, awaiting you, spend, artifacts, the live view while it answers, or "partner format not understood" (docs/departments.md#partners) | `*WbPartner` |
 | `wb/station-critique` | the fresh critic's newest run: verdict, who wrote the work and who read it, blocks and should with path:line, notes folded, Coverage (docs/Workflow/critique.md) | `*WbStationCritique` |
 | `wb/station-affected` | the work branch's footprint on the code map at a verify or owner-test status: contexts it works in and reaches, binaries to rebuild, Watch when a changed package imports up a layer, packages by context folded, a link to the code map with the files highlighted (docs/workbench-files.md#code-map) | `*WbStationAffected` |
+
+### templates/_workshop_station_tabs.html
+
+| Component | What it draws | Data |
+|---|---|---|
+| `wb/station-tabs` | the strip under the station's head: Station, Timeline (the life's length), Evidence (the proven count) | `[]WbStationTab` |
+| `wb/station-timeline` | the Timeline tab (`?tab=timeline`): where the time went, by stage, life by status, Your part, Your words, Left open, CI after merge | `StationTabData` |
+| `wb/station-evidence` | the Evidence tab (`?tab=evidence`): shots, stills, files, criteria and their proofs, the change, verdict, playtest per step, link key, watch, stale text | `StationTabData` |
 
 ### templates/_workshop_stats.html
 
@@ -735,4 +763,3 @@ longer defined. Add the row when you add the component.
 | `wb/yolo-dialog` | the turn-on dialog (L1) | `WbYOLODialog` |
 | `wb/yolo-tag` | the yellow YOLO marker | `string (text after "YOLO")` |
 | `wb/yolo-review` | "Passed in YOLO": Agree / Back to (L3) | `WbYOLOReview` |
-| `wb/yolo-queue` | "To review after YOLO" (L1 side panel) | `CompanyData` |

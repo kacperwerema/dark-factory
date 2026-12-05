@@ -92,6 +92,30 @@ func TestSectionInFull(t *testing.T) {
 	}
 }
 
+// A single word is a heading's anchor before it is a word of an earlier
+// heading, so ref <page> <anchor> and ref <page>#<anchor> print one section;
+// several words are words.
+func TestSectionTakesAnAnchor(t *testing.T) {
+	p := &Page{Rel: "x.md", Lines: strings.Split("## Before a move or a ui-check\n\none\n\n## UI checks\n\ntwo\n\n## The move command\n\nthree\n\n### `move`\n\nfour", "\n")}
+	for _, c := range []struct {
+		words []string
+		want  string
+	}{
+		{[]string{"ui-checks"}, "two"},
+		{[]string{"UI-Checks"}, "two"},
+		{[]string{"move"}, "four"},
+		{[]string{"ui-check"}, "one"},
+		{[]string{"move", "command"}, "three"},
+	} {
+		if out, err := p.Section(c.words); err != nil || !strings.HasSuffix(out, c.want+"\n") && !strings.Contains(out, "\n"+c.want+"\n") {
+			t.Errorf("Section(%q) = %q, %v; want the section with %q", c.words, out, err, c.want)
+		}
+	}
+	if out, err := p.Section([]string{"ui-checks", "gone"}); err == nil {
+		t.Errorf("an anchor and a word: %q", out)
+	}
+}
+
 // Measure counts the sessions that read each docs page (Read or a shell
 // read), and each session's first-hour tokens once per message id.
 func TestMeasureReadsAndFirstHour(t *testing.T) {
@@ -128,5 +152,81 @@ func TestMeasureReadsAndFirstHour(t *testing.T) {
 	}
 	if len(rep.Pages) != 2 || rep.Pages[0].Rel != "CLI/overview.md" || rep.Pages[0].Sessions != 2 || rep.Pages[0].Reads != 3 || rep.Pages[1].Rel != "workflow.md" {
 		t.Fatalf("pages = %+v", rep.Pages)
+	}
+}
+
+// Anchor takes the id a docs page gives a heading or the one GitHub gives
+// it, with or without the #; "-1" is a heading's second copy, and a heading
+// that ends in a number is found by its own id first.
+func TestAnchorSection(t *testing.T) {
+	p := &Page{Rel: "x.md", Lines: strings.Split("## A worker's own slug\n\none\n\n### `file_name` (`--x`)\n\ntwo\n\n## Copy\n\nthree\n\n## Copy\n\nfour\n\n## Step 1\n\nfive", "\n")}
+	for anchor, want := range map[string]string{
+		"#a-workers-own-slug": "one",
+		"a-workers-own-slug":  "one",
+		"file-name---x":       "two",
+		"file_name---x":       "two",
+		"copy":                "three",
+		"copy-1":              "four",
+		"step-1":              "five",
+	} {
+		if out, err := p.Anchor(anchor); err != nil || !strings.HasPrefix(out, "docs/x.md lines ") || !strings.Contains(out, want) {
+			t.Errorf("Anchor(%q) = %q, %v; want the section with %q", anchor, out, err, want)
+		}
+	}
+	for _, anchor := range []string{"gone", "copy-2", "#", "a-workers"} {
+		if out, err := p.Anchor(anchor); err == nil || !strings.Contains(err.Error(), "Copy · Copy") {
+			t.Errorf("Anchor(%q) = %q, %v; want a refusal naming the sections", anchor, out, err)
+		}
+	}
+}
+
+// A topic no heading holds is found in a section's own text: the section
+// holding it most often comes back whole, with a hyphen as good as a space
+// and no hit inside a longer word; a topic found nowhere is still refused
+// with the page's sections.
+func TestSectionFindsATopicInItsText(t *testing.T) {
+	p := &Page{Rel: "testing.md", Lines: strings.Split("## Rules\n\nA digit is not it.\n\n### Stand-ins\n\nEvery git a test starts runs quiet; git once more.\n\n## Cache\n\nscripts/test-cache.txt lists git once.\n", "\n")}
+	out, err := p.Section([]string{"git"})
+	if err != nil || !strings.HasPrefix(out, `docs/testing.md lines 5-8 (no heading holds "git"; this section's text does, 2 times):`) || !strings.Contains(out, "Every git a test") || !strings.Contains(out, "Also in: Cache [L9] (1)") {
+		t.Errorf("body hit: %q, %v", out, err)
+	}
+	if out, err := p.Section([]string{"test", "cache"}); err != nil || !strings.Contains(out, "lines 9-12") {
+		t.Errorf("hyphenated hit: %q, %v", out, err)
+	}
+	if _, err := p.HeadingSection([]string{"git"}); err == nil {
+		t.Error("HeadingSection found a body word")
+	}
+	if out, err := p.Section([]string{"dig"}); err == nil {
+		t.Errorf("hit inside a longer word: %q", out)
+	}
+	if _, err := p.Section([]string{"zzqq"}); err == nil || !strings.Contains(err.Error(), `holds "zzqq"; its sections: Rules · Cache`) {
+		t.Errorf("miss: %v", err)
+	}
+}
+
+// A plural finds the singular heading, after the words as written: "fresh
+// sessions" is "Fresh session per stage"; a heading that holds the word as
+// written still wins over one that holds only its stem.
+func TestHeadingSectionMatchesByStem(t *testing.T) {
+	p := &Page{Rel: "workflow.md", Lines: strings.Split("## Red rounds\n\nRed.\n\n## Fresh session per stage\n\nA fresh one.\n\n## Entry guidance\n\nEntries.\n\n## Process\n\nOne.\n\n## Processes\n\nMany.\n", "\n")}
+	for words, want := range map[string]string{
+		"fresh sessions":   "## Fresh session per stage",
+		"sessions":         "## Fresh session per stage",
+		"entries guidance": "## Entry guidance",
+		"processes":        "## Processes",
+		"rounds":           "## Red rounds",
+	} {
+		out, err := p.HeadingSection(strings.Fields(words))
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("HeadingSection(%q) = %q, %v; want %s", words, out, err, want)
+		}
+	}
+	if _, err := p.HeadingSection([]string{"sessionz"}); err == nil {
+		t.Errorf("an unknown word found a heading")
+	}
+	for w, want := range map[string]string{"sessions": "session", "entries": "entry", "processes": "process", "branches": "branch", "boxes": "box", "class": "class", "status": "status", "analysis": "analysis", "its": "its"} {
+		if got := stem(w); got != want {
+			t.Errorf("stem(%q) = %q; want %q", w, got, want)
+		}
 	}
 }

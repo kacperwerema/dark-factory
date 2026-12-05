@@ -31,46 +31,23 @@ func withConnections(t *testing.T, a *tracker.Project) {
 		"<!-- issue-viewer-comments\n{\"id\":1,\"block\":0,\"date\":\"2026-10-30T10:00:00Z\",\"text\":\"approval: \\\"go\\\" → backlog — recorded by lead-agents\",\"status\":\"open\",\"source\":\"cli\"}\n-->\n")
 }
 
-func TestCompanyPageListsConnections(t *testing.T) {
-	a := setupAgentsProject(t)
-	stubAgentsGit(t)
-	stubLeadPane(t, "")
-	withMockTmuxSessions(t, nil)
-	withConnections(t, &a)
-	ts := newTestServer(t, []tracker.Project{a})
-	defer ts.Close()
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
-	assertContains(t, company,
-		`data-testid="company.connections"`,
-		`data-from="marketing" data-to="product" data-via="hq" data-kind="request" data-open="1"`,
-		`<b>Marketing</b> → HQ → <b>Product</b>`,
-		`data-from="product" data-to="marketing" data-via="" data-kind="dependency" data-open="1"`,
-		`href="/p/agents/connections?from=product&amp;kind=dependency&amp;to=marketing"`,
-		`data-box="hq"`, `data-box="product"`, `data-box="marketing"`,
-		`⇄ in 1 · out 1`,
-		`/static/connections.js`)
-	if strings.Contains(company, `company.connections.empty`) {
-		t.Error("lines and the empty state together")
-	}
-}
-
 func TestCompanyPageConnectionsEmptyAndNone(t *testing.T) {
 	a := setupAgentsProject(t)
 	stubAgentsGit(t)
 	stubLeadPane(t, "")
 	withMockTmuxSessions(t, nil)
 	ts := newTestServer(t, []tracker.Project{a})
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, company := getBody(t, ts.URL+"/p/agents/company")
 	ts.Close()
-	if strings.Contains(company, `data-testid="company.connections"`) {
-		t.Error("no departments, no Connections block")
+	if strings.Contains(company, `data-testid="floor.connections"`) {
+		t.Error("no departments, no All connections link")
 	}
 
 	a.Departments = []tracker.Department{{Name: "Marketing", Systems: []string{"SEO"}}}
 	ts = newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, company = getBody(t, ts.URL+"/p/agents/company?classic=1")
-	assertContains(t, company, `data-testid="company.connections.empty"`, `No connections yet`, `issue-cli output use`)
+	_, company = getBody(t, ts.URL+"/p/agents/company")
+	assertContains(t, company, `href="/p/agents/connections" data-testid="floor.connections"`, `no traffic yet`)
 	_, page := getBody(t, ts.URL+"/p/agents/connections")
 	assertContains(t, page, `data-testid="connections.empty"`, `No connections yet`)
 }
@@ -123,16 +100,9 @@ func TestCompanyPageMarksDeclaredConnections(t *testing.T) {
 	}
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, company := getBody(t, ts.URL+"/p/agents/company?classic=1")
-	assertContains(t, company,
-		`against the routes declared in projects.yaml`,
-		`data-from="marketing" data-to="product" data-via="hq" data-kind="request" data-open="1" data-color="#E2559B" data-route="undeclared"`,
-		`<span class="wb-conn-mark wb-conn-mark--undeclared" data-testid="company.connections.mark">not declared</span>`,
-		`data-from="product" data-to="marketing" data-via="" data-kind="request" data-open="0" data-color="#3D7BF7" data-route="unused"`,
-		`data-kind="output" data-open="0"`,
-		`<span class="wb-muted">landing copy</span>`,
-		`no traffic</span>`,
-		`data-kind="dependency" data-open="1" data-color="#3D7BF7" data-route="">`)
+	_, company := getBody(t, ts.URL+"/p/agents/company")
+	// Traffic off the routes: the road is drawn off them.
+	assertContains(t, company, `class="wb-fl-road wb-fl-road--traffic wb-fl-road--off"`)
 
 	_, page := getBody(t, ts.URL+"/p/agents/connections")
 	assertContains(t, page, `marked against projects.yaml connections:`,

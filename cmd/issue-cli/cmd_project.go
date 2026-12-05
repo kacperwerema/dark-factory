@@ -65,11 +65,8 @@ func runProjectInit(ctx *Context, args []string) error {
 	tmpl := fs.String("template", projectinit.DefaultTemplate, "workflow template: "+strings.Join(workflowupgrade.Templates(), ", "))
 	config := fs.String("config", "", "the projects.yaml to add the entry to (default: print it only)")
 	dry := fs.Bool("dry-run", false, "list what would change, change nothing")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli project init <dir> [--name <Name>] [--slug <slug>] [--template <name>] [--config <file>] [--dry-run]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli project init <dir> [--name <Name>] [--slug <slug>] [--template <name>] [--config <file>] [--dry-run]"}
 	}
 	plan, err := projectinit.NewPlan(projectinit.Options{Dir: fs.Arg(0), Name: *name, Slug: *slug, Template: *tmpl, Config: *config})
 	if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -28,6 +29,13 @@ kacperwerema/dark-factory. If an open cli-bug issue has the same title, or
 its report quotes the same error (a quoted span of 3+ words that is not a
 command), your report is added to it as a report: comment instead. The
 output names the issue, so you can cite it.
+
+When only a closed cli-bug issue has the title, report-bug compares your
+build with the fix: the Refs: commits on main of that issue, or of the one
+its duplicate_of: or fixed_by: names. A build that lacks one of them makes
+your report a comment on the closed issue, and the output names the commits.
+A build that holds them, or one git doesn't know (dev), files a new
+"<title> (again)" issue.
 
 When your build is older than the engine's main, report-bug searches main's
 commits since your build for each error you quote (in backticks or quotes)
@@ -78,18 +86,20 @@ func runReportBug(ctx *Context, args []string) error {
 	cmdFlag := fs.String("cmd", "", "the issue-cli command line that hit the bug (default: your last issue-cli call)")
 	sendFlag := fs.Bool("send", false, "send the locally queued reports, nothing else")
 	importFlag := fs.Bool("import", false, "turn old bugs/*.json reports (the files given) into issues")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		switch {
+		case *sendFlag && (*importFlag || fs.NArg() > 0):
+			return fmt.Errorf("--send takes no description or files\n\nExample:\n  issue-cli report-bug --send")
+		case *importFlag && fs.NArg() == 0:
+			return fmt.Errorf("--import needs the report files\n\nExample:\n  issue-cli report-bug --import ~/Work/bugs/*.json")
+		case !*sendFlag && fs.NArg() == 0:
+			return fmt.Errorf("report-bug requires a description\n\nExample:\n  issue-cli report-bug \"transition command rejects valid status name with trailing space\"")
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	rest := fs.Args()
-	switch {
-	case *sendFlag && (*importFlag || len(rest) > 0):
-		return fmt.Errorf("--send takes no description or files\n\nExample:\n  issue-cli report-bug --send")
-	case *importFlag && len(rest) == 0:
-		return fmt.Errorf("--import needs the report files\n\nExample:\n  issue-cli report-bug --import ~/Work/bugs/*.json")
-	case !*sendFlag && len(rest) == 0:
-		return fmt.Errorf("report-bug requires a description\n\nExample:\n  issue-cli report-bug \"transition command rejects valid status name with trailing space\"")
-	}
 
 	engine, why := findEngineProject(ctx)
 	var sender clibug.Sender
@@ -342,6 +352,10 @@ func printOutcome(ctx *Context, o reportOutcome) {
 		printFoundIn(w, o)
 		printMaybeFixed(w, o)
 	case "commented":
+		if o.Matched == "fixed" {
+			printFixed(w, o)
+			return
+		}
 		how := ""
 		if o.Matched == "error" {
 			how = " (same quoted error)"
@@ -361,6 +375,21 @@ func printOutcome(ctx *Context, o reportOutcome) {
 	default:
 		fmt.Fprintf(ctx.Stderr, "report lost: %s\n", o.Reason)
 	}
+}
+
+// printFixed says the report's bug was fixed after the reporter's build.
+func printFixed(w io.Writer, o reportOutcome) {
+	fmt.Fprintf(w, "✓ Already fixed: added your report to closed cli-bug issue %s on the %s board (%d reports)\n", o.Slug, o.Project, o.Reports)
+	fmt.Fprintf(w, "file: %s\n", o.File)
+	by := ""
+	if o.FixedBy != o.Slug {
+		by = " (" + o.FixedBy + ")"
+	}
+	fmt.Fprintf(w, "Your build %s lacks its fix%s:\n", o.Build, by)
+	for _, c := range o.Fix {
+		fmt.Fprintf(w, "  - %s %s\n", c.SHA, c.Subject)
+	}
+	fmt.Fprintln(w, "  Use a build of "+o.Branch+" (in the engine repo: go build -o ./issue-cli ./cmd/issue-cli). Still broken there? Report it from that build: it files a new issue.")
 }
 
 // printMaybeFixed lists the commits since the reporter's build that touch
@@ -406,6 +435,8 @@ func (b *boardSender) Send(r clibug.Report) (clibug.Result, error) {
 	key := clibug.NormalizeTitle(title)
 	again := clibug.NormalizeTitle(title + " (again)")
 	var closedMatch *tracker.Issue
+	// The closed title matches, the "(again)" ones after the first reports.
+	var closedFirst, closedAgain []*tracker.Issue
 	for _, issue := range issues {
 		if !hasLabel(issue, clibug.Label) {
 			continue
@@ -417,6 +448,9 @@ func (b *boardSender) Send(r clibug.Report) (clibug.Result, error) {
 		if closed(issue) {
 			if k == key {
 				closedMatch = issue
+				closedFirst = append(closedFirst, issue)
+			} else {
+				closedAgain = append(closedAgain, issue)
 			}
 			continue
 		}
@@ -435,6 +469,9 @@ func (b *boardSender) Send(r clibug.Report) (clibug.Result, error) {
 				return res, err
 			}
 		}
+	}
+	if fix := b.predatedFix(r, issues, append(closedFirst, closedAgain...)); fix != nil {
+		return b.commentFixed(fix, r)
 	}
 	if closedMatch != nil {
 		title += " (again)"
@@ -509,14 +546,7 @@ func (b *boardSender) comment(issue *tracker.Issue, r clibug.Report) (clibug.Res
 			return clibug.Result{}, err
 		}
 	}
-	comments, _ := tracker.LoadComments(issue.FilePath)
-	n := 1
-	for _, c := range comments {
-		if strings.HasPrefix(c.Text, "report:") {
-			n++
-		}
-	}
-	res := b.withMilestone(clibug.Result{Kind: "commented", Project: b.engine.Slug, Slug: issue.Slug, File: issue.FilePath, Reports: n}, r, milestone)
+	res := b.withMilestone(clibug.Result{Kind: "commented", Project: b.engine.Slug, Slug: issue.Slug, File: issue.FilePath, Reports: reportCount(issue.FilePath)}, r, milestone)
 	res.MaybeFixed, res.Branch = fixed, branch
 	return res, nil
 }
@@ -525,15 +555,20 @@ func (b *boardSender) comment(issue *tracker.Issue, r clibug.Report) (clibug.Res
 // set) since the reporter's build that touch an error the report quotes,
 // and names that branch.
 func (b *boardSender) maybeFixed(r clibug.Report) ([]clibug.Commit, string) {
-	branch := "main"
-	if wf := b.engine.LoadWorkflow(); wf != nil && wf.CI.Enabled() && strings.TrimSpace(wf.CI.Branch) != "" {
-		branch = strings.TrimSpace(wf.CI.Branch)
-	}
+	branch := b.mainBranch()
 	quotes := clibug.QuotedErrors(r.Text)
 	if len(quotes) == 0 {
 		return nil, branch
 	}
 	return clibug.FixedSince(b.engine.Root(), branch, r.Version, quotes), branch
+}
+
+// mainBranch is the engine's branch fixes land on: ci.branch, else main.
+func (b *boardSender) mainBranch() string {
+	if wf := b.engine.LoadWorkflow(); wf != nil && wf.CI.Enabled() && strings.TrimSpace(wf.CI.Branch) != "" {
+		return strings.TrimSpace(wf.CI.Branch)
+	}
+	return "main"
 }
 
 // rcMilestone is the engine board's version: label for the release a

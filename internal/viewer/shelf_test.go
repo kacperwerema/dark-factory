@@ -50,7 +50,7 @@ func TestCompanyShelf(t *testing.T) {
 	a, _ := shelfProject(t)
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	code, html := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	code, html := getBody(t, ts.URL+"/p/agents/company")
 	if code != 200 {
 		t.Fatalf("status %d: %s", code, html)
 	}
@@ -61,9 +61,6 @@ func TestCompanyShelf(t *testing.T) {
 		`href="/p/agents/shelf?dept=product" data-testid="company.room.outputs"><span class="wb-chip wb-chip--you">📦 1 to review</span><span class="wb-shelf-week">1 made this week</span>`,
 		// HQ: the total and the newest first.
 		`data-testid="company.hq.outputs"`, `<b>Outputs</b><span class="wb-chip wb-chip--you">2 to review</span>`,
-		// Waiting on you: a row per department with outputs in review.
-		`href="/p/agents/shelf?dept=marketing&amp;state=review" data-testid="company.queue.outputs"`, `1 Marketing output</span>`,
-		`1 Product output</span>`,
 	)
 	if i, j := strings.Index(html, "Weekly report"), strings.Index(html, "Acme FAQ"); i < 0 || j < 0 || i > j {
 		t.Errorf("HQ lists the newest first: report at %d, FAQ at %d", i, j)
@@ -78,7 +75,7 @@ func TestCompanyWithoutOutputs(t *testing.T) {
 	a.Departments = []tracker.Department{{Name: "Marketing", Systems: []string{"UI"}}}
 	ts := newTestServer(t, []tracker.Project{a})
 	defer ts.Close()
-	_, html := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, html := getBody(t, ts.URL+"/p/agents/company")
 	for _, id := range []string{"company.room.outputs", "company.hq.outputs", "company.queue.outputs"} {
 		if strings.Contains(html, id) {
 			t.Errorf("no outputs, but the page has %s", id)
@@ -155,7 +152,7 @@ func TestShelfReview(t *testing.T) {
 		t.Errorf("rejected = %+v", o)
 	}
 	// Nothing in review now: no chip, no waiting row.
-	_, html := getBody(t, ts.URL+"/p/agents/company?classic=1")
+	_, html := getBody(t, ts.URL+"/p/agents/company")
 	if strings.Contains(html, "to review</span>") || strings.Contains(html, "company.queue.outputs") {
 		t.Error("the company page still shows outputs to review")
 	}

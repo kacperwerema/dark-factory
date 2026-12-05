@@ -67,6 +67,7 @@ func waitForFile(t *testing.T, path string) string {
 // a multi-line prompt lands one line per write and a reader polling at the
 // wrong moment (a loaded machine widens it) sees only the first line.
 func TestFakeAgentRecordsAreNeverSeenHalfWritten(t *testing.T) {
+	t.Parallel()
 	script := filepath.Join(t.TempDir(), "claude")
 	standin.Write(t, script, fakeAgentScript)
 	prompt := "first line\n\nsecond line\nlast line"

@@ -18,7 +18,7 @@ The Workflow system covers the workflow engine, transition logic, validation rul
 - `internal/tracker/workflow_validators.go` — dispatcher for structured rules: translates `WorkflowAction` + `Issue` into the narrow types accepted by the validations sub-package
 - `internal/tracker/validations/` — leaf package with one file per structured validator (`field_in.go`, `has_section.go`, `command_succeeds.go`, …); each file registers its `CheckFn` in the `Registry` map. Add a new validator by dropping a file in here and ensuring `init()` calls `register(name, fn)`
 - `internal/tracker/workflow_preview.go` — `PreviewTransition` and the `TransitionPreview*` types
-- `internal/tracker/workflow_merge.go` — `Clone`, `ForSystem`, `Merge` (per-system overlay handling; `replace: true` edges). `Clone` lists the fields by hand: a new `WorkflowConfig` field needs a line there, and `TestCloneCopiesEveryField` fails, naming the field, until it has one. A department's file takes the `ProjectWideKeys` blocks from Product's file in `departmentWorkflow` (`internal/tracker/department_workflow.go`); `TestDepartmentWorkflowCopiesEveryField` checks that every other field comes from the department's own file.
+- `internal/tracker/workflow_merge.go` — `Clone`, `ForSystem`, `Merge` (per-system overlay handling; `replace: true` edges). `Clone` lists the fields by hand: a new `WorkflowConfig` field needs a line there, and `TestCloneCopiesEveryField` fails, naming the field, until it has one. A department's file takes the `ProjectWideKeys` blocks from Product's file in `departmentWorkflow` (`internal/tracker/department_workflow.go`); `TestDepartmentWorkflowCopiesEveryField` checks that every other field comes from the department's own file. `internal/tracker/testdata/workflow-keys.txt` freezes every key `WorkflowConfig` reads, one `path: type` line per key (`list of X`, `map of X`, `object`, a scalar kind, `custom <Type>` for a type with its own `UnmarshalYAML`): `TestWorkflowKeysAreFrozen` fails on a key removed, renamed or read as another type, since a project's workflow.yaml that sets it would stop meaning what it did, and passes on a new key with a `-v` note naming it. After a meant change (a removal goes in the changelog), rewrite the list with `go test ./internal/tracker -run TestWorkflowKeysAreFrozen -update-workflow-keys`. Bundled templates' keys are not in it.
 - `internal/tracker/workflow_types.go` — `ForType`, `ForIssue` (base → type → system), `ResolveType`, `RetypeStatus`, `Lint` for types of work
 - `internal/tracker/workflow_schema.go` — reflection-based YAML schema docs
 - `internal/tracker/heading.go` — shared section/heading helpers used by both workflow and issue code
@@ -35,7 +35,7 @@ A workflow defines:
 
 - **Statuses** — ordered lifecycle stages with descriptions and prompts
 - **Transitions** — allowed moves between statuses with ordered actions
-- **Board config** — which columns and card fields appear on the kanban board
+- **Board config** — which fields a crate on the hall shows (`card_fields`)
 - **System overlays** — per-system prompt and transition overrides
 - **Types of work** — per-type paths through the statuses, picked by the issue's `type:` ([Types of Work](types.md))
 - **The fresh critic** — the `critique` rule and `critique:` block: a read-only agent given only paths reads the work before a gate, and its blocks findings hold the gate ([The Fresh Critic](critique.md))
@@ -71,7 +71,7 @@ Behavior:
 - `in progress → waiting-for-team-input` is still valid (ordinary forward step).
 - Backward transitions into an optional status still require an explicit `transitions:` edge.
 - `issue-cli process workflow`, `issue-cli process transitions`, `issue-cli stats`, and `issue-cli show <slug>` all render `(optional)` next to the status name.
-- In the web UI, optional board columns show an `optional` badge and italic title; on the graph view the node uses a dashed border and the incoming arrow is dashed.
+- In the web UI, optional statuses have a dashed `optional` badge on their hall station; on the graph view the node uses a dashed border and the incoming arrow is dashed.
 - The default `== Next ==` hint printed by `issue-cli transition` and `issue-cli start` points at the first non-optional status after the current one, with any intervening optional statuses listed under an `Optional side-paths:` block. This keeps agents on the required path by default while still surfacing the sidesteps.
 - Below the transition command line, the hint also prints the next transition's contract: a `Requires:` sub-block listing every validation rule and approval gate that blocks the transition, and a `Will:` sub-block listing every side-effect (appended sections, frontmatter changes, prompt injection). Wording matches `issue-cli process transitions` exactly (both come from `tracker.DescribeAction`). Either bucket is omitted when empty so transitions with no rules render unchanged. Agents should read the contract before attempting the transition rather than discover requirements via validation errors. The `transition --json` output carries the same data as `next_requires` / `next_side_effects` (omitempty).
 - When the next step requires a human approval (other than `done`), the hint shows the plain command (`issue-cli start <slug>` from a handoff status, otherwise `issue-cli transition …`) followed by a one-line note: tell the human what to approve, then stop and end the turn. JSON carries it as `next_command` / `next_command_note`. Agents don't block or poll; the approval notification resumes them.
@@ -82,12 +82,12 @@ Side statuses are never suggested as the next step. `WorkflowConfig.IsSideStatus
 
 ### Approvals on Optional Side-Paths
 
-When a transition targets an `optional: true` status **and** has a `require_human_approval` action, the detail view does not render the approval checkbox inline alongside the required-path approval — that would put two pending approvals side-by-side and obscure the default next step. Instead:
+When a transition targets an `optional: true` status **and** has a `require_human_approval` action, the station does not list it alongside the required-path approval — that would put two pending approvals side-by-side and obscure the default next step. Instead:
 
-- Every required-path approval (target is non-optional) renders as a normal checkbox. If a status has more than one non-optional approval transition, each one renders its own approve button — they are not collapsed into a single control, so every required approval is reachable from the detail view.
-- Each optional-path approval renders as a CTA button. Clicking the CTA reveals the same approval checkbox for that specific transition (with a Cancel link to collapse back). If the issue's `human_approval` already matches the optional target, the widget starts revealed and the CTA is suppressed.
+- Every required-path approval (target is non-optional) is a move on the stamp. If a status has more than one non-optional approval transition, each is its own move, so every required approval is reachable from the station.
+- Each optional-path approval is in its own fold, named by the CTA. If the issue's `human_approval` already matches the optional target, the fold starts open.
 
-The CTA button label is configurable via a `cta_label` field on the transition:
+The fold's label is configurable via a `cta_label` field on the transition:
 
 ```yaml
 transitions:
@@ -164,7 +164,7 @@ A transition with `from: "*"` matches every source status that lacks a more spec
 
 ## Global Status (`global: true`)
 
-A status marked `global: true` is an escape hatch: transitions out of it to any other status are allowed, regardless of the linear lifecycle. The board column renders a `global` badge next to the existing `optional` badge. Combine with `from: "*"` to build parked states (deferred, blocked, on-hold) without having to enumerate every edge.
+A status marked `global: true` is an escape hatch: transitions out of it to any other status are allowed, regardless of the linear lifecycle. The hall's station renders a `global` badge next to the existing `optional` badge. Combine with `from: "*"` to build parked states (deferred, blocked, on-hold) without having to enumerate every edge.
 
 ## Status roles (`role:`)
 
@@ -211,7 +211,7 @@ Statuses support `side_effects` that run automatically after a transition:
 
 ## Custom Actions
 
-Custom actions are one-shot agent buttons rendered on the issue detail view, below the built-in Claude/Codex dispatch buttons. Unlike a transition, an action does **not** validate or mutate the issue — it just opens a tmux agent session briefed with a fixed prompt. Use them for lightweight coordination tasks ("defer to team", "summarize for standup", "draft a release note").
+Custom actions are one-shot agent buttons on the station's Agent card, under ⋯ More with the other dispatch buttons. Unlike a transition, an action does **not** validate or mutate the issue — it just opens a tmux agent session briefed with a fixed prompt. Use them for lightweight coordination tasks ("defer to team", "summarize for standup", "draft a release note").
 
 Top-level `issue_actions:` list in `workflow.yaml`:
 
@@ -228,7 +228,7 @@ issue_actions:
 
 > **Backward compatibility:** `issue_actions` was originally named `actions`. The old `actions:` key still works as a deprecated alias — existing configs need no change. If both are present, `issue_actions` entries win on an id clash and legacy-only ids are merged in. Prefer `issue_actions` in new configs; it parallels `project_actions`.
 
-- Each action becomes a button on every issue's detail view.
+- Each action becomes a button on every issue's station.
 - Clicking it POSTs to `/p/<project>/issue/<slug>/action/<id>`, which dispatches a fresh agent.
 - The session name is `agent-<slug>-<id>`, separate from the main `agent-<slug>` dispatch session, so an action runs alongside (not on top of) a working agent.
 - Actions run in the project checkout, not a per-issue worktree — they are lightweight prompts, not code-change sessions.
@@ -236,7 +236,7 @@ issue_actions:
 
 ### Project-Level Actions
 
-Project-level actions are the same one-shot agent buttons, but **not bound to a single issue**. They render on every project page, under **Actions** in the sidebar, below **Spawn lead**. Use them for project-wide chores ("triage the backlog", "summarize all in-progress work for standup").
+Project-level actions are the same one-shot agent buttons, but **not bound to a single issue**. They render on the company floor (`/p/<project>/company`, HQ's room, the **PROJECT ACTIONS** fold) and, on the classic pages, under **Actions** in the sidebar, below **Spawn lead**. Use them for project-wide chores ("triage the backlog", "summarize all in-progress work for standup").
 
 Top-level `project_actions:` list in `workflow.yaml`, with the same fields as `actions:`:
 
@@ -249,12 +249,12 @@ project_actions:
       Review every backlog issue in {{project}} and propose a priority order.
 ```
 
-- Each action renders as a button on the list, board, and graph views.
+- Each action renders as a button on the company floor and in the classic pages' sidebar.
 - Clicking it POSTs to `/p/<project>/action/<id>`, which dispatches a fresh agent with no issue slug.
 - The session name is `agent-<project-slug>-<id>`.
 - Like issue actions, they run in the project checkout (never a worktree).
 - Because there is no issue context, prompts are templated with `{{project}}` (the project name) only. Unrecognized `{{...}}` tokens are left verbatim.
-- The bar always starts with **Spawn lead**, even when `project_actions:` is empty: it starts (or re-attaches to) the project lead, `lead-<project>`. See the next section.
+- The sidebar's Actions always start with **Spawn lead**, even when `project_actions:` is empty: it starts (or re-attaches to) the project lead, `lead-<project>`. See the next section.
 
 ### Lead Brief (`leads:`)
 
@@ -441,6 +441,7 @@ Command details: [CLI overview](../CLI/overview.md#workflow-upgrade).
    - When a bundled template has the feature, re-run `issue-cli workflow scan --template <name>` in the checkout: it rewrites that template's `features:` record from the checkout's catalog (`--dry-run` prints it; outside a checkout it prints the bundled copy). A change to a template's `features:` record alone needs no stamp bump.
    - When the viewer shows something without the key (system pages from `system:`, Branches in Metrics, the default CHANGELOG.md), say so in `what:` and keep the title on what the key adds, so the entry doesn't read as a switch.
 2. To bump an existing entry, run `issue-cli workflow catalog-bump <id>[,<id>] [--version vX.Y.Z] [--dry-run]` in the repository: it sets the entry's `version:` (default the next release) wherever the entry lives, raises the `template: <name>@<version>` stamp of every bundled template the entry applies to, and moves each template's record line `<id>@<old>` to the new version, editing only those lines. catalog-check's fix line and the template tests name it. If a bundled template's workflow changes, bump its stamp; either way re-run `issue-cli workflow scan --template <name>` so its `features:` record matches.
+   - **Bump or n/a.** A change to an entry's `sources:` asks which one, and the test is the project that already has the entry: should its Updates tab offer the entry again? A bump does exactly that (an installed entry with a newer catalog version is proposed as an update), so bump when that project would adopt something new: the entry's `snippet:`, `what:`, `setup:` or `question:` changes, the key takes a new value or field, or the key now means something its workflow.yaml should be looked at again for. Rewrite the changed `what:` or snippet in the same commit. Write `Catalog: n/a <id> <why>` when that project keeps its workflow.yaml as it is and gets the change with the new binary: a bug fix, a refactor, a new case handled behind the same key, wording the command prints. Say in `<why>` which of these it is and that the entry's `what:` still holds (`Catalog: n/a owner-only-gates what: unchanged, the trial case reaches every project with the binary`). When the design names a bump and the build finds the n/a fits (or the other way round), record the switch as a D-n.
 3. `make validate` enforces it:
    - `go test ./internal/workflowupgrade/` checks that every field is filled, ids are unique, snippets parse and are detected by their own probes, each probe has at most one condition and its path resolves in the `WorkflowConfig` structs, every source matches a tracked file (and its `#Symbol` exists), every stamp version has an entry, no entry is newer than its template's stamp, and each template's record equals what scan detects in it, in catalog order. Each failure names its fix: the expected `features:` block in order, `<folder>/**` for a bare folder, the `rule_in:` to add, `@prompt` alone.
    - `TestEveryWorkflowFeatureHasACatalogEntry` fails on a `workflow.yaml` key with no entry: every top-level key, the sub-keys of `ci`, `ci.run[]`, `health`, `leads`, `workbench` and `workbench.systems.*`, every validator rule and every action type. A key counts when a probe starts at it or an entry's snippet sets it; the rest go in `NonFeatureKeys` (internal/workflowupgrade/keys.go) with a reason (a stale line fails too). catalog-check runs the same key check on the branch (`KeyProblems`), so a new key with no `detect:` path fails there with its fix: the `- path: <key>` line to add, the entries already probing its block, a new entry, or the allowlist. It asks only about keys whose yaml tag is in the checkout's `internal/tracker`, so a newer build doesn't ask about keys the branch lacks.

@@ -64,7 +64,7 @@ var WorkflowValidationRules = []SchemaNamedDoc{
 	{Name: "citations_current: since <YYYY-MM-DD>", Description: "No decision ref the body cites (outside its own '## Decisions' and '(replaces …)') is replaced or expired; the refusal names the replacer. Issues created before the date pass"},
 	{Name: "decisions_respected: since <YYYY-MM-DD>", Description: "When the work branch's own changes (three-dot diff from its merge-base with main) touch the paths: of an active hard decision, whatever its scope or at:, the body cites that ref (an 'n/a <ref>' line doesn't count) and the issue has no open challenge of its own on it. No recorded base or branch: passes with a warning. Issues created before the date pass. Under YOLO a hold passes and posts a yolo-hold: comment for review"},
 	{Name: "has_assignee", Description: "Issue must have a non-empty assignee"},
-	{Name: "all_checkboxes_checked", Description: "Every checkbox in the body must be checked"},
+	{Name: "all_checkboxes_checked", Description: "Every checkbox in the body must be checked; 'all_checkboxes_checked: except owner' leaves out the boxes only the owner ticks (Human Testing, or marked \"(owner)\")"},
 	{Name: "section_checkboxes_checked: <Title>", Description: "'## <Title>' section must exist with at least one checkbox, and every checkbox in it must be checked"},
 	{Name: "has_test_plan", Description: "Body must contain '## Test Plan' with '### Automated' and '### Manual' subsections"},
 	{Name: "has_comment_prefix: <prefix>", Description: "At least one comment must start with the given prefix (e.g. 'tests:', 'docs:')"},
@@ -92,55 +92,89 @@ var WorkflowValidationRules = []SchemaNamedDoc{
 }
 
 // WorkflowSchemaSections returns the YAML schema for workflow.yaml, derived by
-// reflecting the struct tags on the workflow types. Adding a new `yaml:"..."`
-// field to any of these structs surfaces it here automatically, so the CLI
-// docs cannot drift from the parser.
+// reflecting the struct tags on the workflow types. It walks every field from
+// WorkflowConfig down, so a struct reached through a `yaml:"..."` field gets
+// its own section without anyone listing it, and a new field on any of them
+// surfaces here automatically: the CLI docs cannot drift from the parser. A
+// struct reached by more than one path is listed once, at the first path the
+// walk (field order, depth first) finds.
 func WorkflowSchemaSections() []SchemaSection {
-	return []SchemaSection{
-		{Path: "(top level)", Title: "WorkflowConfig", Fields: schemaFieldsOf(reflect.TypeOf(WorkflowConfig{}))},
-		{Path: "features", Title: "FeatureRecord", Fields: schemaFieldsOf(reflect.TypeOf(FeatureRecord{}))},
-		{Path: "statuses[]", Title: "WorkflowStatus", Fields: schemaFieldsOf(reflect.TypeOf(WorkflowStatus{}))},
-		{Path: "transitions[]", Title: "WorkflowTransition", Fields: schemaFieldsOf(reflect.TypeOf(WorkflowTransition{}))},
-		{Path: "transitions[].actions[]", Title: "WorkflowAction", Fields: schemaFieldsOf(reflect.TypeOf(WorkflowAction{}))},
-		{Path: "transitions[].fields[]", Title: "WorkflowField", Fields: schemaFieldsOf(reflect.TypeOf(WorkflowField{}))},
-		{Path: "board", Title: "WorkflowBoardConfig", Fields: schemaFieldsOf(reflect.TypeOf(WorkflowBoardConfig{}))},
-		{Path: "systems[<name>]", Title: "WorkflowOverlay", Fields: schemaFieldsOf(reflect.TypeOf(WorkflowOverlay{}))},
-		{Path: "types[<name>]", Title: "WorkflowType", Fields: schemaFieldsOf(reflect.TypeOf(WorkflowType{}))},
-		{Path: "actions[]", Title: "CustomAction", Fields: schemaFieldsOf(reflect.TypeOf(CustomAction{}))},
-		{Path: "leads", Title: "LeadsConfig", Fields: schemaFieldsOf(reflect.TypeOf(LeadsConfig{}))},
-		{Path: "scoring", Title: "ScoringConfig", Fields: schemaFieldsOf(reflect.TypeOf(ScoringConfig{}))},
-		{Path: "scoring.formula", Title: "ScoringFormula", Fields: schemaFieldsOf(reflect.TypeOf(ScoringFormula{}))},
-		{Path: "scoring.formula.due_date", Title: "ScoringDueDate", Fields: schemaFieldsOf(reflect.TypeOf(ScoringDueDate{}))},
-		{Path: "scoring.formula.age", Title: "ScoringAge", Fields: schemaFieldsOf(reflect.TypeOf(ScoringAge{}))},
-		{Path: "workbench", Title: "WorkbenchConfig", Fields: schemaFieldsOf(reflect.TypeOf(WorkbenchConfig{}))},
-		{Path: "workbench.systems[<name>]", Title: "WorkbenchSystem", Fields: schemaFieldsOf(reflect.TypeOf(WorkbenchSystem{}))},
-		{Path: "workbench.systems[<name>].families[<name>]", Title: "WorkbenchFamily", Fields: schemaFieldsOf(reflect.TypeOf(WorkbenchFamily{}))},
-		{Path: "workbench.metrics", Title: "WorkbenchMetrics", Fields: schemaFieldsOf(reflect.TypeOf(WorkbenchMetrics{}))},
-		{Path: "workbench.balance", Title: "WorkbenchBalance", Fields: schemaFieldsOf(reflect.TypeOf(WorkbenchBalance{}))},
-		{Path: "workbench.pages[]", Title: "WorkbenchPage", Fields: schemaFieldsOf(reflect.TypeOf(WorkbenchPage{}))},
-		{Path: "ci", Title: "CIConfig", Fields: schemaFieldsOf(reflect.TypeOf(CIConfig{}))},
-		{Path: "ci.run[]", Title: "CICommand", Fields: schemaFieldsOf(reflect.TypeOf(CICommand{}))},
-		{Path: "deploy[]", Title: "DeployStep", Fields: schemaFieldsOf(reflect.TypeOf(DeployStep{}))},
-		{Path: "critique", Title: "CritiqueConfig", Fields: schemaFieldsOf(reflect.TypeOf(CritiqueConfig{}))},
-		{Path: "health", Title: "HealthConfig", Fields: schemaFieldsOf(reflect.TypeOf(HealthConfig{}))},
+	var out []SchemaSection
+	seen := map[reflect.Type]bool{}
+	var walk func(path string, t reflect.Type)
+	walk = func(path string, t reflect.Type) {
+		t = schemaDeref(t)
+		if t.Kind() != reflect.Struct || seen[t] {
+			return
+		}
+		fields := schemaFieldsOf(t)
+		if len(fields) == 0 {
+			return
+		}
+		seen[t] = true
+		if path == "" {
+			out = append(out, SchemaSection{Path: "(top level)", Title: t.Name(), Fields: fields})
+		} else {
+			out = append(out, SchemaSection{Path: path, Title: t.Name(), Fields: fields})
+		}
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			name, ok := schemaYAMLName(f)
+			if !ok {
+				continue
+			}
+			child := name
+			if path != "" {
+				child = path + "." + name
+			}
+			ft := schemaDeref(f.Type)
+			for {
+				switch ft.Kind() {
+				case reflect.Slice, reflect.Array:
+					child += "[]"
+					ft = schemaDeref(ft.Elem())
+					continue
+				case reflect.Map:
+					child += "[<name>]"
+					ft = schemaDeref(ft.Elem())
+					continue
+				}
+				break
+			}
+			walk(child, ft)
+		}
 	}
+	walk("", reflect.TypeOf(WorkflowConfig{}))
+	return out
+}
+
+func schemaDeref(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+	return t
+}
+
+// schemaYAMLName is a field's workflow.yaml key, false when it has none.
+func schemaYAMLName(f reflect.StructField) (string, bool) {
+	yamlTag := f.Tag.Get("yaml")
+	if yamlTag == "" || yamlTag == "-" {
+		return "", false
+	}
+	name := strings.TrimSpace(strings.Split(yamlTag, ",")[0])
+	return name, name != ""
 }
 
 func schemaFieldsOf(t reflect.Type) []SchemaFieldDoc {
 	var out []SchemaFieldDoc
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		yamlTag := f.Tag.Get("yaml")
-		if yamlTag == "" || yamlTag == "-" {
-			continue
-		}
-		parts := strings.Split(yamlTag, ",")
-		name := strings.TrimSpace(parts[0])
-		if name == "" {
+		name, ok := schemaYAMLName(f)
+		if !ok {
 			continue
 		}
 		optional := false
-		for _, p := range parts[1:] {
+		for _, p := range strings.Split(f.Tag.Get("yaml"), ",")[1:] {
 			if strings.TrimSpace(p) == "omitempty" {
 				optional = true
 			}

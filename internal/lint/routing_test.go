@@ -141,3 +141,40 @@ func TestRoutingLintReadsRuleModels(t *testing.T) {
 		t.Fatalf("findings = %s", got)
 	}
 }
+
+func TestStageModelsLint(t *testing.T) {
+	good := routingBase + `routing:
+  stages:
+    build_model: claude-sonnet-5-5
+    build_from: done
+`
+	if got := routingFindings(t, good); len(got) != 0 {
+		t.Fatalf("findings = %q", got)
+	}
+	bad := routingBase + `routing:
+  stages:
+    plan_model: "opus; rm"
+    build_model: claude-sonnet-5-5
+    build_from: in design
+    types: [chore]
+    agent: gemini
+`
+	got := strings.Join(routingFindings(t, bad), "\n")
+	for _, want := range []string{
+		`routing stages: model "opus; rm" is not a model name`,
+		`build_from "in design" is the design status`,
+		`types: "chore" is no type of this file`,
+		"routing stages agent: gemini is not installed",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	half := routingBase + `routing:
+  stages:
+    build_from: done
+`
+	if got := strings.Join(routingFindings(t, half), "\n"); !strings.Contains(got, "names only one of build_model and build_from") {
+		t.Errorf("half-set: %q", got)
+	}
+}

@@ -164,12 +164,18 @@ func printBriefMemories(w io.Writer, ctx *Context, b *dispatchBrief, issue *trac
 	return used
 }
 
+// since says a comment of that date was made after the briefing was written.
+func (b *dispatchBrief) since(date string) bool {
+	t, ok := tracker.CommentTime(date)
+	return ok && t.After(b.at)
+}
+
 // printBriefComments prints the comments made on issue after its briefing
 // was written: the briefing embeds the body, not what came later.
 func printBriefComments(w io.Writer, b *dispatchBrief, issue *tracker.Issue) {
 	var fresh []tracker.Comment
 	for _, c := range issue.Comments() {
-		if t, ok := tracker.CommentTime(c.Date); ok && t.After(b.at) {
+		if b.since(c.Date) {
 			fresh = append(fresh, c)
 		}
 	}
@@ -180,6 +186,35 @@ func printBriefComments(w io.Writer, b *dispatchBrief, issue *tracker.Issue) {
 	for _, c := range fresh {
 		fmt.Fprintf(w, "- #%d %s %s: %s\n", c.ID, tracker.CommentAuthor(c), c.Date, normSpace(c.Text))
 	}
+}
+
+// startLeadHeading is the line start's block of lead: comments opens with.
+const startLeadHeading = "== Lead comments =="
+
+// startLeadComments are the lead: comments a start would otherwise hide.
+// The briefing embeds the body, never the comments, and start's comments
+// block holds only those made since: one from before the dispatch reached
+// no worker. Left out are the ones the comments block prints (since the
+// briefing) and the ones the briefing quotes. A nil brief has neither.
+func startLeadComments(ctx *Context, b *dispatchBrief, issue *tracker.Issue) []leadComment {
+	var out []leadComment
+	for _, c := range newLeadComments(issue.Comments(), time.Time{}, false, commentAuthor(ctx.Project, issue)) {
+		if b != nil && (b.since(c.Date) || b.has(c.Text)) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// printStartLeadComments prints start's lead comments block.
+func printStartLeadComments(ctx *Context, b *dispatchBrief, issue *tracker.Issue) {
+	comments := startLeadComments(ctx, b, issue)
+	if len(comments) == 0 {
+		return
+	}
+	fmt.Fprintln(ctx.Stdout)
+	printLeadComments(ctx.Stdout, startLeadHeading, comments)
 }
 
 // briefMemoryRunes is how much of a memory's text a dispatched worker's

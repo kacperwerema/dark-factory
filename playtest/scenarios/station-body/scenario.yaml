@@ -1,0 +1,13 @@
+# The station's approvals and body (G64, G76). ui/gated sits in design with
+# its checklist done: approve → in progress, → backlog, backlog and then in
+# progress, or one of two optional statuses. Its body is blocks 0-7 (0 and 1
+# the intro, 2 Findings, 3 its line, 4 the data table, 5 After, 6 the last
+# line); its data sidecar has three rows, and an agent's comment is on block 1.
+# ui/bare has an empty body and a comment on block 0; ui/cut has a comment past
+# the end of its body (block 9 of 0-2).
+title: Station body - approvals, comments on a block, the data table
+project:
+  name: Station Body Demo
+  slug: sb
+issues: tracker
+workflow: workflow.yaml

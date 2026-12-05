@@ -1,0 +1,82 @@
+session: project-actions
+issue: ui/workshop-project-actions-run-the-workflows-project-actions-from-a-workshop-board-page-gap-g2
+title: "The company floor runs the workflow's project actions"
+scenario: project-actions
+
+# TP4 starts an agent that is `true`, a stand-in, and re-attaches to a session
+# started as `cat`: no real agent runs.
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_zero_size_text, styles_applied, one_primary]
+  console: no_errors
+  # TP5's refusal is the point of the step.
+  console_ignore: ['status of 400 \(Bad Request\) \(http://[^)]*/p/[^/]+/action/stock-check:']
+
+steps:
+  - id: TP4
+    title: HQ's room has the actions in a closed fold; a run shows its steps, session and prompt in a dialog
+    proves: [AC1]
+    setup:
+      - open: "/p/{project}/company#room-hq"
+      - tmux: [new-session, -d, -s, agent-depot-triage-backlog, cat]
+    act:
+      - check: { text_contains: { target: floor.actions.open, text: "PROJECT ACTIONS · 3" } }
+      - check: { hidden: floor.actions.row.triage-backlog }
+      - click: floor.actions.open
+      - check: { visible: [floor.actions.row.triage-backlog, floor.actions.row.stock-check] }
+      - click: floor.actions.row.triage-backlog
+      - wait_for: { visible: floor.actions.session, ms: 5000 }
+      - check: { text_contains: { target: floor.actions.steps, text: "It already runs" } }
+      - check: { text_contains: { target: floor.actions.session, text: "tmux session: agent-depot-triage-backlog" } }
+      - check: { hidden: floor.actions.prompt }
+      - click: floor.actions.close
+      - click: floor.actions.row.count-crates
+      - wait_for: { visible: floor.actions.prompt, ms: 10000 }
+      - click: floor.actions.prompt
+    checks:
+      - visible: floor.actions.dialog
+      - text_contains: { target: floor.actions.dialog, text: "Count crates" }
+      - text_contains: { target: floor.actions.session, text: "tmux session: agent-depot-count-crates" }
+      - text_contains: { target: floor.actions.prompt, text: "Count the crates in Depot." }
+      - tmux: { session: agent-depot-triage-backlog, present: true }
+
+  - id: TP5
+    title: A refused action says so in the server's words and starts nothing; Close leaves the floor as it was
+    proves: [AC1]
+    setup:
+      - open: "/p/{project}/company#room-hq"
+    act:
+      - click: floor.actions.open
+      - click: floor.actions.row.stock-check
+      - wait_for: { text_contains: { target: floor.actions.steps, text: "Not started (400)" }, ms: 5000 }
+      - check: { text_contains: { target: floor.actions.steps, text: "an agent is a command name" } }
+      - check: { hidden: [floor.actions.session, floor.actions.prompt] }
+      - click: floor.actions.close
+    checks:
+      - hidden: floor.actions.dialog
+      - visible: floor.actions.row.stock-check
+      - tmux: { session: agent-depot-stock-check, present: false }
+
+  - id: TP6
+    title: On a phone the fold and its rows are thumb-sized
+    viewports: [390x844]
+    setup:
+      - open: "/p/{project}/company#room-hq"
+    act:
+      - click: floor.actions.open
+    checks:
+      - size: { target: floor.actions.open, min_height: 44 }
+      - size: { target: floor.actions.row.triage-backlog, min_height: 44 }
+      - size: { target: floor.actions.row.stock-check, min_height: 44 }
+
+  - id: TP7
+    title: The project actions read as part of HQ's room
+    viewports: [1440x900]
+    setup:
+      - open: "/p/{project}/company#room-hq"
+    act:
+      - click: floor.actions.open
+    targets: [floor.inspector.hq]
+    do: Open the fold in HQ's room and read it.
+    expect: The fold looks like the other sections of HQ's room and its rows read as buttons that start an agent.
+    why: Whether it fits the room and is easy to find is the owner's eye.

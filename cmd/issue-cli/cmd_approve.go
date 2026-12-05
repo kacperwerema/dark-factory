@@ -35,7 +35,7 @@ func init() {
 }
 
 func runApprove(ctx *Context, args []string) error {
-	slug, rest, err := requireSlug(args, "approve")
+	slug, rest, err := issueSlug(ctx, args, "approve")
 	if err != nil {
 		return err
 	}

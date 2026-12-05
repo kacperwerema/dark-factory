@@ -52,6 +52,9 @@ func issueTransitionContract(wf *tracker.WorkflowConfig, issue *tracker.Issue, f
 		}
 		t = &kept
 	}
+	if wf.BuildPlanGate(from, to) {
+		requires = append(requires, wf.BuildPlanRequirement())
+	}
 	for _, d := range transitionActionDescriptions(*t, wf) {
 		if strings.HasPrefix(d, "Side-effect:") {
 			sideEffects = append(sideEffects, d)

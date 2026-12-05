@@ -16,7 +16,7 @@ import (
 )
 
 // The lead's queue in the viewer (internal/queue): the Report's Queue card
-// (next 5, blocked, done today, the refill line, what queue next says) and
+// (the counts, the first 5 items, done today, the refill line, what queue next says) and
 // status.md's Queue: line. Read only: the viewer never writes the queue
 // (items whose issue shipped are reconciled in memory) and never starts a
 // worker from it.
@@ -41,8 +41,9 @@ type QueueRow struct {
 type QueueView struct {
 	Next      []QueueRow // the first queueCardRows active items
 	More      int        // active items beyond those
-	Active    int
-	Blocked   int
+	Active    int        // every active item, whatever it stands as
+	Counts    agentrun.QueueCounts
+	Ready     string // the first open item nothing holds; "" when none can start
 	DoneToday []QueueRow
 	Verdict   string // "start <slug> (…)" or "hold: …"
 	Refill    string
@@ -92,10 +93,11 @@ func queueView(proj *tracker.Project, issues []*tracker.Issue, prefix string, no
 		return r
 	}
 	v.Active = len(verdict.Items)
+	v.Counts = verdict.Counts
+	if it := verdict.NextReady(); it != nil {
+		v.Ready = it.Label()
+	}
 	for i, it := range verdict.Items {
-		if it.Blocked {
-			v.Blocked++
-		}
 		if i < queueCardRows {
 			v.Next = append(v.Next, row(it))
 		}
@@ -130,10 +132,15 @@ func queueStatusLine(v *QueueView) string {
 	if v.Error != "" {
 		return "Queue: " + v.Error
 	}
-	parts := []string{fmt.Sprintf("%d active", v.Active), fmt.Sprintf("%d blocked", v.Blocked), fmt.Sprintf("%d done today", len(v.DoneToday))}
-	if len(v.Next) > 0 {
-		parts = append(parts, "next "+v.Next[0].Label)
-	} else {
+	parts := []string{v.Counts.String(), fmt.Sprintf("%d done today", len(v.DoneToday))}
+	switch {
+	case v.Ready != "":
+		parts = append(parts, "next "+v.Ready)
+	case v.Counts.Open > 0:
+		parts = append(parts, "none of the open can start")
+	case v.Active > 0:
+		parts = append(parts, "none open")
+	default:
 		parts = append(parts, "only \"think up more\" left")
 	}
 	if v.LeadWaits > 0 {

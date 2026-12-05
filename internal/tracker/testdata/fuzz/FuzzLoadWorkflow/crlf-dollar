@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("statuses:\r\n  - name: \"$1\"\r\n    description: \"${x}\\n\"\r\nci:\r\n  run:\r\n    - cmd: make validate\r\n      tier: slow\r\nmax_red_rounds: -1\r\n")

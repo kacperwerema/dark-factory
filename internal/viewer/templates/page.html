@@ -18,7 +18,7 @@
             <h1 class="page-title">{{.Title}}</h1>
             <span class="project-page-source" data-testid="page.source">Project page <span class="mono">{{.Path}}</span>{{if .RawURL}} · changed <span data-testid="page.source.age" data-changed="{{.ChangedMs}}">—</span> · <a href="{{.RawURL}}" target="_blank" rel="noopener" data-testid="page.raw_link">Open raw</a><span data-testid="page.source.reloaded" hidden> · reloaded</span>{{end}}</span>
         </div>
-        {{if .IsStatus}}{{template "status-tabs" (statusTabs .Prefix false)}}{{end}}
+        {{if .IsStatus}}{{template "status-tabs" (statusTabs .Prefix)}}{{end}}
     </header>
     {{if .Problem}}
     <div class="project-page-body">

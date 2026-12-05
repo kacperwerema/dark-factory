@@ -7,7 +7,10 @@
 # work/ui/dark-map-style is done but not picked, so the Fixes picked check
 # names it. Nothing records a release check, so the candidate is not
 # validated. A last main commit (offline tiles, no Refs: line) is on no
-# branch: the card lists it with its pick command.
+# branch: the card lists it with its pick command. The branch's changelog
+# commit also carries scripts/checks/route-export.sh, a guided check script
+# main never had (a pick before the fix brought it): the card lists it
+# under "Guided check scripts on release/v1.5 that main no longer has".
 title: Release branch release/v1.5 with rc.1 on a picked fix and rc.2 on its tip
 project:
   name: Atlas
@@ -41,7 +44,7 @@ branches:
     commits:
       - files: commits/fix
         message: "Fix route export (picked)"
-      - files: commits/changelog
+      - files: branches/changelog-stray
         message: "Changelog: route export fix"
     tags:
       - name: v1.5.0-rc.1

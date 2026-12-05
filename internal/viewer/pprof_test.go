@@ -71,3 +71,51 @@ func TestPprofStaysOnLoopback(t *testing.T) {
 		})
 	}
 }
+
+// A plain build has no heap dump: the owner gets pprof's unknown-profile
+// 404. With the hook set (what -tags heapdump does) the owner gets a dump
+// and a stranger the usual refusal; a public request stays shut either way.
+func TestHeapDumpOnlyInTheTaggedBuild(t *testing.T) {
+	srv, _ := ownerTestServer(t)
+	cookie := pairOwner(t, srv)
+	get := func(cookies ...*http.Cookie) (int, string) {
+		ts := httptest.NewServer(srv.Routes())
+		defer ts.Close()
+		req, _ := http.NewRequest("GET", ts.URL+"/debug/pprof/heapdump", nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		head := make([]byte, 64)
+		n, _ := io.ReadFull(res.Body, head)
+		_, _ = io.Copy(io.Discard, res.Body)
+		return res.StatusCode, string(head[:n])
+	}
+	if heapDump != nil {
+		t.Fatal("heapDump is set in a plain build: only pprof_heapdump.go (-tags heapdump) may set it")
+	}
+	if code, _ := get(cookie); code != http.StatusNotFound {
+		t.Errorf("plain build, owner: %d, want 404", code)
+	}
+
+	heapDump = serveHeapDump
+	t.Cleanup(func() { heapDump = nil })
+	if code, body := get(cookie); code != http.StatusOK || !strings.HasPrefix(body, "go1.7 heap dump\n") {
+		t.Errorf("hook set, owner: %d %q, want 200 and a heap dump", code, body)
+	}
+	if code, _ := get(); code != http.StatusForbidden {
+		t.Errorf("hook set, stranger: %d, want 403", code)
+	}
+	req := httptest.NewRequest("GET", "/debug/pprof/heapdump", nil)
+	req.Host = "factory.example.com"
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	srv.handlePprof(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("hook set, public name: %d, want 403", rec.Code)
+	}
+}

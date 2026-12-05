@@ -45,7 +45,7 @@ func TestEvidenceFolderLinksStillServe(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/p/test-project/issue/" + slug + "?classic=1")
+	resp, err := http.Get(ts.URL + "/p/test-project/issue/" + slug)
 	if err != nil {
 		t.Fatal(err)
 	}

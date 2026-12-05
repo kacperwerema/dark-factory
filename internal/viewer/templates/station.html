@@ -11,6 +11,7 @@
         {{template "wb/time-split" .Time}}
     </div>
 </section>
+{{template "wb/station-tabs" .Tabs}}
 <main class="wb-l3">
 <div class="wb-l3-main">
     {{template "wb/station-missing" .Missing}}
@@ -46,6 +47,7 @@
 </div>
 <script src="/static/workshop.js"></script>
 <script src="/static/station.js"></script>
+<script src="/static/station-body.js"></script>
 <script src="/static/playtest-run.js"></script>
 </body>
 </html>

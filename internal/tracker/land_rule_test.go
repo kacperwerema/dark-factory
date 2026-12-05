@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ func TestWorkerBriefingSaysTheWorkerLands(t *testing.T) {
 		{Name: "done"},
 	}}
 	got := LandPromptLine(wf)
-	for _, want := range []string{"At shipping you land your own branch", "`issue-cli ship`", "the lead merges", "ship anyway"} {
+	for _, want := range []string{"At shipping you land your own branch", "`issue-cli ship`", "the lead merges", "ship anyway", "runs the full validate and takes minutes", "long timeout", "in the background"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("LandPromptLine = %q, want it to contain %q", got, want)
 		}
@@ -36,6 +37,31 @@ func TestLandLineOnlyWhereTheWorkerMerges(t *testing.T) {
 	}
 	if got := LandPromptLine(nil); got != "" {
 		t.Errorf("nil workflow: LandPromptLine = %q, want empty", got)
+	}
+}
+
+// TestLandStatusPerType: on this repo's workflow.yaml every type that ships
+// a branch lands from shipping, and one that ships none has no landing
+// status, so issue-cli ship holds only the first kind to it.
+func TestLandStatusPerType(t *testing.T) {
+	wf, err := LoadWorkflow(filepath.Join("..", "..", "workflow.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"feature": "shipping", "bugfix": "shipping", "tweak": "shipping", "docs": "shipping", "chore": "", "report": "", "epic": ""}
+	for typ := range wf.Types {
+		w, ok := want[typ]
+		if !ok {
+			t.Errorf("type %s has no row here: say where it lands from", typ)
+			continue
+		}
+		if got := wf.ForType(typ).LandStatus(); got != w {
+			t.Errorf("%s: LandStatus = %q, want %q", typ, got, w)
+		}
+	}
+	var none *WorkflowConfig
+	if got := none.LandStatus(); got != "" {
+		t.Errorf("nil workflow: LandStatus = %q, want empty", got)
 	}
 }
 

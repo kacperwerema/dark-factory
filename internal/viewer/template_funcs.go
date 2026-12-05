@@ -38,8 +38,7 @@ func orderedStatusesForIssue(wf *tracker.WorkflowConfig, current string) []strin
 
 // StatusTabs is what the status-tabs partial renders.
 type StatusTabs struct {
-	Prefix  string
-	Builtin bool // the Built-in tab is the selected one
+	Prefix string
 }
 
 var funcMap = template.FuncMap{
@@ -59,10 +58,7 @@ var funcMap = template.FuncMap{
 	"sidebar": func(prefix, active string) Nav { return Nav{Prefix: prefix} },
 	// statusTabs is the data of the Status page's Project status / Built-in
 	// tabs (_status_tabs.html), shown when workbench.status_page is set.
-	"statusTabs": func(prefix string, builtin bool) StatusTabs { return StatusTabs{Prefix: prefix, Builtin: builtin} },
-	// bodyHash is the fingerprint the detail page sends back with a body
-	// save, so a save from a stale page is refused (409).
-	"bodyHash": tracker.BodyHash,
+	"statusTabs": func(prefix string) StatusTabs { return StatusTabs{Prefix: prefix} },
 	"statusColor": func(s string) string {
 		// Keys are canonicalStatusKey form: lower case, spaces as hyphens.
 		colors := map[string]string{
@@ -103,21 +99,11 @@ var funcMap = template.FuncMap{
 	"joinLabels": func(labels []string) string {
 		return strings.Join(labels, ", ")
 	},
-	"addCounts": func(counts map[string]int, keys ...string) int {
-		total := 0
-		for _, key := range keys {
-			total += counts[key]
-		}
-		return total
-	},
 	"safeHTML": func(s string) template.HTML {
 		return template.HTML(s)
 	},
-	"urlEncodeColor": func(s string) string {
-		return strings.ReplaceAll(s, "#", "%23")
-	},
 	// statusFragment normalises a status name into the form used by the
-	// `id="approve-<status>"` anchors on the detail page so deep links emitted
+	// `id="approve-<status>"` anchors on the station so deep links emitted
 	// by the CLI (`#approve-in-progress`) line up with the DOM.
 	"isURL": func(s string) bool {
 		return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
@@ -135,15 +121,11 @@ var funcMap = template.FuncMap{
 	"switchLead":    newSwitchLead,
 	// handoffList is one of a room's handoff lists (handoffs_view.go).
 	"handoffList": handoffList,
-	// wbTone, wbVerdictTone and wbVerdictText draw the classic tones and
+	// wbTone, wbVerdictTone and wbVerdictText draw chip tones and
 	// metric verdicts as Workshop Board chips (system_wb.go).
 	"wbTone":        wbTone,
 	"wbVerdictTone": wbVerdictTone,
 	"wbVerdictText": wbVerdictText,
-	// statsCard pairs a chart card with its dashboard for the statsChart
-	// template; statsRangeLabel names the range ("30 days").
-	"statsCard":       func(d *Dashboard, c ChartCard) statsCardData { return statsCardData{Dash: d, Card: c} },
-	"statsRangeLabel": statsRangeLabel,
 	// Workshop Board component data built in a template (_workshop_stats.html).
 	"wbSeg": func(label, name string, items []statsOption) WbSegLinks {
 		return WbSegLinks{Label: label, Name: name, Items: items}
@@ -155,18 +137,6 @@ var funcMap = template.FuncMap{
 	"inlineMarkdown": inlineMarkdown,
 	"head":           func(n int, list any) any { return sliceAt(list, n, true) },
 	"rest":           func(n int, list any) any { return sliceAt(list, n, false) },
-	// agentTone is the chip class for a Status page agent state.
-	"agentTone": func(state string) string {
-		switch state {
-		case "working":
-			return "chip-green"
-		case "at gate":
-			return "chip-amber"
-		case "question":
-			return "chip-blue"
-		}
-		return ""
-	},
 	"statusFragment": func(s string) string {
 		return strings.ReplaceAll(strings.TrimSpace(s), " ", "-")
 	},
@@ -187,56 +157,6 @@ var funcMap = template.FuncMap{
 			h = -h
 		}
 		return colors[h%len(colors)]
-	},
-	"boardCardFields": func(fields []string, issue *IssueView) []BoardCardField {
-		var result []BoardCardField
-		for _, f := range fields {
-			switch f {
-			case "system":
-				if issue.System != "" {
-					result = append(result, BoardCardField{Name: f, Value: issue.System})
-				}
-			case "labels":
-				if len(issue.Labels) > 0 {
-					result = append(result, BoardCardField{Name: f, Values: issue.Labels, IsList: true})
-				}
-			case "priority":
-				if issue.Priority != "" {
-					result = append(result, BoardCardField{Name: f, Value: issue.Priority})
-				}
-			case "assignee":
-				if issue.Assignee != "" {
-					result = append(result, BoardCardField{Name: f, Value: issue.Assignee})
-				}
-			case "version":
-				if issue.Version != "" {
-					result = append(result, BoardCardField{Name: f, Value: issue.Version})
-				}
-			case "type":
-				if issue.WorkType != "" {
-					result = append(result, BoardCardField{Name: f, Value: issue.WorkType})
-				}
-			case "number":
-				if issue.Number > 0 {
-					result = append(result, BoardCardField{Name: f, Value: fmt.Sprintf("#%d", issue.Number)})
-				}
-			default:
-				for _, ef := range issue.ExtraFields {
-					if ef.Key != f {
-						continue
-					}
-					if ef.IsList {
-						if len(ef.Values) > 0 {
-							result = append(result, BoardCardField{Name: f, Values: ef.Values, IsList: true})
-						}
-					} else if ef.Value != "" {
-						result = append(result, BoardCardField{Name: f, Value: ef.Value})
-					}
-					break
-				}
-			}
-		}
-		return result
 	},
 	"formatScore": func(score *tracker.ScoreBreakdown) string {
 		if score == nil {
@@ -262,9 +182,6 @@ var funcMap = template.FuncMap{
 		default:
 			return "#22c55e"
 		}
-	},
-	"linkIssueRefs": func(html string, prefix string, slugMap map[string]string) template.HTML {
-		return template.HTML(linkIssueRefs(html, prefix, slugMap))
 	},
 	"toJSON": func(v any) template.JS {
 		b, err := json.Marshal(v)
@@ -320,4 +237,65 @@ func sliceAt(list any, n int, head bool) any {
 		return nil
 	}
 	return v.Slice(n, v.Len()).Interface()
+}
+
+// BoardCardField is one of a crate's fields (board.card_fields).
+type BoardCardField struct {
+	Name   string
+	Value  string
+	Values []string
+	IsList bool
+}
+
+// boardCardFields is the fields a crate of the hall
+// shows, in board.card_fields order; an empty field is left out.
+func boardCardFields(fields []string, issue *IssueView) []BoardCardField {
+	var result []BoardCardField
+	for _, f := range fields {
+		switch f {
+		case "system":
+			if issue.System != "" {
+				result = append(result, BoardCardField{Name: f, Value: issue.System})
+			}
+		case "labels":
+			if len(issue.Labels) > 0 {
+				result = append(result, BoardCardField{Name: f, Values: issue.Labels, IsList: true})
+			}
+		case "priority":
+			if issue.Priority != "" {
+				result = append(result, BoardCardField{Name: f, Value: issue.Priority})
+			}
+		case "assignee":
+			if issue.Assignee != "" {
+				result = append(result, BoardCardField{Name: f, Value: issue.Assignee})
+			}
+		case "version":
+			if issue.Version != "" {
+				result = append(result, BoardCardField{Name: f, Value: issue.Version})
+			}
+		case "type":
+			if issue.WorkType != "" {
+				result = append(result, BoardCardField{Name: f, Value: issue.WorkType})
+			}
+		case "number":
+			if issue.Number > 0 {
+				result = append(result, BoardCardField{Name: f, Value: fmt.Sprintf("#%d", issue.Number)})
+			}
+		default:
+			for _, ef := range issue.ExtraFields {
+				if ef.Key != f {
+					continue
+				}
+				if ef.IsList {
+					if len(ef.Values) > 0 {
+						result = append(result, BoardCardField{Name: f, Values: ef.Values, IsList: true})
+					}
+				} else if ef.Value != "" {
+					result = append(result, BoardCardField{Name: f, Value: ef.Value})
+				}
+				break
+			}
+		}
+	}
+	return result
 }

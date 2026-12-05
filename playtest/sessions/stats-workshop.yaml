@@ -77,22 +77,20 @@ steps:
     why: An empty page tells you how to fill it instead of showing zeros.
 
   - id: TP7
-    title: Classic view keeps the classic page and links back to the Workshop view
-    proves: [AC1, AC8]
+    title: A table holds the chart's numbers, a bar's link lists its issues, and health backfill fills in history
+    proves: [AC4, AC5]
     setup:
-      - open: /p/{project}/stats?range=all
+      - open: /p/{project}/stats?range=all&drill=status:human-testing#time
+      - wait_for: stats.drilldown
+      - check: { text_contains: { target: stats.drilldown, text: "ui/timeline-demo" } }
+      - check: { text_contains: { target: stats.drilldown, text: "agent" } }
+      - check: { exists: stats.table.cycle }
+      - cli: [health, backfill, --days, "3"]
+      - open: /p/{project}/stats?range=7d
       - wait_for: stats.page
-      - click: stats.classic
-      - wait_for: stats.dashboard
-      - click: stats.range.30d
-      - wait_for: { url: { contains: range=30d } }
     checks:
-      - visible: stats.dashboard
-      - url: { contains: classic=1 }
-      - visible: stats.workshop
-    expect: Classic view opens the old Stats page with the sidebar; its range links stay on the classic page; Workshop view goes back to the new page with the same range.
-    do: Press Workshop view.
-    why: The old page stays one click away while the new one settles.
+      - absent: stats.backfill_hint
+      - text_contains: { target: stats.snapshots, text: "backfilled" }
 
   - id: TP8
     title: /stats is the Workshop Board overview, one card per project
@@ -105,7 +103,6 @@ steps:
       - text_contains: { target: stats.overview, text: "Stats Demo" }
       - text_contains: { target: stats.overview, text: "Lines of code" }
       - selected: seg.overview-range.30d
-      - visible: stats.classic
-    expect: The board header (Map › Stats, all projects); one white card per project with waiting on you (an orange meter with the limit tick), cycle p50, rework share with sparklines, issues done, lines of code, test ratio and big files, and the latest snapshot; the card opens the project's hall stats. Range and Sort by are segments; Classic view opens the old table.
-    do: Click the project card, then try Sort by and Classic view.
+    expect: The board header (Map › Stats, all projects); one white card per project with waiting on you (an orange meter with the limit tick), cycle p50, rework share with sparklines, issues done, lines of code, test ratio and big files, and the latest snapshot; the card opens the project's hall stats. Range and Sort by are segments.
+    do: Click the project card, then try Sort by.
     why: Projects compare side by side in the same look as the rest of the board.

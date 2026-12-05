@@ -1,0 +1,30 @@
+{
+  "command": "next --design",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].Assignee": "string",
+    "[].BodyRaw": "string",
+    "[].Created": "string",
+    "[].DoneAt": "string",
+    "[].ExtraFields": "null",
+    "[].FilePath": "string",
+    "[].GithubURL": "string",
+    "[].HumanApproval": "string",
+    "[].Labels": "null",
+    "[].LegacyApproval": "string",
+    "[].ModTime": "string",
+    "[].Number": "number",
+    "[].Priority": "string",
+    "[].QueuedApproval": "string",
+    "[].Repo": "string",
+    "[].Slug": "string",
+    "[].SlugPin": "string",
+    "[].StartedAt": "string",
+    "[].Status": "string",
+    "[].System": "string",
+    "[].Title": "string",
+    "[].Type": "string",
+    "[].Version": "string"
+  }
+}

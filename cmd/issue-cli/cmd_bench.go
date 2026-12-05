@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -79,7 +80,7 @@ passed n/m.
       <bench>/smoke.json; bench run names it.
   bench run <benchmark> [--agents claude,codex] [--setup <engine ref>] [--engine <dir>]
             [--workflow <file>] [--label <name>] [--resume <run>] [--keep]
-            [--quote "<owner's words>"]
+            [--quote "<owner's words>"] [--dry-run]
       One task at a time: mem-guard check, a sandbox (clone with no remote at
       base, scratch tracker with YOLO on), the worker, then the hidden tests
       from the merged commit and the check. Stops at the budget. An agent
@@ -298,11 +299,14 @@ func runBenchCandidates(ctx *Context, args []string) error {
 	replay := fs.Bool("replay", false, "replay each proposed candidate on its base with the hidden tests (runs go test; no model call)")
 	limit := fs.Int("limit", bench.DefaultCandidateLimit, "how many to propose, the fewest risks first, across types")
 	deptArg := fs.String("department", "", "list output tasks: the department's done issues whose output the owner approved, with the eval that would score each")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	noSlugs := maxArgs(0, &usageError{msg: "usage: issue-cli bench candidates [--all] [--department <key>] [--replay [<slug>...]] (slugs only pick which to --replay)"})
+	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
+		if *replay {
+			return nil
+		}
+		return noSlugs(fs)
+	}); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 && !*replay {
-		return &usageError{msg: "usage: issue-cli bench candidates [--all] [--department <key>] [--replay [<slug>...]] (slugs only pick which to --replay)"}
 	}
 	dept, err := departmentFlag(ctx.Project, *deptArg)
 	if err != nil {
@@ -475,11 +479,8 @@ func runBenchTaskAdd(ctx *Context, args []string) error {
 	output := fs.String("output", "", "an output task from this shelf output the owner approved (a department's issue: the default is its newest approved one)")
 	var docsRubric multiFlag
 	fs.Var(&docsRubric, "docs-rubric", "a rubric line for the docs stage, beside the bundled ones (repeatable)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(2, &usageError{msg: "usage: issue-cli bench task add <benchmark> <slug> [--check \"<cmd>\"] [--holdout] ..."})); err != nil {
 		return err
-	}
-	if fs.NArg() != 2 {
-		return &usageError{msg: "usage: issue-cli bench task add <benchmark> <slug> [--check \"<cmd>\"] [--holdout] ..."}
 	}
 	if err := ownerOnly(ctx, "task add"); err != nil {
 		return err
@@ -608,11 +609,8 @@ func runBenchBudget(ctx *Context, args []string) error {
 	usd := fs.Float64("usd", -1, "the run's cost cap in USD (0: none)")
 	wall := fs.String("wall", "", "the run's wall-time cap, e.g. 6h (0: none)")
 	taskWall := fs.String("task-wall", "", "each task's wall-time cap, e.g. 45m")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli bench budget <benchmark> [--tokens <n>] [--usd <x>] [--wall 6h] [--task-wall 45m]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli bench budget <benchmark> [--tokens <n>] [--usd <x>] [--wall 6h] [--task-wall 45m]"}
 	}
 	b, err := loadBenchmark(fs.Arg(0))
 	if err != nil {

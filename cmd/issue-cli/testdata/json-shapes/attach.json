@@ -1,0 +1,12 @@
+{
+  "command": "attach cli/sample notes.txt",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].file": "string",
+    "[].kind": "string",
+    "[].markdown": "string",
+    "[].name": "string",
+    "[].url": "string"
+  }
+}

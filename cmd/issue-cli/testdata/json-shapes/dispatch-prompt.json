@@ -1,0 +1,13 @@
+{
+  "command": "dispatch-prompt cli/sample",
+  "keys": {
+    ".": "object",
+    "branch": "string",
+    "lead": "string",
+    "prompt": "string",
+    "session": "string",
+    "slug": "string",
+    "status": "string",
+    "worktree": "string"
+  }
+}

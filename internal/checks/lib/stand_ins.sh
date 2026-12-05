@@ -95,7 +95,7 @@ expect_box_submitted() {
 
 expect_box_empty() {
 	local session=${1:?expect_box_empty needs a session}
-	eventually "ptmux capture-pane -p -t $(printf '%q' "$session") | grep -q '^❯ *\$'" "${2:-the input box of $session is empty}"
+	eventually "ptmux capture-pane -p -t $(printf '%q' "$session") | grep '^❯ *\$' > /dev/null" "${2:-the input box of $session is empty}"
 }
 
 # sandbox_yolo_on writes the sandbox's YOLO window (sic yolo on refuses a

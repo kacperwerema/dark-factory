@@ -381,20 +381,90 @@ func buildCanvas(issues []*tracker.Issue, wf *tracker.WorkflowConfig, opts Canva
 	if opts.Rows != "system" {
 		opts.Rows = "epic"
 	}
-	cs := newCanvasStatuses(wf)
-	idx := newEpicIndex(issues)
-	epicMode := opts.Rows == "epic"
+	cl := &canvasLayout{issues: issues, cs: newCanvasStatuses(wf), idx: newEpicIndex(issues), opts: opts}
+	cl.epicMode = opts.Rows == "epic"
 
-	hl := idx.bySlug[strings.ToLower(opts.Highlight)]
-	if hl != nil && !idx.isEpic[hl] {
-		hl = nil
+	cl.hl = cl.idx.bySlug[strings.ToLower(opts.Highlight)]
+	if cl.hl != nil && !cl.idx.isEpic[cl.hl] {
+		cl.hl = nil
 	}
-	if hl == nil {
-		opts.Highlight = ""
+	if cl.hl == nil {
+		cl.opts.Highlight = ""
 	} else {
-		opts.Highlight = hl.Slug
+		cl.opts.Highlight = cl.hl.Slug
 	}
 
+	versions, noVersion := canvasVersions(issues)
+	data := CanvasData{
+		TotalIssues: len(issues),
+		Options:     cl.opts,
+		EpicRows:    cl.epicMode,
+	}
+	cl.showNoVersion = cl.opts.ShowNoVersion || len(versions) == 0
+	data.NoVersionForced = len(versions) == 0
+	cl.colKeys = versions
+	if cl.showNoVersion {
+		cl.colKeys = append(cl.colKeys, "")
+	} else {
+		data.HiddenNoVersion = noVersion
+	}
+
+	epic := cl.idx.bySlug[strings.ToLower(cl.opts.Epic)]
+	if !cl.epicMode || epic == nil || !cl.idx.isEpic[epic] {
+		epic = nil
+		data.Options.Epic = ""
+	} else {
+		data.Options.Epic = epic.Slug
+	}
+
+	if cl.epicMode {
+		data.Lanes = epicLanes(issues, cl.idx, cl.cs, cl.hl, cl.visible, cl.showNoVersion, cl.cells)
+		for _, l := range data.Lanes {
+			data.EpicChoices = append(data.EpicChoices, CanvasEpicChoice{
+				Slug:  l.Slug,
+				Label: strings.Repeat("  ", l.Depth) + l.ShortTitle,
+			})
+		}
+	}
+	switch {
+	case epic != nil:
+		data.Lanes = epicSubtree(data.Lanes, epic.Slug)
+	case cl.epicMode:
+		data.Lanes = append(data.Lanes, cl.noEpicLane())
+	default:
+		data.Lanes = cl.systemLanes()
+	}
+
+	// The Epic filter unfolds its lanes; otherwise only ?open= lanes are open.
+	open := map[string]bool{}
+	for _, k := range cl.opts.Open {
+		open[k] = true
+	}
+	var openKeys []string
+	for i := range data.Lanes {
+		l := &data.Lanes[i]
+		l.Open = epic != nil || open[l.Key]
+		if l.Open && epic == nil {
+			openKeys = append(openKeys, l.Key)
+		}
+	}
+	data.OpenKeys = strings.Join(openKeys, ",")
+	data.Options.Open = openKeys
+
+	data.Columns = cl.columns()
+	for _, issue := range issues {
+		if cl.visible(issue) {
+			data.ShownIssues++
+		}
+	}
+	if cl.hl != nil {
+		data.HighlightName = epicShortName(cl.hl.Title)
+	}
+	return data
+}
+
+// canvasVersions is the issues' versions in order and how many have none.
+func canvasVersions(issues []*tracker.Issue) ([]string, int) {
 	versionSet := map[string]bool{}
 	noVersion := 0
 	for _, issue := range issues {
@@ -409,246 +479,231 @@ func buildCanvas(issues []*tracker.Issue, wf *tracker.WorkflowConfig, opts Canva
 		versions = append(versions, v)
 	}
 	sort.Slice(versions, func(i, j int) bool { return compareVersions(versions[i], versions[j]) < 0 })
+	return versions, noVersion
+}
 
-	data := CanvasData{
-		TotalIssues: len(issues),
-		Options:     opts,
-		EpicRows:    epicMode,
-	}
-	showNoVersion := opts.ShowNoVersion || len(versions) == 0
-	data.NoVersionForced = len(versions) == 0
-	colKeys := versions
-	if showNoVersion {
-		colKeys = append(colKeys, "")
-	} else {
-		data.HiddenNoVersion = noVersion
-	}
-	visible := func(issue *tracker.Issue) bool {
-		return issue.Version != "" || showNoVersion
-	}
+// canvasLayout is what buildCanvas lays the cards out with: the statuses,
+// the epics, the highlighted epic and the version columns shown.
+type canvasLayout struct {
+	issues        []*tracker.Issue
+	cs            *canvasStatuses
+	idx           *epicIndex
+	hl            *tracker.Issue
+	opts          CanvasOptions
+	epicMode      bool
+	showNoVersion bool
+	colKeys       []string
+}
 
-	epicOf := func(issue *tracker.Issue) *tracker.Issue { return idx.parent[issue] }
-	inHighlight := func(issue *tracker.Issue) bool {
-		return hl != nil && (issue == hl || epicOf(issue) == hl)
-	}
+func (cl *canvasLayout) visible(issue *tracker.Issue) bool {
+	return issue.Version != "" || cl.showNoVersion
+}
 
-	// Open cards first, then done, then side statuses.
-	closedRank := func(issue *tracker.Issue) int {
-		switch {
-		case !cs.closed(issue.Status):
-			return 0
-		case statusKey(issue.Status) == cs.final:
-			return 1
-		default:
-			return 2
+func (cl *canvasLayout) epicOf(issue *tracker.Issue) *tracker.Issue { return cl.idx.parent[issue] }
+
+func (cl *canvasLayout) inHighlight(issue *tracker.Issue) bool {
+	return cl.hl != nil && (issue == cl.hl || cl.epicOf(issue) == cl.hl)
+}
+
+// closedRank puts open cards first, then done, then side statuses.
+func (cl *canvasLayout) closedRank(issue *tracker.Issue) int {
+	switch {
+	case !cl.cs.closed(issue.Status):
+		return 0
+	case statusKey(issue.Status) == cl.cs.final:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func (cl *canvasLayout) sortCards(items []*tracker.Issue, withHighlight bool) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if withHighlight {
+			if hi, hj := cl.inHighlight(items[i]), cl.inHighlight(items[j]); hi != hj {
+				return hi
+			}
 		}
-	}
-	sortCards := func(items []*tracker.Issue, withHighlight bool) {
-		sort.SliceStable(items, func(i, j int) bool {
-			if withHighlight {
-				if hi, hj := inHighlight(items[i]), inHighlight(items[j]); hi != hj {
-					return hi
-				}
-			}
-			if ri, rj := closedRank(items[i]), closedRank(items[j]); ri != rj {
-				return ri < rj
-			}
-			if pi, pj := cs.pos(items[i].Status), cs.pos(items[j].Status); pi != pj {
-				return pi > pj
-			}
-			return items[i].Title < items[j].Title
-		})
-	}
-
-	card := func(issue *tracker.Issue, order int) CanvasCard {
-		c := CanvasCard{
-			Slug:          issue.Slug,
-			Title:         issue.Title,
-			Status:        issue.Status,
-			Type:          issue.Type,
-			Closed:        cs.closed(issue.Status),
-			UnknownParent: idx.unknown[issue],
-			Lit:           inHighlight(issue),
-			Order:         order,
+		if ri, rj := cl.closedRank(items[i]), cl.closedRank(items[j]); ri != rj {
+			return ri < rj
 		}
-		if e := epicOf(issue); e != nil {
-			c.Epic, c.EpicName = e.Slug, epicShortName(e.Title)
-		} else if idx.isEpic[issue] {
-			c.Epic, c.EpicName = issue.Slug, epicShortName(issue.Title)
+		if pi, pj := cl.cs.pos(items[i].Status), cl.cs.pos(items[j].Status); pi != pj {
+			return pi > pj
 		}
-		if c.Type == "" && idx.isEpic[issue] {
-			c.Type = "epic"
-		}
-		return c
+		return items[i].Title < items[j].Title
+	})
+}
+
+func (cl *canvasLayout) card(issue *tracker.Issue, order int) CanvasCard {
+	c := CanvasCard{
+		Slug:          issue.Slug,
+		Title:         issue.Title,
+		Status:        issue.Status,
+		Type:          issue.Type,
+		Closed:        cl.cs.closed(issue.Status),
+		UnknownParent: cl.idx.unknown[issue],
+		Lit:           cl.inHighlight(issue),
+		Order:         order,
 	}
-
-	cells := func(items []*tracker.Issue) []CanvasCell {
-		var out []CanvasCell
-		for _, v := range colKeys {
-			var here []*tracker.Issue
-			for _, it := range items {
-				if it.Version == v {
-					here = append(here, it)
-				}
-			}
-			sortCards(here, false)
-			order := map[*tracker.Issue]int{}
-			for i, it := range here {
-				order[it] = i
-			}
-			sortCards(here, true)
-
-			column := v
-			if column == "" {
-				column = "no version"
-			}
-			cell := CanvasCell{Column: column, Empty: len(here) == 0}
-			cell.Fold, cell.FoldClosed = cs.fold(here)
-			var closed []*tracker.Issue
-			for _, it := range here {
-				if cs.closed(it.Status) {
-					closed = append(closed, it)
-					if opts.CollapseDone {
-						continue
-					}
-				}
-				cell.Cards = append(cell.Cards, card(it, order[it]))
-			}
-			if opts.CollapseDone && len(closed) > 0 {
-				done := 0
-				for _, it := range closed {
-					if statusKey(it.Status) == cs.final {
-						done++
-					}
-				}
-				doneText := ""
-				if done > 0 {
-					doneText = fmt.Sprintf("%d done", done)
-				}
-				cell.Closed = joinParts(doneText, cs.sideCounts(closed))
-			}
-			out = append(out, cell)
-		}
-		return out
+	if e := cl.epicOf(issue); e != nil {
+		c.Epic, c.EpicName = e.Slug, epicShortName(e.Title)
+	} else if cl.idx.isEpic[issue] {
+		c.Epic, c.EpicName = issue.Slug, epicShortName(issue.Title)
 	}
+	if c.Type == "" && cl.idx.isEpic[issue] {
+		c.Type = "epic"
+	}
+	return c
+}
 
-	filterVisible := func(items []*tracker.Issue) []*tracker.Issue {
-		var out []*tracker.Issue
+// cells is a lane's items in one cell per version column.
+func (cl *canvasLayout) cells(items []*tracker.Issue) []CanvasCell {
+	var out []CanvasCell
+	for _, v := range cl.colKeys {
+		var here []*tracker.Issue
 		for _, it := range items {
-			if visible(it) {
-				out = append(out, it)
+			if it.Version == v {
+				here = append(here, it)
 			}
 		}
-		return out
+		out = append(out, cl.cell(v, here))
 	}
+	return out
+}
 
-	epic := idx.bySlug[strings.ToLower(opts.Epic)]
-	if !epicMode || epic == nil || !idx.isEpic[epic] {
-		epic = nil
-		data.Options.Epic = ""
-	} else {
-		data.Options.Epic = epic.Slug
+// cell is one version column's cards of a lane.
+func (cl *canvasLayout) cell(v string, here []*tracker.Issue) CanvasCell {
+	cl.sortCards(here, false)
+	order := map[*tracker.Issue]int{}
+	for i, it := range here {
+		order[it] = i
 	}
+	cl.sortCards(here, true)
 
-	if epicMode {
-		data.Lanes = epicLanes(issues, idx, cs, hl, visible, showNoVersion, cells)
-		for _, l := range data.Lanes {
-			data.EpicChoices = append(data.EpicChoices, CanvasEpicChoice{
-				Slug:  l.Slug,
-				Label: strings.Repeat("\u00a0\u00a0", l.Depth) + l.ShortTitle,
-			})
-		}
+	column := v
+	if column == "" {
+		column = "no version"
 	}
-	if epic != nil {
-		data.Lanes = epicSubtree(data.Lanes, epic.Slug)
-	} else if epicMode {
-		var loose []*tracker.Issue
-		for _, issue := range issues {
-			if epicOf(issue) == nil && !idx.isEpic[issue] {
-				loose = append(loose, issue)
+	cell := CanvasCell{Column: column, Empty: len(here) == 0}
+	cell.Fold, cell.FoldClosed = cl.cs.fold(here)
+	var closed []*tracker.Issue
+	for _, it := range here {
+		if cl.cs.closed(it.Status) {
+			closed = append(closed, it)
+			if cl.opts.CollapseDone {
+				continue
 			}
 		}
-		shown := filterVisible(loose)
-		count := plural(len(loose), "issue", "issues")
-		if len(shown) != len(loose) {
-			count = fmt.Sprintf("%d shown of %d", len(shown), len(loose))
+		cell.Cards = append(cell.Cards, cl.card(it, order[it]))
+	}
+	if cl.opts.CollapseDone && len(closed) > 0 {
+		done := 0
+		for _, it := range closed {
+			if statusKey(it.Status) == cl.cs.final {
+				done++
+			}
 		}
-		data.Lanes = append(data.Lanes, CanvasLane{
-			Kind:    "NO EPIC",
-			Key:     "no epic",
-			Title:   "No epic",
-			Summary: joinParts(count, cs.progress(shown), cs.sideCounts(shown)),
-			Bar:     cs.bar(shown),
-			Cells:   cells(shown),
+		doneText := ""
+		if done > 0 {
+			doneText = fmt.Sprintf("%d done", done)
+		}
+		cell.Closed = joinParts(doneText, cl.cs.sideCounts(closed))
+	}
+	return cell
+}
+
+func (cl *canvasLayout) filterVisible(items []*tracker.Issue) []*tracker.Issue {
+	var out []*tracker.Issue
+	for _, it := range items {
+		if cl.visible(it) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// noEpicLane is the "No epic" lane: the issues neither in nor an epic.
+func (cl *canvasLayout) noEpicLane() CanvasLane {
+	var loose []*tracker.Issue
+	for _, issue := range cl.issues {
+		if cl.epicOf(issue) == nil && !cl.idx.isEpic[issue] {
+			loose = append(loose, issue)
+		}
+	}
+	shown := cl.filterVisible(loose)
+	count := plural(len(loose), "issue", "issues")
+	if len(shown) != len(loose) {
+		count = fmt.Sprintf("%d shown of %d", len(shown), len(loose))
+	}
+	return CanvasLane{
+		Kind:    "NO EPIC",
+		Key:     "no epic",
+		Title:   "No epic",
+		Summary: joinParts(count, cl.cs.progress(shown), cl.cs.sideCounts(shown)),
+		Bar:     cl.cs.bar(shown),
+		Cells:   cl.cells(shown),
+	}
+}
+
+// systemLanes is one lane per system, the biggest first, "No system" last.
+func (cl *canvasLayout) systemLanes() []CanvasLane {
+	bySystem := map[string][]*tracker.Issue{}
+	for _, issue := range cl.filterVisible(cl.issues) {
+		bySystem[issue.System] = append(bySystem[issue.System], issue)
+	}
+	var systems []string
+	for sys := range bySystem {
+		systems = append(systems, sys)
+	}
+	sort.Slice(systems, func(i, j int) bool {
+		a, b := systems[i], systems[j]
+		if (a == "") != (b == "") {
+			return b == ""
+		}
+		if len(bySystem[a]) != len(bySystem[b]) {
+			return len(bySystem[a]) > len(bySystem[b])
+		}
+		return a < b
+	})
+	var lanes []CanvasLane
+	for _, sys := range systems {
+		items := bySystem[sys]
+		title := sys
+		if title == "" {
+			title = "No system"
+		}
+		epics := map[string]bool{}
+		lit := false
+		for _, it := range items {
+			if e := cl.epicOf(it); e != nil {
+				epics[e.Slug] = true
+			} else if cl.idx.isEpic[it] {
+				epics[it.Slug] = true
+			}
+			lit = lit || cl.inHighlight(it)
+		}
+		lanes = append(lanes, CanvasLane{
+			Kind:    "SYSTEM",
+			Key:     title,
+			Title:   title,
+			Summary: joinParts(plural(len(items), "issue", "issues"), cl.cs.progress(items), cl.cs.sideCounts(items)),
+			Bar:     cl.cs.bar(items),
+			Epics:   strings.Join(sortedKeys(epics), " "),
+			Lit:     lit,
+			Cells:   cl.cells(items),
 		})
-	} else {
-		bySystem := map[string][]*tracker.Issue{}
-		for _, issue := range filterVisible(issues) {
-			bySystem[issue.System] = append(bySystem[issue.System], issue)
-		}
-		var systems []string
-		for sys := range bySystem {
-			systems = append(systems, sys)
-		}
-		sort.Slice(systems, func(i, j int) bool {
-			a, b := systems[i], systems[j]
-			if (a == "") != (b == "") {
-				return b == ""
-			}
-			if len(bySystem[a]) != len(bySystem[b]) {
-				return len(bySystem[a]) > len(bySystem[b])
-			}
-			return a < b
-		})
-		for _, sys := range systems {
-			items := bySystem[sys]
-			title := sys
-			if title == "" {
-				title = "No system"
-			}
-			epics := map[string]bool{}
-			lit := false
-			for _, it := range items {
-				if e := epicOf(it); e != nil {
-					epics[e.Slug] = true
-				} else if idx.isEpic[it] {
-					epics[it.Slug] = true
-				}
-				lit = lit || inHighlight(it)
-			}
-			data.Lanes = append(data.Lanes, CanvasLane{
-				Kind:    "SYSTEM",
-				Key:     title,
-				Title:   title,
-				Summary: joinParts(plural(len(items), "issue", "issues"), cs.progress(items), cs.sideCounts(items)),
-				Bar:     cs.bar(items),
-				Epics:   strings.Join(sortedKeys(epics), " "),
-				Lit:     lit,
-				Cells:   cells(items),
-			})
-		}
 	}
+	return lanes
+}
 
-	// The Epic filter unfolds its lanes; otherwise only ?open= lanes are open.
-	open := map[string]bool{}
-	for _, k := range opts.Open {
-		open[k] = true
-	}
-	var openKeys []string
-	for i := range data.Lanes {
-		l := &data.Lanes[i]
-		l.Open = epic != nil || open[l.Key]
-		if l.Open && epic == nil {
-			openKeys = append(openKeys, l.Key)
-		}
-	}
-	data.OpenKeys = strings.Join(openKeys, ",")
-	data.Options.Open = openKeys
-
-	for _, v := range colKeys {
+// columns is the header of each version column: its progress over the
+// issues in it (epics left out in epic rows).
+func (cl *canvasLayout) columns() []CanvasColumn {
+	var out []CanvasColumn
+	for _, v := range cl.colKeys {
 		var items []*tracker.Issue
-		for _, issue := range issues {
-			if issue.Version == v && !(epicMode && idx.isEpic[issue]) {
+		for _, issue := range cl.issues {
+			if issue.Version == v && !(cl.epicMode && cl.idx.isEpic[issue]) {
 				items = append(items, issue)
 			}
 		}
@@ -656,23 +711,14 @@ func buildCanvas(issues []*tracker.Issue, wf *tracker.WorkflowConfig, opts Canva
 		if name == "" {
 			name = "no version"
 		}
-		data.Columns = append(data.Columns, CanvasColumn{
+		out = append(out, CanvasColumn{
 			Name:     name,
-			Progress: cs.progress(items),
-			Bar:      cs.bar(items),
-			Extra:    joinParts(plural(len(items), "issue", "issues"), cs.sideCounts(items)),
+			Progress: cl.cs.progress(items),
+			Bar:      cl.cs.bar(items),
+			Extra:    joinParts(plural(len(items), "issue", "issues"), cl.cs.sideCounts(items)),
 		})
 	}
-
-	for _, issue := range issues {
-		if visible(issue) {
-			data.ShownIssues++
-		}
-	}
-	if hl != nil {
-		data.HighlightName = epicShortName(hl.Title)
-	}
-	return data
+	return out
 }
 
 // epicLanes is one lane per epic: top-level epics by open-children count,

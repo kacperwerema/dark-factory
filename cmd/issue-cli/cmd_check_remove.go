@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/kacperwerema/dark-factory/internal/tracker"
@@ -24,7 +25,9 @@ Examples:
 It refuses a box the workflow put in a section a gate waits on (Design,
 Implementation, ...): tick it, or say why it doesn't apply with
 issue-cli check <slug> <id> --na "<reason>" (named forms: issue-cli check
---help). An agent can't
+--help). A copy of such a box (the same text twice in the section, as an
+appended body that repeats the template writes it) can go while another
+copy stays; naming every copy is refused. An agent can't
 remove the owner's boxes (see issue-cli uncheck --help). Links that proved a
 removed criterion are listed; prove --list shows them as strays.`,
 	Run: runCheckRemove,
@@ -40,11 +43,8 @@ func runCheckRemove(ctx *Context, args []string) error {
 		return err
 	}
 	fs := newFlagSet("check-remove", ctx)
-	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
+	if err := parseFlagsArgs(ctx, fs, rest, minArgs(1, &usageError{msg: fmt.Sprintf("check-remove needs box ids (see issue-cli checklist %s)\n\nExample:\n  issue-cli check-remove %s AC6", slug, slug)})); err != nil {
 		return err
-	}
-	if fs.NArg() == 0 {
-		return &usageError{msg: fmt.Sprintf("check-remove needs box ids (see issue-cli checklist %s)\n\nExample:\n  issue-cli check-remove %s AC6", slug, slug)}
 	}
 	issue, _, err := findIssueOrErr(ctx, slug)
 	if err != nil {
@@ -54,7 +54,8 @@ func runCheckRemove(ctx *Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w\n\nNothing was removed. Run: issue-cli checklist %s", err, issue.Slug)
 	}
-	if err := refuseGateBoxes(ctx, issue, targets); err != nil {
+	copies := tracker.BoxCopies(issue.BodyRaw)
+	if err := refuseGateBoxes(ctx, issue, targets, copies); err != nil {
 		return err
 	}
 	report := boxProofReport(ctx, issue)
@@ -76,6 +77,9 @@ func runCheckRemove(ctx *Context, args []string) error {
 	}
 	for _, it := range removed {
 		fmt.Fprintf(ctx.Stdout, "✓ Removed: %s\n", checkboxLabel(it))
+		if kept := survivingCopies(copies[it.ID], removed); len(kept) > 0 {
+			fmt.Fprintf(ctx.Stdout, "  It was a copy of %s, which stays.\n", idList(kept))
+		}
 		if c, ok := report.criterion(it.ID); ok && len(c.Links) > 0 {
 			var links []string
 			for _, l := range c.Links {
@@ -91,15 +95,64 @@ func runCheckRemove(ctx *Context, args []string) error {
 	return nil
 }
 
+// survivingCopies is the copies a removal leaves in place: those not
+// among removed.
+func survivingCopies(copies, removed []tracker.CheckboxItem) []tracker.CheckboxItem {
+	var out []tracker.CheckboxItem
+	for _, c := range copies {
+		gone := false
+		for _, r := range removed {
+			gone = gone || r.Line == c.Line
+		}
+		if !gone {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// idList joins the boxes' ids: "D1", "D1 and D3", "D1, D3 and D8".
+func idList(items []tracker.CheckboxItem) string {
+	var ids []string
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	if len(ids) < 2 {
+		return strings.Join(ids, "")
+	}
+	return strings.Join(ids[:len(ids)-1], ", ") + " and " + ids[len(ids)-1]
+}
+
 // refuseGateBoxes refuses removing a box the workflow writes into a section
-// a gate waits on: removing it would get round the gate.
-func refuseGateBoxes(ctx *Context, issue *tracker.Issue, targets []tracker.CheckboxItem) error {
+// a gate waits on: removing it would get round the gate. A copy of such a
+// box (the same label twice in the section, as an appended body that
+// repeats the template writes it) can go while another copy stays; naming
+// every copy is refused with the call that removes only the later ones.
+func refuseGateBoxes(ctx *Context, issue *tracker.Issue, targets []tracker.CheckboxItem, copies map[string][]tracker.CheckboxItem) error {
 	wf := ctx.Project.LoadWorkflowForIssue(issue)
 	var hit []tracker.CheckboxItem
 	for _, it := range targets {
-		if wf.GatesSection(it.Section) && wf.SectionBoxes(it.Section)[strings.TrimSpace(it.Text)] {
-			hit = append(hit, it)
+		if !wf.GatesSection(it.Section) || !wf.SectionBoxes(it.Section)[strings.TrimSpace(it.Text)] {
+			continue
 		}
+		if len(copies[it.ID]) == 0 {
+			hit = append(hit, it)
+			continue
+		}
+		if len(survivingCopies(copies[it.ID], targets)) > 0 {
+			continue // another copy stays, and with it the gate's box
+		}
+		group := append([]tracker.CheckboxItem{it}, copies[it.ID]...)
+		sort.Slice(group, func(i, j int) bool { return group[i].Line < group[j].Line })
+		if group[0].Line != it.Line {
+			continue // reported with the first copy
+		}
+		var later []string
+		for _, c := range group[1:] {
+			later = append(later, c.ID)
+		}
+		return fmt.Errorf("%s are the same box twice (%s), the workflow's, in a section a gate waits on: removing every copy would take the gate's box away; nothing was removed.\n\nRemove only the copy:\n  issue-cli check-remove %s %s",
+			idList(group), it.Label(), issue.Slug, strings.Join(later, " "))
 	}
 	if len(hit) == 0 {
 		return nil

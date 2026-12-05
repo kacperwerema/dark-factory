@@ -64,18 +64,21 @@ func runProveTests(ctx *Context, issue *tracker.Issue) (*proof.TestRun, error) {
 			return nil, fmt.Errorf("prove --run runs go test in a Go module, else the project's ci: commands (workflow.yaml ci: run:), and %s has no go.mod and the project no ci: command. Add one, or run the tests yourself, then: %s", worktree, manual)
 		}
 	}
-	dirty, err := proof.DirtyCode(worktree)
-	if err != nil {
-		return nil, fmt.Errorf("git status in %s: %w", worktree, err)
-	}
-	if len(dirty) > 0 {
-		return nil, fmt.Errorf("uncommitted code in the worktree (%s): commit it first, then run prove --run (a code commit after the tests: comment makes it stale)", strings.Join(dirty, ", "))
-	}
 	var run proof.TestRun
 	if suite != nil {
 		run = proof.PlanSuiteReportRun(worktree, report, suiteCommand(suite))
 	} else {
 		run = proof.PlanReportRun(worktree, report)
+	}
+	dirty, err := proof.DirtyCode(worktree)
+	if err != nil {
+		return nil, fmt.Errorf("git status in %s: %w", worktree, err)
+	}
+	if suite == nil {
+		dirty, run.Ignored = proof.SplitScratchTests(dirty, run.Packages)
+	}
+	if len(dirty) > 0 {
+		return nil, dirtyCodeError(dirty)
 	}
 	run.Head = proof.ShortHead(worktree)
 	if len(run.Packages) == 0 {
@@ -108,6 +111,27 @@ func runProveTests(ctx *Context, issue *tracker.Issue) (*proof.TestRun, error) {
 		}
 	}
 	return postIfPassed(ctx, issue, &run)
+}
+
+// dirtyCodeError refuses a run over uncommitted code, naming each file and
+// which of them git doesn't track (a scratch file, say), with the way out.
+func dirtyCodeError(dirty []proof.DirtyFile) error {
+	var changed, untracked []string
+	for _, d := range dirty {
+		if d.Untracked {
+			untracked = append(untracked, d.Path)
+		} else {
+			changed = append(changed, d.Path)
+		}
+	}
+	if len(untracked) == 0 {
+		return fmt.Errorf("uncommitted code in the worktree (%s): commit it first, then run prove --run (a code commit after the tests: comment makes it stale)", strings.Join(changed, ", "))
+	}
+	list := "untracked: " + strings.Join(untracked, ", ")
+	if len(changed) > 0 {
+		list = strings.Join(changed, ", ") + "; " + list
+	}
+	return fmt.Errorf("uncommitted code in the worktree (%s): commit it, or move the untracked files out of the worktree, then run prove --run (go test builds every file in a package it tests, and a code commit after the tests: comment makes it stale)", list)
 }
 
 // postIfPassed posts the tests: comment when every named test passed.
@@ -198,6 +222,9 @@ func writeTestRun(w io.Writer, slug string, run *proof.TestRun) {
 		fmt.Fprintf(w, "== Test run%s: %s ==\n", at, run.Command)
 	} else {
 		fmt.Fprintf(w, "== Test run%s: nothing to run ==\n", at)
+	}
+	for _, f := range run.Ignored {
+		fmt.Fprintf(w, "– ignored untracked %s: no package this run tests holds it\n", f)
 	}
 	for _, res := range run.Results {
 		switch res.Outcome {

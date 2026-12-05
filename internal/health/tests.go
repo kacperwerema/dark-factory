@@ -3,8 +3,11 @@ package health
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -174,8 +177,14 @@ func resultsMetrics(kind string, finished time.Time, s testresults.Summary, test
 	}
 	if s.Cores > 0 {
 		out = append(out,
-			Metric{Name: "tests.load", Labels: k, Value: s.Load, Help: "The machine's 1-minute load average around the run (above tests.cores: times inflated)"},
+			Metric{Name: "tests.load", Labels: k, Value: s.Load, Help: "load1: the machine's 1-minute load average around the run (above tests.cores: times inflated)"},
 			Metric{Name: "tests.cores", Labels: k, Value: float64(s.Cores), Unit: UnitCount, Help: "The machine's cores when the run's load was read"})
+		if s.Load5 > 0 {
+			out = append(out, Metric{Name: "tests.load5", Labels: k, Value: s.Load5, Help: "load5: the machine's 5-minute load average, from the same reading as tests.load"})
+		}
+	}
+	for _, r := range slices.Sorted(maps.Keys(s.SkippedBy)) {
+		out = append(out, Metric{Name: "tests.skipped", Labels: with("reason", r), Value: float64(s.SkippedBy[r]), Unit: UnitCount, Help: "Skipped tests by the reason their skip message names (internal/testskip: tool:<name>, os:<name>, env:<VAR>, short, checkout:<name>, other)"})
 	}
 	for _, p := range s.Parts {
 		out = append(out, Metric{Name: "tests.part.seconds", Labels: with("part", p.Name), Value: p.Seconds, Unit: UnitSeconds, Help: "The slowest parts (package, test class, session): their own time"})
@@ -192,6 +201,7 @@ func resultsMetrics(kind string, finished time.Time, s testresults.Summary, test
 		areas[t.Area]++
 	}
 	out = append(out, Metric{Name: "tests.slow", Labels: k, Value: float64(slow), Unit: UnitCount, Help: "Tests over 1 s (unit) or steps over 30 s (e2e)"})
+	out = append(out, topPartMetrics(kind, tests)...)
 	for _, a := range sortedCounts(areas) {
 		out = append(out, Metric{Name: "tests.count_by_area", Labels: with("area", a), Value: float64(areas[a]), Unit: UnitCount, Help: "Tests per area (top folder or namespace), next to codebase.lines{area}"})
 	}
@@ -209,6 +219,41 @@ func resultsMetrics(kind string, finished time.Time, s testresults.Summary, test
 	}
 	return out
 }
+
+// topPartMetrics sets the part (Go package, test class, session) with the
+// most summed test time apart: the mean per test without it, and its own
+// mean, test count and share of the summed time. One heavy package (on
+// dark-factory internal/bench) can move the whole mean on its own.
+func topPartMetrics(kind string, tests []testresults.Test) []Metric {
+	sum := map[string]float64{}
+	count := map[string]int{}
+	total := 0.0
+	for _, t := range tests {
+		sum[t.Part] += t.Seconds
+		count[t.Part]++
+		total += t.Seconds
+	}
+	top, best := "", -1.0
+	for _, p := range slices.Sorted(maps.Keys(sum)) {
+		if sum[p] > best {
+			top, best = p, sum[p]
+		}
+	}
+	if top == "" || len(sum) < 2 || total <= 0 {
+		return nil
+	}
+	rest := len(tests) - count[top]
+	part := map[string]string{"kind": kind, "part": top}
+	return []Metric{
+		{Name: "tests.per_test_ms", Labels: map[string]string{"kind": kind, "stat": "mean_without_top"}, Value: roundMS((total - sum[top]) / float64(rest)), Help: "Per-test runtime, ms"},
+		{Name: "tests.top_part.per_test_ms", Labels: part, Value: roundMS(sum[top] / float64(count[top])), Help: "The part with the most summed test time: its mean per test, ms"},
+		{Name: "tests.top_part.tests", Labels: part, Value: float64(count[top]), Unit: UnitCount, Help: "The part with the most summed test time: its tests"},
+		{Name: "tests.top_part.share", Labels: part, Value: math.Round(sum[top]/total*1000) / 1000, Unit: UnitShare, Help: "The part with the most summed test time: its share of the summed time"},
+	}
+}
+
+// roundMS is seconds as milliseconds, three decimals.
+func roundMS(s float64) float64 { return math.Round(s*1e6) / 1000 }
 
 // bestWall is the lowest wall time of the recent runs (newest first) and
 // how many runs it was taken from: unit_wait scores it, so one run under a
@@ -288,9 +333,10 @@ func sessionMetrics(ctx context.Context, env Env) ([]Metric, error) {
 	if env.Project != nil && env.Project.IssueDir != "" {
 		issues, _ = env.Project.LoadIssues()
 	}
+	canon := systemSpellings(issues)
 	system := map[string]string{}
 	for _, is := range issues {
-		system[is.Slug] = is.System
+		system[is.Slug] = canon(is.System)
 	}
 	bySys, steps := map[string]int{}, map[string]int{}
 	total := 0
@@ -313,38 +359,85 @@ func sessionMetrics(ctx context.Context, env Env) ([]Metric, error) {
 			Metric{Name: "tests.e2e.sessions", Labels: l, Value: float64(bySys[sys]), Unit: UnitCount},
 			Metric{Name: "tests.e2e.steps", Labels: l, Value: float64(steps[sys]), Unit: UnitCount})
 	}
-	return append(out, coverageMetrics(env, issues, bySys)...), nil
+	return append(out, coverageMetrics(env, issues, bySys, canon)...), nil
+}
+
+// systemSpellings folds system names that differ only in case into one
+// spelling, the one most issues use (ties: the first in sort order, so
+// "Factory" before "factory"): a hand-written system: "factory" in
+// issues/Factory/ is Factory's work, not a system of its own.
+func systemSpellings(issues []*tracker.Issue) func(string) string {
+	uses := map[string]map[string]int{}
+	for _, is := range issues {
+		if is.System == "" {
+			continue
+		}
+		k := strings.ToLower(is.System)
+		if uses[k] == nil {
+			uses[k] = map[string]int{}
+		}
+		uses[k][is.System]++
+	}
+	best := map[string]string{}
+	for k, spellings := range uses {
+		for _, sp := range slices.Sorted(maps.Keys(spellings)) {
+			if b, ok := best[k]; !ok || spellings[sp] > spellings[b] {
+				best[k] = sp
+			}
+		}
+	}
+	return func(sys string) string {
+		if b, ok := best[strings.ToLower(sys)]; ok {
+			return b
+		}
+		return sys
+	}
+}
+
+// playtestable reports whether an issue's type walks the testing (verify)
+// status, where playtest sessions are written: chores and reports don't, so
+// their work never has a page to test. A workflow with no testing status at
+// all tells nothing, and every issue counts.
+func playtestable(memo *tracker.WorkflowMemo, base *tracker.WorkflowConfig, is *tracker.Issue) bool {
+	if base.RoleStatus(tracker.StatusRoleVerify) == "" {
+		return true
+	}
+	wf := memo.ForIssue(is)
+	return wf == nil || wf.RoleStatus(tracker.StatusRoleVerify) != ""
 }
 
 // coverageMetrics: of the issues done in the last coverageDays (with a
-// system), the share in systems with at least one session, and how many were
-// done in each system that has none.
-func coverageMetrics(env Env, issues []*tracker.Issue, sessions map[string]int) []Metric {
+// system, and a type that walks the testing status), the share in systems
+// with at least one session, and how many were done in each system that has
+// none. canon folds a system's spelling (systemSpellings).
+func coverageMetrics(env Env, issues []*tracker.Issue, sessions map[string]int, canon func(string) string) []Metric {
 	now := env.Now
 	from := now.AddDate(0, 0, -coverageDays)
 	done := map[string]int{}
 	total, covered := 0, 0
+	memo := env.Project.WorkflowMemo()
 	for _, is := range issues {
-		if !env.Project.IssueDone(is) || is.System == "" {
+		if !env.Project.IssueDone(is) || is.System == "" || !playtestable(memo, env.Workflow, is) {
 			continue
 		}
 		at, ok := doneAt(is.FilePath, env.Workflow)
 		if !ok || at.Before(from) || at.After(now) {
 			continue
 		}
+		sys := canon(is.System)
 		total++
-		done[is.System]++
-		if sessions[is.System] > 0 {
+		done[sys]++
+		if sessions[sys] > 0 {
 			covered++
 		}
 	}
 	if total == 0 {
 		return nil
 	}
-	out := []Metric{{Name: "tests.e2e.coverage", Value: shareOf(covered, total), Unit: UnitShare, Help: "Issues done in 90 days whose system has a playtest session / issues done with a system"}}
+	out := []Metric{{Name: "tests.e2e.coverage", Value: shareOf(covered, total), Unit: UnitShare, Help: "Issues done in 90 days whose system has a playtest session / issues done with a system and a type with a testing status"}}
 	for _, sys := range sortedCounts(done) {
 		if sessions[sys] == 0 {
-			out = append(out, Metric{Name: "tests.e2e.uncovered", Labels: map[string]string{"system": sys}, Value: float64(done[sys]), Unit: UnitCount, Help: "Issues done in 90 days in a system with no playtest session"})
+			out = append(out, Metric{Name: "tests.e2e.uncovered", Labels: map[string]string{"system": sys}, Value: float64(done[sys]), Unit: UnitCount, Help: "Issues done in 90 days, of a type with a testing status, in a system with no playtest session"})
 		}
 	}
 	return out

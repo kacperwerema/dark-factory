@@ -73,7 +73,7 @@ Issues that transitioned before the feature shipped have no sidecar. The Stats t
 
 ## Stats page
 
-`/p/<project>/stats` (the hall tabs' Stats, or sidebar: More → Stats) opens the Workshop Board page, "Hall stats" (`stats_view_wb.go`, `templates/stats_wb.html`, components in `templates/_workshop_stats.html`): Now gauges, Trends, Decisions, [Spec flow](#spec-flow), Where the time goes, Token cost, CLI usage and the time tables folded at the bottom. It renders the classic page's model, so the numbers are the same; the classic page stays at `?classic=1` (its own links keep `classic=1`; "Workshop view" goes back). Lines of code and the test ratio are not drawn here: code shape is Health's (its Trends have the lines-of-code chart), so a "Code shape is on Health" card gives the latest figure and links there. The page head links **All projects' stats** (`/stats`), says when your options were remembered, and the time section states the split rules, and the Big files gauge links to Health too. A block without data says what is missing and the command that fills it (a trend: `health backfill`; Big files: `health snapshot`; CLI usage: `telemetry report`; recorded transitions: `transition`); the time bars offer "Show all time". `/stats` without a project compares every project, one card each (`stats_overview_wb.html`; classic table at `?classic=1`).
+`/p/<project>/stats` (the hall tabs' Stats, or sidebar: More → Stats) opens the Workshop Board page, "Hall stats" (`stats_view_wb.go`, `templates/stats_wb.html`, components in `templates/_workshop_stats.html`): Now gauges, Trends, Decisions, [Spec flow](#spec-flow), Where the time goes, Token cost, CLI usage and the time tables folded at the bottom. Lines of code and the test ratio are not drawn here: code shape is Health's (its Trends have the lines-of-code chart), so a "Code shape is on Health" card gives the latest figure and links there. The page head links **All projects' stats** (`/stats`), says when your options were remembered, and the time section states the split rules, and the Big files gauge links to Health too. A block without data says what is missing and the command that fills it (a trend: `health backfill`; Big files: `health snapshot`; CLI usage: `telemetry report`; recorded transitions: `transition`); the time bars offer "Show all time". `/stats` without a project compares every project, one card each (`stats_overview_wb.html`).
 
 Once a snapshot has a [benchmark](benchmark.md) run, Trends adds **Factory benchmark pass rate**: the `bench.pass_rate` of each benchmark's newest run, one line per benchmark, the run's label in each point's tooltip.
 
@@ -82,14 +82,13 @@ Once a snapshot has a [benchmark](benchmark.md) run, Trends adds **Factory bench
 - `range`: `7d`, `30d` (default), `90d` or `all` (since the oldest snapshot or done issue). The old `?days=N` still works as a custom range and opens the time tables.
 - `group`: `type` (default), `system`, `epic` (the `parent:` slug) or `version`, for the "By <group>" bars and their drill-downs.
 - `p=90` switches the cycle chart to p90, `scale=share` the by-status bars to shares, `hide=<type,…>` hides series (click a legend entry), and `drill=…` opens the issues behind a bar or point.
-- `classic=1` keeps the classic page.
-- `static/stats.js` (classic) and `static/workshop-stats.js` remember the last options per project (`stats:<slug>` in localStorage, without `classic`, read and written in try/catch), shared by both pages. A visit without options restores them. Everything works without the scripts.
+- `static/workshop-stats.js` remembers the last options per project (`stats:<slug>` in localStorage, read and written in try/catch). A visit without options restores them. Everything works without the script.
 
 **Now: gauges.**
 
 | Gauge | From | Limit |
 |:--|:--|:--|
-| Waiting on you | the range's aggregate: waiting / (agent + waiting + idle) over the issues with CLI calls | `health.limits.waiting_share`, default 25% |
+| Waiting on you | the range's aggregate: waiting / (agent + waiting + idle) over the issues with CLI calls, and beside it the share without its 3 longest waits ([Waiting by gate](#waiting-by-gate)) | `health.limits.waiting_share`, default 25% |
 | Current milestone | `internal/milestone`, as the Status page's release card: done / total | none |
 | Big files | the latest snapshot's `codebase.big_files` | `health.limits.big_files`, default 10 |
 | CI green rate, static context tokens | "No data yet": static context is drawn as the Context floor trend | |
@@ -141,7 +140,16 @@ Each workflow point covers the issues done in the 30 days before its snapshot, s
 
 - **Model.** From the sidecar's worker dispatches (`agent-<slug>`): the one model they share; `default` when none passed `--model` (the project's or the CLI's own, and every dispatch recorded before models were); `mixed` when they differ. An issue never dispatched has no row.
 - **Columns.** Issues; reopened, the issues with a backward transition (the type table's Sent back) and their share; red rounds, the sum and p50 of each issue's red check results in its sidecar, the reds of one check at one branch head counting once; tokens p50, from the worker sessions' transcripts over `issue-cli spend`'s 4 weeks. An issue whose work started before that window, or whose transcripts can't be read, is `unknown` (with `n of m read`), never 0.
+- **Stages.** An issue whose dispatches ran under `routing: stages:` (the sidecar's dispatch `stage`) is not `mixed`: it counts once in a `<model> (plan)` and once in a `<model> (build)` row, each with the red rounds recorded while that model ran (from its dispatch to the next one) and the transcript tokens of that time. `--json` rows carry `stage` ([The model per stage](agent-dispatch.md#the-model-per-stage)).
 - **Rows.** `all` first, then each type, each model by name. The page shows the table once some issue ran on a named model; until then it says how to get one. Its tokens are read in the background build of the page's cached aggregate, only then. `--json` gives the rows with `tokens_p50: null` when unknown. Plain `issue-cli stats` ends with a `By model:` hint once a dispatch recorded a model.
+
+### Waiting by gate
+
+`issue-cli stats --waiting [--days N] [--json]` (default 30 calendar days), the Waiting on you gauge and the **Waiting by gate** table in the Stats page's time tables take the waiting share apart. Source: report o-20261129-20a1, where the 3 longest status visits held 42.7% of all waiting, so the share alone said little about a normal issue.
+
+- **Without the longest waits.** The share again with the 3 longest status visits' waiting (`timeline.Band`, one visit to one status) taken out of both sides: (waiting − those) / (agent + waiting + idle − those) (`Report.WaitingWithout`). The CLI names each visit (wait, gate, issue); the gauge adds "· N% without the 3 longest waits" when it reads differently.
+- **By gate.** Waiting summed by the status waited in and the status it left to (the next visit's status, or the done transition's for the last one; `→ (end)` when there is none), the most first: visits that held waiting, waiting, share of all waiting, p50 / p90 over those visits (`Report.WaitingByGate`). The rows add up to the share's waiting (`TestWaitingByGateSumsToTheShare`).
+- **Data.** Each issue's visits with waiting are kept on `IssueStat.Bands`; issues without CLI calls have none, as the share leaves them out. Plain `issue-cli stats` ends with a `Waiting on you, …: issue-cli stats --waiting` hint; it never splits issues itself, so it stays fast (D-1 of factory/the-waiting-share-shown-with-and-without-its-three-longest-bands-and-waiting-by-gate-in-stats-and-on-the-stats-page).
 
 ### Spec flow
 
@@ -150,7 +158,7 @@ Each workflow point covers the issues done in the 30 days before its snapshot, s
 - **Critique runs** (`<issues>/.critique/runs.jsonl`, by `at`): per run the issue, edge, agent, verdict, blocks · should · note (output problems count as blocks, as the gate does) and how long the critic took (`took_ms`, recorded since this section; older runs show "—", never 0). A gated run whose blocks held the gate has one outcome: **fixed** (the next run on the same issue and edge was clear), **overridden** (the owner's override on it), **held again** (the next run held too: a red round), **still holds** (no later run). A failed run judges nothing: it is counted as failed, never as clear, and the next run after a held one skips failed runs. A run by hand holds nothing. Tokens are not recorded (the critic's argv prints plain text); the critic replay in `factory/spec-flow-in-use-…` brings them. Totals: runs, gated, failed, findings by severity, each outcome, and the median time over the timed runs ("n of m timed").
 - **Clarify rounds** (each issue body's `## Clarify`, `tracker.ParseClarify`): questions, owner-answered, assumed, open; "Nothing to ask" is a design with no question. Dated by the newest owner answer, else the issue's `created`; the day counts when any of it is in range. Totals and questions per design.
 - **Red-round questions** (each issue's `question: red rounds: <check> — …` comments, `redrounds.Questions`, by comment date): raised, open, resolved, per issue and check.
-- **Post-mortem actions** (each issue's newest post-mortem, `postmortem.Newest`, by its `Date:`): proposed, applied (an `Applied:` line, or a box ticked by hand), refused, overtaken, waiting.
+- **Post-mortem actions** (each issue's newest post-mortem, `postmortem.Newest`, by its `Date:`): proposed, applied (an `Applied:` line, or a box ticked by hand), refused (and of them by default, unjudged), overtaken, waiting.
 
 None of it adds a waiting-on-you row: the Needs you page counts what waits now ([One waiting-on-you count](departments.md#settled-rules)). The page shows the newest 40 rows per card and says how many there are; the CLI lists them all. An empty card says what fills it. Source: factory/issue-cli-stats-spec-flow-and-a-stats-page-section-critic-findings-held-or-overridden-clarify-answered-or-assumed-red-rounds-post-mortem-actions (split from spec-flow-in-use's first criterion).
 
@@ -181,6 +189,7 @@ The issue page's second tab (`/p/<project>/issue/<slug>?tab=timeline`) shows whe
 | Work branch | `git log --first-parent` from `work/<slug>`, else the last recorded `branch_head`, else `merge_sha` (one call, 2 s timeout) | Commits and CI after merge are not shown |
 | Comments | the issue file | — |
 | Playtest runs | `.playtest/runs/*/*/results.yaml` in the project and in `.worktrees/<slug>/`, where `issue:` is the slug | No playtest events or playtest rework |
+| Critique runs | `<issues>/.critique/runs.jsonl`, the issue's runs with overrides folded in (read once per pass) | No critique-held rework: the hold's time stays waiting or idle |
 
 Local CI runs (`.ci/runs/<sha>.json`) are read from the merge sha. For a done issue with none recorded, the branch head is used, which equals the merge after a fast-forward.
 
@@ -188,22 +197,23 @@ Local CI runs (`.ci/runs/<sha>.json`) are read from the merge sha. For a done is
 
 **Where the time went.** Activity is an issue-cli call (its end: `ts` + `dur_ms`, or `ts` for pre-v0.54 records) or a commit on the work branch. The life is split at each activity and at each approval, and every piece is classified once:
 
-1. Each approval's wait is [waiting on you](#what-is-recorded) as `tracker.OwnerWaits` derives it: from the agent's last call in that status to `approved_at`. It is **waiting on you** whatever the rules below say of that time.
+1. Each approval's wait is [waiting on you](#what-is-recorded) as `tracker.OwnerWaits` derives it: from the agent's last call in that status to `approved_at`. It is **waiting on you** whatever the rules below say of that time, except inside a critique hold (see Rework).
 2. In a status only you can move on (its exit needs your approval: `in design`, `human-testing` in the bundled workflow), any other gap of 15 min or more is **waiting on you**.
 3. Any other gap of 15 min or more is **idle** (the same 15 min as `agentIdleAfter` in `agent_state.go`).
 4. Everything else is **agent working**.
 
 So agent working + waiting on you + idle = the total. A question answered in chat shows as idle, because nothing records it.
 
-**Rework.** A loop opens in either of two ways:
+**Rework.** A loop opens in one of three ways:
 - at a backward transition, and closes when the issue is back in the status it left;
-- at a failed playtest run from `testing` onward, and closes at the next run in the same mode (judge or auto) where every failed step passes.
+- at a failed playtest run from `testing` onward, and closes at the next run in the same mode (judge or auto) where every failed step passes;
+- at a critique run that holds the gate (blocks, a failed run or an output problem, no override) when it is the last gated critique run in its status visit, and closes when the issue leaves that status. The gate waits on the worker fixing the critic's blocks, not on you, so the waiting inside it counts as rework too, an approval wait included: an approval does not pass a held critic. A wait up to an approval given before the hold stays waiting. A run by hand (no gate) or a later run that clears leaves the visit to the rules above. Source: factory/a-design-held-by-a-critique-block-counts-as-work-not-as-waiting-on-the-owner-20-of-waiting-misfiled (D-1, D-2).
 
 Failed runs before testing are the agent iterating and don't count. Agent time inside a loop is rework: it is part of agent working, drawn purple on the bar.
 
 **Life by status** has one band per status, with its span and the agent, waiting, idle and rework time inside it. Its events:
 - **The agent's writes, grouped:** decisions (matched to their D-n), sections written, boxes ticked, comments (kind = their prefix: `progress`, `tests`, `docs` …), refused calls (exit ≠ 0).
-- **Approvals:** "Approved → <status>", with your words quoted under it, or "no words recorded". The words come from the `approval:` comment that pairs with the approval: the latest one made after the previous transition and up to this one, whose `→` statuses name the target. A comment written before the `→` suffix matches any target, a pre-0.54 day-only date counts when its day overlaps that window, and each comment pairs once (`approvalWords`).
+- **Approvals:** "Approved → <status>", with your words quoted under it, or "no words recorded". The words come from the `approval:` comment that pairs with the approval: the latest one made after the previous transition and up to this one, whose `→` statuses name the target. A comment written before the `→` suffix matches any target, a pre-0.54 day-only date counts when its day overlaps that window, and each comment pairs once (`approvalWords`). A move out of `human-testing` on an approval that left no `approval:` comment naming its target (the viewer's button or Needs you with an empty words box) writes one itself, by `transition` or `done`: `approval: "" (no words saved · from human-testing, <date>) → <status> — recorded by <session>`, so the gate's passer is on the trail and its waiting can be counted by who it waited on; one already there is not written again (`recordGatePasser`).
 - **Commits:** a merge of main into the branch is one muted line.
 - **Playtest runs**, and the first CI run on main.
 - **Rows for time:** amber waits, grey idle gaps and a purple loop row.
@@ -251,6 +261,7 @@ A trace is one record per issue of what each stage cost: one **span** per status
 | `cli_calls`, `cli_refused`, `calls_known` | the clilogs the Timeline reads |
 | `gate` (`to`, `tries`, `first_try`) | the transition out, and the refused real `transition --to` the same status before it (dry runs don't count) |
 | `back`, `entered_back` | the move out (in) goes to (comes from) a status earlier (later) in the workflow's order |
+| `ships` (`at`, `landed`, `lock_wait_sec`, `merge_sec`, `rounds` [`check`, `sec`], `landed_check_sec`, `total_sec`) | the sidecar's `ships`: each `issue-cli ship` run started in the visit (the shipping span), landed or not, with the seconds its verdict line ends with |
 
 **Briefings** are the one thing added to what was recorded: a launched dispatch, a delivered reprompt (the prompt they paste) and `issue-cli start` (its own output) append `{at, kind, status, session, bytes, tokens, memories, decisions}` to the stats sidecar's `briefings`. Tokens are `tokens.Estimate` (bytes / 4), an estimate. The memory ids are the briefing's pins (a dispatch) or the memories start printed; the decision refs those of its Decisions in force block. Reads (`show`, `dispatch-prompt`, `trace`, `critique --brief`) record none.
 
@@ -263,7 +274,9 @@ A trace is one record per issue of what each stage cost: one **span** per status
 - The issue page's **Timeline tab** has a **By stage** table, one row per span, built live from the same sources, with a line naming what was not read.
 - A benchmark run's `run.json` has a `trace` on each task record (see [the benchmark](benchmark.md#reading-results)), and `bench compare` a **By stage** section.
 
-Code: `internal/trace` (Build, ByStage, the file), `internal/issuetrace` (an issue's sources), `tracker.RecordBriefing`.
+**Ship runs** are recorded too: each `issue-cli ship` run that got past its preflight appends `{at, landed, lock_wait_sec, merge_sec, rounds, landed_check_sec, total_sec}` to the sidecar's `ships` (`tracker.RecordShip`). `lock_wait_sec` is the fast-forward waiting on another git's `index.lock`, `merge_sec` the merges of main, `rounds` one entry per round's check (`check`, `re-check`, or `skipped` for a remembered PASS), `landed_check_sec` the full check on the landed tree (absent when it did not run).
+
+Code: `internal/trace` (Build, ByStage, the file), `internal/issuetrace` (an issue's sources), `tracker.RecordBriefing`, `tracker.RecordShip`.
 
 ## Implementation
 
@@ -277,14 +290,13 @@ Bare file names (`handlers_stats.go`, `templates/…`, `static/…`) are in `int
 - `internal/tracker/workflow_transition.go` — `ApplyTransitionToFileWithFields` snapshots a `TransitionStat` after a successful transition, capturing the pre-transition body and comments for the dynamic cost, and `branchShas` adds `branch_head` / `merge_sha` (`WorkflowConfig.RepoRoot`, set from the project).
 - `internal/timeline/` — the Timeline tab's derivation: `Load` (stats sidecar, clilogs, work branch, playtest runs), `Split` (bands, gaps, owner waits, rework), `Aggregate` and the `workflow` health family. `timeline.go` and `timeline_sources.go` at the root build the tab's view on top.
 - `handlers_stats.go` — the `/stats` route handler. Walks the project's issues and aggregates per-(from→to) and per-issue, and builds the time section with `timeline.Aggregate`. `runTelemetryReport` (package var, stubbed in tests) and `loadCLIUsage` produce the CLI usage block.
-- `templates/stats.html` — page template: the dashboard (`statsChart` renders a chart card with its table and drill-down), then the tables. Reuses the existing `data-table` styling.
 - `stats_dashboard.go` — the dashboard model: options, gauges, trends from the snapshots, time bars, weekly columns, drill-downs. `buildDashboard` reads nothing from disk.
 - `stats_cache.go` — the per-project aggregate and CLI usage cache, and `warmStats` at server start.
-- `stats_overview.go`, `templates/stats_overview.html` — `/stats` across projects; `stats_overview_wb.html` its Workshop Board page.
+- `stats_overview.go`, `templates/stats_overview_wb.html` — `/stats` across projects.
 - `stats_view_wb.go`, `templates/stats_wb.html`, `templates/_workshop_stats.html` — the Workshop Board page: `buildStatsWb` turns `StatsData` into `wb/*` cards (`wb/gauge`, `wb/chart-card`, `wb/table-card`, `wb/fold`, `wb/see-also`, `wb/empty`, `wb/seg-links`, `wb/project-stat`). The hall header is built in parallel with the stats (`handleStats`).
 - `internal/chart/` — line, stacked bars, columns, gauge and sparkline as SVG, each with `Table()`.
 - `internal/milestone/` — the current milestone (`Pick`, `Released`) and the `milestone` health family.
-- `static/stats.js` — table toggles, the group-by select, remembered options (classic page); `static/workshop-stats.js` — Copy buttons and remembered options (Workshop Board page).
+- `static/workshop-stats.js` — Copy buttons and remembered options.
 
 ## Measure before and after
 
@@ -302,7 +314,7 @@ An improvement to the factory's cost (a smaller briefing, fewer tools for worker
 2. **After**: once the change has run for a window of the same length (7 days after the merge), run the same two commands with that window's `--since`/`--until` and attach `after-*.json`.
 3. **Compare per unit, not in total**: the amount of work differs between windows, so compare tokens or USD per session, per turn or per issue of the same kind (`tokens / sessions` of a row, `by_cause.read.turns / turns`). Use the same prices on both sides (`--prices <file>` pins them; the output marks each price `assumed` or `confirmed`).
 
-The JSON's `rows` and `workers` carry `project`, `kind`, `job`, `type`, `stage`, `sessions`, `turns`, the token counts, `usd_estimate`, `share` and `weekly_limit_share`; `--turns` carries each issue's `by_cause` (turns and `context_tokens` per cause), `transitions_refused` and `red_rounds`. Nothing in either is text from a transcript.
+The JSON's `rows` and `workers` carry `project`, `kind`, `job`, `type`, `stage`, `sessions`, `turns`, the token counts, `usd_estimate`, `share` and `weekly_limit_share`; `--turns` carries each issue's `by_cause` (turns and `context_tokens` per cause: `transition`, `validate`, `read`, `red_round`, `edit`, `run`, `git`, `issue_cli_read`, `explore`, `text_only`, `rest`), `transitions_refused`, `red_rounds`, `dry_runs`, `follow_on_reads`, `follow_on_explore` and `follow_on_explore_context_tokens`. A window measured before the causes were split has its edit, run, git, issue-cli read, explore and text-only turns in `rest`: compare `rest` plus those across such a pair. Nothing in either is text from a transcript.
 
 ## Experiments
 
@@ -338,7 +350,7 @@ Targets: `pass_rate`, `gates_first_try`, `rework`, `judge`, with the threshold i
 
 **Roll back.** `issue-cli experiment rollback <slug>` creates branch `revert/<slug>` with one `revert(experiment): …` commit reverting the commits on main with that trailer. It never touches main; the owner reviews and merges it. The numbers stay in the sidecar.
 
-Code: `internal/experiment/` (block, `Judge`, `Guard`, `Protected`, `Candidates`, `EditedCells`/`NamedCells`/`Reach` in cells.go, `Pinned` in pin.go, the git helpers), `cmd/issue-cli/cmd_experiment.go`, `cmd/issue-cli/cmd_prompt_cell.go`, the exception in `internal/yolo/eligible.go`.
+Code: `internal/experiment/` (block, `Judge`, `Guard`, `Protected`, `Candidates`, `EditedCells`/`NamedCells`/`Reach` in cells.go, `Pinned` in pin.go, the git helpers), `cmd/issue-cli/cmd_experiment*.go` (one file per subcommand), `cmd/issue-cli/cmd_prompt_cell.go`, the exception in `internal/yolo/eligible.go`.
 
 ## Out of scope (today)
 

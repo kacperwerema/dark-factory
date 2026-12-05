@@ -33,7 +33,7 @@ func TestAttachedLinkRendersOnTheDetailPage(t *testing.T) {
 	os.WriteFile(filepath.Join(proj.IssueDir, "shot.md"), []byte("---\ntitle: \"Shot probe\"\nstatus: \"backlog\"\n---\n\n## Evidence\n\n"+link+"\n"), 0o644)
 
 	url := "/p/" + proj.Slug + "/attachments/" + name
-	for _, path := range []string{"/p/" + proj.Slug + "/issue/shot-probe", "/p/" + proj.Slug + "/issue/shot-probe?classic=1"} {
+	for _, path := range []string{"/p/" + proj.Slug + "/issue/shot-probe"} {
 		rec := secDo(t, srv, "GET", path, "", nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s = %d", path, rec.Code)

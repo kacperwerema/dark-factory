@@ -89,6 +89,7 @@ func newStatsCache() *statsCache {
 			if rep.HasModels() {
 				sp := spend.Load(proj, issues, now, spend.Options{})
 				rep = rep.WithTokens(sp.IssueTokens(), sp.Since)
+				rep = rep.WithTokenPoints(sp.IssueTokenPoints(), sp.Since)
 			}
 			return rep
 		},

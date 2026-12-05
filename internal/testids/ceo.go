@@ -88,6 +88,7 @@ func init() {
 		"leads.row.*.chat",
 		"leads.dept_leads",
 		"leads.dept_lead.*",
+		"leads.dept_lead.*.live",
 		"leads.group.*",
 	)
 }

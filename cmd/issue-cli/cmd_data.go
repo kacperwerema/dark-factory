@@ -235,13 +235,10 @@ func runDataSetComment(ctx *Context, args []string) error {
 	fs := newFlagSet("data set-comment", ctx)
 	textFlag := fs.String("text", "", "comment text")
 	bodyFlag := fs.String("body", "", "alias for --text")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, minArgs(2, fmt.Errorf("data set-comment requires <slug> <id> --text \"...\""))); err != nil {
 		return err
 	}
 	args = fs.Args()
-	if len(args) < 2 {
-		return fmt.Errorf("data set-comment requires <slug> <id> --text \"...\"")
-	}
 	slug := args[0]
 	id, err := parseDataID(args[1])
 	if err != nil {

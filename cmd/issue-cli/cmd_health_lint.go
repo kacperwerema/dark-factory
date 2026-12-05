@@ -22,7 +22,7 @@ func runHealthLint(ctx *Context, args []string) error {
 	checkFlag := fs.String("check", "", "comma-separated checks to run (default: all; see --list)")
 	listFlag := fs.Bool("list", false, "list the checks and exit")
 	allFlag := fs.Bool("all", false, "print every finding (default: the first 20 per check)")
-	fixFlag := fs.Bool("fix", false, "fix what can be fixed mechanically (with --check shas: swap each stale SHA for the one landed commit of the same subject)")
+	fixFlag := fs.Bool("fix", false, "fix what can be fixed mechanically (with --check shas: swap each stale SHA for the one landed commit of the same subject or patch)")
 	wfFlag := fs.String("workflow", "", "lint this candidate workflow.yaml instead of the live one and print only the warnings it adds or removes")
 	projFlag := fs.String("projects", "", "lint the project from this candidate projects.yaml (jobs, goals, departments) and print only the warnings it adds or removes")
 	if err := parseFlags(ctx, fs, args); err != nil {
@@ -101,7 +101,11 @@ func runHealthLintFixSHAs(ctx *Context, env *lint.Env) error {
 	w := ctx.Stdout
 	fmt.Fprintf(w, "== health lint --fix: %s (shas) ==\n", ctx.Project.Name)
 	for _, s := range fix.Swaps {
-		fmt.Fprintf(w, "✓ %s: %s → %s  %s\n", s.Slug, s.Old, s.New, s.Subject)
+		by := ""
+		if s.By != "" {
+			by = "  (same " + s.By + ")"
+		}
+		fmt.Fprintf(w, "✓ %s: %s → %s  %s%s\n", s.Slug, s.Old, s.New, s.Subject, by)
 	}
 	for _, k := range fix.Kept {
 		fmt.Fprintf(w, "· %s: %s kept: %s\n", k.Slug, k.Ref, k.Reason)

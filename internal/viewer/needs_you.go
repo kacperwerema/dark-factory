@@ -276,6 +276,9 @@ func mapQueueRow(p *tracker.Project, color, prefix string, it WaitingItem, now t
 	case "question":
 		row.Label, row.CTA = "Question", "Open"
 		row.Note = it.Issue.Title
+		if at, ok := questionOpenedAt(it.Issue); ok {
+			row.Since, row.Age = at, questionAge(now.Sub(at))
+		}
 		row.Question = clipRunes(it.Question, needsYouQuestionMax)
 		row.ReplyURL = row.URL + "/comments"
 		row.URL += "#comments"
@@ -562,4 +565,25 @@ func gateNotReady(proj *tracker.Project, issue *tracker.Issue, status string) st
 		return "no longer ready: its checklist for " + a.Gate.Target + " is still open"
 	}
 	return ""
+}
+
+// questionOpenedAt is when the issue's newest comment, the open question
+// a question row answers (openQuestion), was written; ok false when its
+// date doesn't parse, and the row keeps the status's age.
+func questionOpenedAt(issue *tracker.Issue) (time.Time, bool) {
+	comments := issue.Comments()
+	if len(comments) == 0 {
+		return time.Time{}, false
+	}
+	return tracker.CommentTime(comments[len(comments)-1].Date)
+}
+
+// questionAge is how long a question has been open: whole days ("5 d")
+// from one day on, shortDuration under a day. An experiment waited 17
+// days on one question: comment while its row showed the status's age.
+func questionAge(d time.Duration) string {
+	if d < 24*time.Hour {
+		return shortDuration(d)
+	}
+	return fmt.Sprintf("%d d", int(d.Hours()/24))
 }

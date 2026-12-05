@@ -115,13 +115,18 @@ var scanStalls = agentrun.ScanStalls
 
 // printStalled names the stalled agents (agentrun.ScanStalls) in the commands
 // a lead's tick runs: a stalled worker changes no issue, so the tick would
-// see nothing. Lines only; the JSON form is in agents status.
+// see nothing. A worker idle at its prompt is re-sent its briefing once per
+// idle spell, and named (idleWorkers). Lines only; the JSON form is in
+// agents status.
 func printStalled(ctx *Context) {
 	if ctx.JSONOutput || ctx.Project == nil {
 		return
 	}
 	for _, s := range scanStalls(ctx.Project, projectRoot(ctx.Project), ctx.now()) {
 		fmt.Fprintf(ctx.Stdout, "⚠ %s %s: %s\n", s.Session, s.Words(), s.Ask())
+	}
+	for _, l := range idleWorkers(ctx, nil, true) {
+		fmt.Fprintln(ctx.Stdout, l.text)
 	}
 }
 
@@ -161,6 +166,9 @@ func takeoverLines(ctx *Context) []string {
 	}
 	for _, f := range agentrun.FreshStarts(proj, issues, yoloOn) {
 		line := fmt.Sprintf("%s entered %s (session: fresh): ", f.Slug, f.Status)
+		if f.ByContext {
+			line = fmt.Sprintf("%s's worker passed its context bound at %s (workers: rotate_context): ", f.Slug, f.Status)
+		}
 		if f.Hold != "" {
 			out = append(out, line+"hold: "+f.Hold)
 			continue
@@ -254,6 +262,9 @@ func agentsReport(ctx *Context) AgentsReport {
 		for _, s := range scanStalls(p, root, now) {
 			rep.Stalled = append(rep.Stalled, AgentStallLine{Session: s.Session, Words: s.Words()})
 		}
+		for _, l := range idleWorkers(ctx, nil, false) {
+			rep.Stalled = append(rep.Stalled, AgentStallLine{Session: l.session, Words: l.words})
+		}
 		for _, s := range agentrun.ForProject(p, root, agentrun.ListSessions()) {
 			name := agentrun.BareName(s.Name)
 			if strings.HasPrefix(name, "agent-") || strings.HasPrefix(name, "lead-") {
@@ -289,11 +300,8 @@ func agentsReport(ctx *Context) AgentsReport {
 func runAgentsRest(ctx *Context, sub string, args []string) error {
 	fs := newFlagSet("agents "+sub, ctx)
 	until := fs.String("until", "", "when the subscription resets (HH:MM, local time; past means tomorrow)")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: fmt.Sprintf("usage: issue-cli agents %s <agent>%s", sub, map[string]string{"rest": " --until HH:MM", "clear": ""}[sub])})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: fmt.Sprintf("usage: issue-cli agents %s <agent>%s", sub, map[string]string{"rest": " --until HH:MM", "clear": ""}[sub])}
 	}
 	agent := strings.TrimSpace(fs.Arg(0))
 	if !agentrun.ValidAgentType(agent) {

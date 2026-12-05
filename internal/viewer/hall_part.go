@@ -138,14 +138,15 @@ func (s *Server) buildHallPart(p *tracker.Project, sc *hallScope, kind, key stri
 		d.Header.Chips = append(d.Header.Chips, *c)
 	}
 
-	issues, _ := p.LoadIssues()
-	sort.Slice(issues, func(i, j int) bool { return issues[i].Slug < issues[j].Slug })
-	issues = sc.issues(p, issues)
+	all, _ := p.LoadIssues()
+	sort.Slice(all, func(i, j int) bool { return all[i].Slug < all[j].Slug })
+	issues := sc.issues(all)
 	open := openOnly(p, issues)
 	agents, _ := s.buildAgentsModel(p, prefix)
 	waiting := waitingOnOwner(p, open)
 	hc := newHallContext(p, prefix, open, agents, waiting, now)
 	hc.query = sc.Query
+	hc.details = newCrateDetails(p, prefix, wf, all, now)
 
 	switch kind {
 	case "station":
@@ -153,7 +154,7 @@ func (s *Server) buildHallPart(p *tracker.Project, sc *hallScope, kind, key stri
 		d.Title = hallPartStationName(wf, status.Name)
 		d.Sub = "station · what happens while an issue is in this status"
 		d.Description, d.Prompt = status.Description, strings.TrimSpace(status.Prompt)
-		st := &WbHallStation{Name: d.Title, Status: status.Name, Who: status.Description}
+		st := &WbHallStation{Name: d.Title, Status: status.Name, Who: status.Description, Optional: status.Optional, Global: status.Global}
 		// Done is the only status the hall's open issues leave; read it
 		// from every issue.
 		here := hc.byStatus[statusKey(status.Name)]

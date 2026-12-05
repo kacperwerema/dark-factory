@@ -56,7 +56,7 @@ func TestYOLOSwitchAndBand(t *testing.T) {
 	defer ts.Close()
 
 	// Off, but a pass waits: the sidebar shows the after-the-fact queue.
-	page := pageGet(t, ts.URL+"/p/yp/board?classic=1")
+	page := pageGet(t, ts.URL+"/p/yp/graph")
 	for _, want := range []string{`data-testid="nav.yolo"`, "1 after the fact", `data-testid="nav.yolo.row.shop"`, "shop</a> · 1 gate", `href="/p/yp/yolo/review" data-testid="nav.yolo.review_all"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("sidebar lacks %q", want)
@@ -75,7 +75,7 @@ func TestYOLOSwitchAndBand(t *testing.T) {
 	if code, out := postJSON(t, ts.URL+"/p/yp/yolo/on", `{"until":"4h","words":"go yolo"}`); code != 200 || out["On"] != true {
 		t.Fatalf("on: %d %v", code, out)
 	}
-	page = pageGet(t, ts.URL+"/p/yp/board?classic=1")
+	page = pageGet(t, ts.URL+"/p/yp/graph")
 	for _, want := range []string{`class="sidebar-yolo on"`, "<strong>YOLO</strong> until", "no releases", `data-testid="nav.yolo.off"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("sidebar band lacks %q", want)
@@ -166,9 +166,9 @@ func TestYOLOOwnerCheckOnThePages(t *testing.T) {
 
 	assertContains(t, pageGet(t, ts.URL+"/p/yp/issue/shop"),
 		`data-status="AC2"`, `data-testid="station.yolo.owner_check"`, `<b>AC2: owner check, not done</b> · The owner likes the colours`, `(playtest judgement step TP9)`, `Back to in design`)
-	assertContains(t, pageGet(t, ts.URL+"/p/yp/company?classic=1"), `YOLO · 1 owner check`)
+	assertContains(t, pageGet(t, ts.URL+"/p/yp/company"), `data-testid="floor.after_yolo.row"><span class="wb-fl-yolo-pill">1 owner check</span>`)
 	assertContains(t, pageGet(t, ts.URL+"/p/yp/needs-you"), `<span class="wb-muted">1 owner check</span>`)
-	assertContains(t, pageGet(t, ts.URL+"/p/yp/board?classic=1"), `shop</a> · 1 owner check`)
+	assertContains(t, pageGet(t, ts.URL+"/p/yp/graph"), `shop</a> · 1 owner check`)
 	assertContains(t, pageGet(t, ts.URL+"/p/yp/yolo/review"), `data-key="AC2" data-text="The owner likes the colours"`, `(playtest judgement step TP9)`)
 
 	if code, out := postJSON(t, ts.URL+"/p/yp/issue/shop/yolo-review", `{"verdict":"agree","status":"AC2","words":"saw it, fine"}`); code != 200 {
@@ -229,7 +229,7 @@ func TestYOLOOwnerOnlyGateOnThePages(t *testing.T) {
 	if len(band.Never) == 0 || band.Never[0].From != "in design" || band.Never[0].To != "backlog" {
 		t.Fatalf("yolo.json never = %+v", band.Never)
 	}
-	page := pageGet(t, ts.URL+"/p/yp/board?classic=1")
+	page := pageGet(t, ts.URL+"/p/yp/graph")
 	if !strings.Contains(page, `data-testid="nav.yolo.never"`) || !strings.Contains(page, "in design → backlog") {
 		t.Error("sidebar band lacks the never-pass gates")
 	}

@@ -269,6 +269,20 @@ func (w *WorkflowConfig) keepsAssignee(from, to string) bool {
 	return fi >= 0 && ti > fi
 }
 
+// claimFor is the name a move claims issue under: ClaimAs when the issue is
+// unclaimed and the move's gate needs an assignee, else "".
+func (w *WorkflowConfig) claimFor(issue *Issue, from, to string) string {
+	if w.ClaimAs == "" || issue.Assignee != "" {
+		return ""
+	}
+	for _, a := range w.transitionActions(from, to) {
+		if name, _ := SplitRule(a.Rule); a.Type == "validate" && name == "has_assignee" {
+			return w.ClaimAs
+		}
+	}
+	return ""
+}
+
 func (w *WorkflowConfig) ApplyTransition(issue *Issue, fromStatus, toStatus string) TransitionResult {
 	return w.ApplyTransitionWithFields(issue, fromStatus, toStatus, nil)
 }
@@ -482,6 +496,10 @@ func (w *WorkflowConfig) ApplyTransitionToFileWithFields(filePath, toStatus stri
 		if err := w.CheckTransitionOrder(fromStatus, toStatus); err != nil {
 			return err
 		}
+		claim := w.claimFor(issue, fromStatus, toStatus)
+		if claim != "" {
+			issue.Assignee = claim
+		}
 		if err := w.ValidateTransition(issue, fromStatus, toStatus, comments); err != nil {
 			return markErr(err, ErrTransitionValidation)
 		}
@@ -494,6 +512,9 @@ func (w *WorkflowConfig) ApplyTransitionToFileWithFields(filePath, toStatus stri
 		approval := issue.HumanApproval
 
 		result = w.ApplyTransitionWithFields(issue, fromStatus, toStatus, fieldValues)
+		if claim != "" && result.Update.Assignee == nil {
+			result.Update.Assignee = stringPtr(claim)
+		}
 		if err := updateIssueFrontmatterLocked(filePath, result.Update); err != nil {
 			return err
 		}

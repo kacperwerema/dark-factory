@@ -16,9 +16,8 @@ import (
 )
 
 // The hall's Stats page (/p/<project>/stats), L2 of the Workshop Board:
-// where the time and the tokens go. It renders the classic page's model
-// (buildDashboard, the time report, token cost, CLI usage) as wb/* cards;
-// the classic page stays at ?classic=1. Code shape lives on Health, so the
+// where the time and the tokens go. It renders the stats model
+// (buildDashboard, the time report, token cost, CLI usage) as wb/* cards. Code shape lives on Health, so the
 // lines-of-code trend becomes a card that links there. Every block without
 // data says what it lacks and the command that fills it. Layout follows
 // issues/Factory/designs/workshop-board/L2-health (no Stats design of its
@@ -26,11 +25,10 @@ import (
 
 // StatsWbPage is the whole page.
 type StatsWbPage struct {
-	Header     WbHeader
-	Project    string // slug, for the remembered options
-	Name       string
-	ClassicURL string
-	Sub        string
+	Header  WbHeader
+	Project string // slug, for the remembered options
+	Name    string
+	Sub     string
 	// AllURL is every project's stats compared (/stats); AggTitle says how
 	// long the cached aggregate took to build; TimeRules is how the time
 	// tables split an issue's time.
@@ -145,8 +143,7 @@ type statsWbIn struct {
 	Slug   string
 }
 
-// renderStatsWb renders the page; ?classic=1 keeps the classic one
-// (handleStats).
+// renderStatsWb renders the page.
 func (s *Server) renderStatsWb(w http.ResponseWriter, proj *tracker.Project, header WbHeader, data StatsData) {
 	page := buildStatsWb(statsWbIn{Header: header, Data: data, Slug: proj.Slug})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -174,11 +171,8 @@ func (s *Server) statsHeader(p *tracker.Project, prefix string, now time.Time) W
 
 func buildStatsWb(in statsWbIn) StatsWbPage {
 	data, d := in.Data, in.Data.Dash
-	classic := d.Opts
-	classic.Classic, classic.Drill = true, ""
 	p := StatsWbPage{
 		Header: in.Header, Project: in.Slug, Name: data.ProjectName,
-		ClassicURL: d.Base + "?" + classic.query(false),
 		Range:      WbSegLinks{Label: "Range", Name: "stats-range", Items: d.Ranges},
 		Group:      WbSegLinks{Label: "Group by", Name: "stats-group", Items: d.Groups},
 		RangeLabel: statsRangeLabel(d.Opts),
@@ -472,7 +466,7 @@ func modelTable(rep timeline.Report) WbTable {
 				tok += fmt.Sprintf(" (%d of %d read)", m.TokensKnown, m.N)
 			}
 		}
-		t.Rows = append(t.Rows, []WbCell{{Text: m.Type}, {Text: m.Model}, {Text: strconv.Itoa(m.N), Num: true},
+		t.Rows = append(t.Rows, []WbCell{{Text: m.Type}, {Text: tracker.StageLabel(m.Model, m.Stage)}, {Text: strconv.Itoa(m.N), Num: true},
 			{Text: fmt.Sprintf("%d (%.0f%%)", m.Reopened, m.ReopenRate()*100), Num: true},
 			{Text: fmt.Sprintf("%d / %.0f", m.RedRounds, m.RedP50), Num: true}, {Text: tok, Num: true}})
 	}
@@ -535,6 +529,7 @@ func timeFolds(data StatsData) []WbFold {
 	if len(approvals.Rows) == 0 {
 		approvals.Empty = &WbEmpty{Text: "No approval recorded in this range."}
 	}
+	f.Tables = append(f.Tables, approvals, gateWaitTable(rep))
 	failures := WbTable{Key: "failures", Title: "Gate failures", Sub: "Refused transition calls by status and error class (recorded from v0.54 on); a dry run is the agent checking before it asks.",
 		Head: []WbTH{{Text: "Transition"}, {Text: "Error"}, {Text: "Call"}, {Text: "Count", Num: true}}}
 	for _, fr := range rep.Failures {
@@ -547,8 +542,24 @@ func timeFolds(data StatsData) []WbFold {
 	if len(failures.Rows) == 0 {
 		failures.Empty = &WbEmpty{Text: "No refused transition recorded in this range."}
 	}
-	f.Tables = append(f.Tables, approvals, failures)
+	f.Tables = append(f.Tables, failures)
 	return []WbFold{f}
+}
+
+// gateWaitTable is Waiting by gate: the split issues' waiting summed by the
+// status waited in and the status it left to, the most first. Its rows add
+// up to the waiting the Waiting on you gauge shares.
+func gateWaitTable(rep timeline.Report) WbTable {
+	t := WbTable{Key: "waiting-gates", Title: "Waiting by gate", Sub: "All the waiting on you, by the status it sat in → the status it left to. Visits: status visits that held waiting; p50 / p90 over them.",
+		Head: []WbTH{{Text: "Gate"}, {Text: "Visits", Num: true}, {Text: "Waiting", Num: true}, {Text: "Share of waiting", Num: true}, {Text: "p50 / p90", Num: true}}}
+	for _, g := range rep.WaitingByGate() {
+		t.Rows = append(t.Rows, []WbCell{{Text: g.Gate()}, {Text: strconv.Itoa(g.Bands), Num: true}, {Text: fmtDur(g.Waiting), Num: true},
+			{Text: chart.Format(chart.Share, g.Share), Num: true}, {Text: fmtDur(g.P50) + " / " + fmtDur(g.P90), Num: true}})
+	}
+	if len(t.Rows) == 0 {
+		t.Empty = &WbEmpty{Text: "No waiting in this range: a wait is a gap of 15 min or more in a status whose exit needs your approval, or the time to an approval."}
+	}
+	return t
 }
 
 // slugKey is a title as a testid key: "CI green rate, 14 days" →

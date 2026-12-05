@@ -23,7 +23,7 @@ The second measure catches a fact retold in other words: m-60b23e was added besi
 
 The three ways on:
 
-- `--updates <id>`: the same fact, better worded. Its whole text is replaced and history keeps the old one (UPDATE). When yours shares under a third of its words with the old text (`memory.UpdateThreshold`), add prints the old text and refuses: that is a different fact, so `--new` or `--supersedes` fits. `--yes` replaces it anyway.
+- `--updates <id>`: the same fact, better worded. Its whole text is replaced and history keeps the old one (UPDATE). When yours shares under a third of its words with the old text (`memory.UpdateThreshold`), add prints the old text and refuses: that is a different fact, so `--new` or `--supersedes` fits. `--yes` replaces it anyway. It also refuses, naming why and writing nothing, an id that doesn't exist, one superseded (it names the memory that replaced it), forgotten or expired, a lead-scope memory for a worker, and one in a scope you can't read; the clilog line carries the reason as `memory/updates_<why>` ([telemetry](CLI/telemetry.md)).
 - `--supersedes <id>[,<id>…]`: the old one is no longer true, or several near-duplicates merge into yours (every id is invalidated with yours and linked). Yours is added, linked to it, and the old one becomes invalid (superseded, still in history). This follows Graphiti: facts are invalidated, not deleted.
 - `--new` (or `--force`): a different fact (ADD). The refusal names it for that case: `--updates` on a different fact overwrites the one it names.
 
@@ -35,7 +35,7 @@ Other flags:
 - `--tag a,b`, `--system S` (default: the source issue's), `--links id,id`, and `--expires YYYY-MM-DD` (the last day it is true).
 - `--suggest-pin` asks a lead to pin it.
 
-`memory edit <id> --text "…"` corrects a memory, and `memory edit <id> --at <status>` ties it to a status (`--at none` unties it). `memory forget <id> --reason "…"` invalidates it and keeps it in history. One fact is at most 500 characters; a longer note belongs in the docs, and the memory says where.
+`memory edit <id> --text "…"` corrects a memory, and `memory edit <id> --at <status>` ties it to a status (`--at none` unties it). `memory forget <id> --reason "…"` invalidates it and keeps it in history. One fact is at most 500 characters (a refusal says how many to cut, and the post-mortem brief names the limit); a longer note belongs in the docs, and the memory says where.
 
 ## Scopes
 

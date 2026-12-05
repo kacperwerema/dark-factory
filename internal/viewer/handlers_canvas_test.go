@@ -334,25 +334,6 @@ func TestHandleCanvas_Renders(t *testing.T) {
 	}
 }
 
-func TestDetail_EpicLinksToCanvas(t *testing.T) {
-	proj, _ := setupTestProject(t)
-	writeCanvasIssues(t, proj.IssueDir, map[string]string{
-		"umbrella.md": "---\ntitle: \"Umbrella\"\nstatus: \"idea\"\n---\n\nbody\n",
-		"child.md":    "---\ntitle: \"Child\"\nstatus: \"idea\"\nparent: \"umbrella\"\n---\n\nbody\n",
-	})
-	ts := newTestServer(t, []tracker.Project{proj})
-	defer ts.Close()
-
-	_, html := getBody(t, ts.URL+"/p/test-project/issue/umbrella?classic=1")
-	if !strings.Contains(html, `href="/p/test-project/canvas?hl=umbrella" data-testid="detail.canvas_link">View on canvas</a>`) {
-		t.Error("epic detail page has no View on canvas link")
-	}
-	_, html = getBody(t, ts.URL+"/p/test-project/issue/child?classic=1")
-	if strings.Contains(html, "View on canvas") {
-		t.Error("non-epic detail page links to the canvas")
-	}
-}
-
 func TestStatusColor_MultiWordStatuses(t *testing.T) {
 	color := funcMap["statusColor"].(func(string) string)
 	text := funcMap["statusTextColor"].(func(string) string)

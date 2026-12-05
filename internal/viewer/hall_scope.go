@@ -39,8 +39,9 @@ type errNoHall struct{ msg string }
 func (e errNoHall) Error() string { return e.msg }
 
 // hallScopeOf is the hall r asks for. An unknown department, or one that
-// runs on Product's workflow, is errNoHall (a 404); a department file that
-// does not load is any other error.
+// runs on Product's workflow, is errNoHall (a 404). A department file that
+// does not load is any other error, with its scope on an empty workflow: the
+// hall draws the error as a banner, the other pages answer it.
 func hallScopeOf(p *tracker.Project, prefix string, r *http.Request) (*hallScope, error) {
 	name := strings.TrimSpace(r.URL.Query().Get("department"))
 	if name == "" {
@@ -55,18 +56,19 @@ func hallScopeOf(p *tracker.Project, prefix string, r *http.Request) (*hallScope
 	}
 	wf, err := p.WorkflowFor(d.Name)
 	if err != nil {
-		return nil, err
+		wf = &tracker.WorkflowConfig{}
 	}
 	dept := d.Name
 	sc := &hallScope{prefix: prefix, Dept: dept, WF: wf, File: p.DepartmentWorkflowPath(dept), Label: dept + " hall", Color: d.Color,
 		Query: hallDeptQuery(dept), keep: func(issue *tracker.Issue) bool { return p.WorkflowDepartment(issue) == dept }}
-	return sc, nil
+	return sc, err
 }
 
-// productHall is Product's hall, as it was before department halls.
+// productHall is Product's hall: every issue that walks Product's workflow,
+// those of a department without a workflow file too.
 func productHall(p *tracker.Project, prefix string) *hallScope {
 	return &hallScope{prefix: prefix, WF: p.LoadWorkflow(), File: p.WorkflowPath(), Label: "Product hall", Color: companyProductColor,
-		keep: nil}
+		keep: func(issue *tracker.Issue) bool { return p.WorkflowDepartment(issue) == "" }}
 }
 
 // hallDeptQuery is the query naming department dept's hall.
@@ -101,10 +103,7 @@ func (sc *hallScope) editURL(status, action string) string {
 }
 
 // issues is the scope's issues out of all of them.
-func (sc *hallScope) issues(p *tracker.Project, all []*tracker.Issue) []*tracker.Issue {
-	if sc.keep == nil {
-		return productIssues(p, all)
-	}
+func (sc *hallScope) issues(all []*tracker.Issue) []*tracker.Issue {
 	return keepIssues(all, sc.keep)
 }
 

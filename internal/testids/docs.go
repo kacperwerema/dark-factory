@@ -12,7 +12,6 @@ func init() {
 		"docs.sections",
 		"docs.body",
 		"docs.empty",
-		"docs.classic",
 		"docs.guards",
 		"docs.freshness",
 		"docs.agents",

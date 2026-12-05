@@ -1,0 +1,2 @@
+go test fuzz v1
+string("## Test Plan\n```\n- [ ] fenced\n```\n- [ ] TP1 real\n- [~] removed\n- [X] upper\n## Other\n- [ ] ${x}\n")

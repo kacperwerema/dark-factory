@@ -3,7 +3,7 @@ title: "Per-issue Data Store"
 order: 7
 ---
 
-Every issue can carry a small structured data store next to its markdown body — a table of `{id, description, status, comment}` rows persisted as a sidecar JSON file. The motivating use case is **agent code-review findings**: an agent runs a review, drops findings into the table via `issue-cli data add`, and the human triages inline on the detail page (change status from a dropdown, edit comments inline) without rewriting the issue body.
+Every issue can carry a small structured data store next to its markdown body — a table of `{id, description, status, comment}` rows persisted as a sidecar JSON file. The motivating use case is **agent code-review findings**: an agent runs a review, drops findings into the table via `issue-cli data add`, and the human triages inline on the station (change status from a dropdown, edit comments inline) without rewriting the issue body.
 
 ## Sidecar file
 
@@ -117,32 +117,23 @@ The web UI's row actions hit the same tracker functions as the CLI. Routes live 
 
 ## UI
 
-The detail view scans the rendered body for the first `<!-- data ... -->` comment, replaces it with the table HTML, then runs the existing `linkIssueRefs` post-processing. With no marker, the table is appended after the body when entries exist.
+The station's Body card draws the table in place of the first `<!-- data ... -->` comment of the body, or after the body when entries exist and there is no marker.
 
-Each row exposes:
+Each row has:
 
-- A status `<select>` populated from the marker statuses (plus the row's current status if not declared) — `onchange` posts to the status endpoint.
-- A tier `<select>` (rendered only when the marker declares `tiers=`) with an empty `—` option that clears the tier — `onchange` posts to the tier endpoint. When tiers are configured the status and tier selects share a single **Status / Tier** column, stacked vertically, so the second axis costs no extra horizontal space. With no tiers marker the column reverts to plain **Status**.
-- A `contenteditable` comment cell — `onblur` posts to the comment endpoint when the value changed. Long comments truncate with `text-overflow: ellipsis` and a hover `title`; clicking into the cell expands to full content for editing.
-- A `×` remove button — `onclick` confirms then DELETEs.
+- A status `<select>` with the marker's statuses (plus the row's current status if not declared); a change posts to the status endpoint.
+- A tier `<select>` in its own column (only when the marker declares `tiers=`) with an empty `—` option that clears the tier; a change posts to the tier endpoint.
+- A `contenteditable` comment cell; leaving it posts to the comment endpoint when the value changed.
+- A `×` remove button, which asks "Remove?" on the first click and DELETEs on the second.
 
-A toolbar above the table provides view preferences, persisted per-user in localStorage:
-
-- **Status filter** — dropdown listing every status currently in use; selecting one hides non-matching rows. Key: `dataTable.statusFilter`.
-- **Tier filter** — same shape as the status filter but for the second axis; only rendered when the marker has `tiers=`. Composes with the status filter (AND). Key: `dataTable.tierFilter`.
-- **↔ Expand / ↔ Shrink** — toggles a `.wide` class that lets the table spill rightward under the metadata sidebar (negative margin equal to the sidebar + gap). Default is shrunk; the breakout is automatically disabled below the 768px viewport breakpoint. Key: `dataTable.wide`.
-
-The table itself uses `table-layout: fixed` so column widths are stable and a long unbroken string in any cell does not steal width from siblings (in particular, the status column always renders the full label).
-
-A toast confirms each save (or surfaces the error). Embedded templates and CSS do not hot-reload, so a server restart is required after rebuilding to pick up changes.
+Above the table a status filter, and a tier filter when the marker has `tiers=`; they combine. The Body card's status line confirms each save or says the error. Embedded templates and CSS do not hot-reload, so a server restart is required after rebuilding to pick up changes.
 
 ## Implementation pointers
 
 - `internal/tracker/data.go` — `DataStore`, `DataEntry` (with `Tier`), `LoadData`, `SaveData`, `AddEntry` / `AddEntryWithTier`, `SetEntryStatus`, `SetEntryTier`, `SetEntryComment`, `RemoveEntry`, `ParseDataMarker`, `ResolveDataStatuses`, `ResolveDataTiers`.
 - `cmd/issue-cli/cmd_data.go` — `runDataAdd` (`--tier`), `runDataList` (tier column), `runDataSetStatus`, `runDataSetTier`, `runDataSetComment`, `runDataRemove`. `validateTier` enforces the body's `tiers=` enum.
-- `handlers_data.go` — `handleDataAdd` / `handleDataSetStatus` / `handleDataSetTier` / `handleDataSetComment` / `handleDataRemove`. `handlers_detail.go::renderDataTable` builds the inline HTML (Tier column conditional on `len(tiers) > 0`); `renderBodyWithDataTable` does the marker substitution.
-- `templates/detail.html` — `dataSetStatus`, `dataSetTier`, `dataSetComment`, `dataRemove` row-action JS; `dataTableInit`, `dataTableFilter`, `dataTableTierFilter`, `dataTableApplyFilters`, `dataTableToggleWide` for toolbar/persistence.
-- `static/style-detail-tabs.css` — `.data-table-wrap`, `.data-table`, `.data-table.has-tier .data-status`, `.data-table .data-tier`, `.data-table-tier-filter` styles.
+- `handlers_data.go` — `handleDataAdd` / `handleDataSetStatus` / `handleDataSetTier` / `handleDataSetComment` / `handleDataRemove`. `station_body.go` builds the table and finds its place in the body.
+- `templates/_workshop_station.html` (`station.data`), `static/station-body.js` (saves, filters, remove), `static/workshop-station.css` (`wb-bd`).
 
 ## Out of scope (v1)
 

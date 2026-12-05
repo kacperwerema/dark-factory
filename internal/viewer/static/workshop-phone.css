@@ -93,6 +93,14 @@
   .wb .wb-thread-title, .wb .wb-shelf-title, .wb .wb-rel-title, .wb .wb-bar, .wb .wb-workshop-name a, .wb .wb-workshop-foot a, .wb .wb-shelf-meta a { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; }
   .wb .wb-ract, .wb .wb-trend-cmd, .wb .wb-sempty-link { min-height: 44px; }
   .wb main summary { min-height: 44px; padding-block: 10px; }
+  /* the Report's Epics card: title and number, then the bar, then the chips */
+  .wb .wb-repics-controls { margin-left: 0; width: 100%; }
+  .wb .wb-repics-filter { width: 100%; }
+  .wb .wb-repics-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .wb .wb-repics-row > .wb-rbar-track, .wb .wb-repics-row > .wb-repics-chips { grid-column: 1 / -1; }
+  .wb .wb-repics-row > .wb-repics-num { grid-row: 1; grid-column: 2; }
+  .wb .wb-repics-chips { justify-content: flex-start; }
+  .wb .wb-repics-title, .wb .wb-repics a.wb-chip { display: inline-flex; align-items: center; min-height: 44px; }
   .wb main select, .wb main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .wb main button { min-height: 44px; }
 }
 

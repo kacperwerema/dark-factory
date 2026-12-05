@@ -284,122 +284,159 @@ func LoadKinds(since, until time.Time, opt KindsOptions) *KindsReport {
 		b := LoadPriceBook("")
 		book = &b
 	}
-	rep := &KindsReport{Since: since, Until: until, Days: until.Sub(since).Hours() / 24,
+	l := &kindsLoad{since: since, until: until, opt: opt, book: book,
+		rows: map[rowKey]*KindRow{}, workers: map[workerKey]*KindRow{}, projects: map[string]*KindRow{},
+		models: map[string]bool{}, unpriced: map[string]bool{}}
+	l.rep = &KindsReport{Since: since, Until: until, Days: until.Sub(since).Hours() / 24,
 		PricesPath: book.Path, PricesErr: book.Err, WeeklyLimit: book.Limit}
-	var pks []*projKinds
 	for _, p := range opt.Projects {
-		pks = append(pks, newProjKinds(p, opt.Issues[p.Slug]))
-		rep.Projects = append(rep.Projects, p.Slug)
+		l.pks = append(l.pks, newProjKinds(p, opt.Issues[p.Slug]))
+		l.rep.Projects = append(l.rep.Projects, p.Slug)
 	}
 	if opt.Others {
-		rep.Projects = append(rep.Projects, OtherProject)
+		l.rep.Projects = append(l.rep.Projects, OtherProject)
 	}
-
-	type rowKey struct{ project, kind, job string }
-	type workerKey struct{ project, typ, stage string }
-	rows := map[rowKey]*KindRow{}
-	workers := map[workerKey]*KindRow{}
-	projects := map[string]*KindRow{}
-	models := map[string]bool{}
-	unpriced := map[string]bool{}
-	add := func(project string, o sessOwner, job string, session string, r record, stage string) {
-		t := r.tally(book.Prices, unpriced)
-		if r.model != "" {
-			models[r.model] = true
-		}
-		k := rowKey{project, o.kind, job}
-		if rows[k] == nil {
-			rows[k] = &KindRow{Project: project, Kind: o.kind, Job: job}
-		}
-		rows[k].add(session, t)
-		if projects[project] == nil {
-			projects[project] = &KindRow{Project: project}
-		}
-		projects[project].add(session, t)
-		rep.Total.add(session, t)
-		if o.kind == KindWorker {
-			typ := "untyped"
-			if o.issue == nil {
-				typ = "unknown issue"
-			} else if o.issue.Type != "" {
-				typ = o.issue.Type
-			}
-			wk := workerKey{project, typ, stage}
-			if workers[wk] == nil {
-				workers[wk] = &KindRow{Project: project, Kind: KindWorker, Type: typ, Stage: stage}
-			}
-			workers[wk].add(session, t)
-		}
-	}
-	inWindow := func(r record) bool { return !r.at.Before(since) && !r.at.After(until) }
 
 	entries, _ := os.ReadDir(opt.ProjectsDir)
 	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+		if e.IsDir() {
+			l.readFolder(e.Name())
 		}
-		var pk *projKinds
-		for _, c := range pks {
-			if (e.Name() == c.folder || strings.HasPrefix(e.Name(), c.folder+"-")) && (pk == nil || len(c.folder) > len(pk.folder)) {
-				pk = c
+	}
+	l.addBenchRuns()
+	l.finish()
+	return l.rep
+}
+
+// rowKey is a Rows row: a project's kind of session (and job).
+type rowKey struct{ project, kind, job string }
+
+// workerKey is a Workers row: a project's worker type at a stage.
+type workerKey struct{ project, typ, stage string }
+
+// kindsLoad is LoadKinds' window, options and the rows it fills.
+type kindsLoad struct {
+	since, until time.Time
+	opt          KindsOptions
+	book         *PriceBook
+	rep          *KindsReport
+	pks          []*projKinds
+	rows         map[rowKey]*KindRow
+	workers      map[workerKey]*KindRow
+	projects     map[string]*KindRow
+	models       map[string]bool
+	unpriced     map[string]bool
+}
+
+// add counts one record of a session to its row, its project, the total
+// and, for a worker, its type-at-stage row.
+func (l *kindsLoad) add(project string, o sessOwner, job string, session string, r record, stage string) {
+	t := r.tally(l.book.Prices, l.unpriced)
+	if r.model != "" {
+		l.models[r.model] = true
+	}
+	k := rowKey{project, o.kind, job}
+	if l.rows[k] == nil {
+		l.rows[k] = &KindRow{Project: project, Kind: o.kind, Job: job}
+	}
+	l.rows[k].add(session, t)
+	projectRow(l.projects, project).add(session, t)
+	l.rep.Total.add(session, t)
+	if o.kind == KindWorker {
+		typ := "untyped"
+		if o.issue == nil {
+			typ = "unknown issue"
+		} else if o.issue.Type != "" {
+			typ = o.issue.Type
+		}
+		wk := workerKey{project, typ, stage}
+		if l.workers[wk] == nil {
+			l.workers[wk] = &KindRow{Project: project, Kind: KindWorker, Type: typ, Stage: stage}
+		}
+		l.workers[wk].add(session, t)
+	}
+}
+
+func (l *kindsLoad) inWindow(r record) bool { return !r.at.Before(l.since) && !r.at.After(l.until) }
+
+// folderProject is the project whose folder name is the longest prefix of
+// name (nil for none).
+func (l *kindsLoad) folderProject(name string) *projKinds {
+	var pk *projKinds
+	for _, c := range l.pks {
+		if (name == c.folder || strings.HasPrefix(name, c.folder+"-")) && (pk == nil || len(c.folder) > len(pk.folder)) {
+			pk = c
+		}
+	}
+	return pk
+}
+
+// readFolder counts one transcript folder's sessions in the window.
+func (l *kindsLoad) readFolder(name string) {
+	pk := l.folderProject(name)
+	if pk == nil && !l.opt.Others {
+		return
+	}
+	sessions := kindSessions(filepath.Join(l.opt.ProjectsDir, name), l.since)
+	if len(sessions) == 0 {
+		return
+	}
+	l.rep.Folders++
+	for _, s := range sessions {
+		project, o, job := sessionOwner(pk, name, s.agent)
+		for _, r := range s.main {
+			if !l.inWindow(r) {
+				continue
 			}
-		}
-		if pk == nil && !opt.Others {
-			continue
-		}
-		folder := filepath.Join(opt.ProjectsDir, e.Name())
-		sessions := kindSessions(folder, since)
-		if len(sessions) == 0 {
-			continue
-		}
-		rep.Folders++
-		for _, s := range sessions {
-			project, o, job := OtherProject, sessOwner{kind: KindOther}, ""
-			if pk != nil {
-				project = pk.slug
-				pl, wtIssue := pk.where(e.Name())
-				o = pk.classify(s.agent, pl, wtIssue)
-				if o.kind == KindWorker && o.issue != nil {
-					if j := o.issue.Field("job"); j != "" {
-						o.kind, job = jobKind(j), j
-					}
+			stage := ""
+			if o.kind == KindWorker {
+				stage = "unknown"
+				if o.issue != nil && pk != nil {
+					stage = pk.stageAt(o.issue, r.at)
 				}
-			} else if strings.HasPrefix(s.agent, bench.SessionPrefix) {
-				o.kind = KindBenchmark
-			} else if strings.HasPrefix(s.agent, critique.SessionPrefix) {
-				o.kind = KindCritic
 			}
-			for _, r := range s.main {
-				if !inWindow(r) {
-					continue
-				}
-				stage := ""
-				if o.kind == KindWorker {
-					stage = "unknown"
-					if o.issue != nil && pk != nil {
-						stage = pk.stageAt(o.issue, r.at)
-					}
-				}
-				add(project, o, job, s.id, r, stage)
-			}
-			for _, r := range s.subs {
-				if inWindow(r) {
-					add(project, sessOwner{kind: KindSubagent}, "", s.id+"/sub", r, "")
-				}
+			l.add(project, o, job, s.id, r, stage)
+		}
+		for _, r := range s.subs {
+			if l.inWindow(r) {
+				l.add(project, sessOwner{kind: KindSubagent}, "", s.id+"/sub", r, "")
 			}
 		}
 	}
+}
 
-	// Benchmark tasks whose worker had a sandbox HOME: their transcripts are
-	// not in the projects folder, so their run records count. A run on the
-	// owner's HOME (or from before worker_home) is read from its transcripts
-	// above, never twice.
-	runs := opt.BenchRuns
+// sessionOwner is a session's project, owner and job from its folder's
+// project pk (nil for none), the folder's name and its agent name.
+func sessionOwner(pk *projKinds, folder, agent string) (string, sessOwner, string) {
+	project, o, job := OtherProject, sessOwner{kind: KindOther}, ""
+	if pk != nil {
+		project = pk.slug
+		pl, wtIssue := pk.where(folder)
+		o = pk.classify(agent, pl, wtIssue)
+		if o.kind == KindWorker && o.issue != nil {
+			if j := o.issue.Field("job"); j != "" {
+				o.kind, job = jobKind(j), j
+			}
+		}
+	} else if strings.HasPrefix(agent, bench.SessionPrefix) {
+		o.kind = KindBenchmark
+	} else if strings.HasPrefix(agent, critique.SessionPrefix) {
+		o.kind = KindCritic
+	}
+	return project, o, job
+}
+
+// addBenchRuns counts benchmark tasks whose worker had a sandbox HOME:
+// their transcripts are not in the projects folder, so their run records
+// count. A run on the owner's HOME (or from before worker_home) is read
+// from its transcripts, never twice.
+func (l *kindsLoad) addBenchRuns() {
+	runs := l.opt.BenchRuns
 	if runs == nil {
 		runs = allBenchRuns
 	}
 	known := map[string]bool{}
-	for _, p := range rep.Projects {
+	for _, p := range l.rep.Projects {
 		known[p] = true
 	}
 	for _, run := range runs() {
@@ -408,108 +445,121 @@ func LoadKinds(since, until time.Time, opt KindsOptions) *KindsReport {
 		}
 		for i, task := range run.Tasks {
 			u := task.Usage
-			if !u.Known || task.Started.Before(since) || task.Started.After(until) {
+			if !u.Known || task.Started.Before(l.since) || task.Started.After(l.until) {
 				continue
 			}
 			project := task.Project
 			if !known[project] {
-				if !opt.Others {
+				if !l.opt.Others {
 					continue
 				}
 				project = OtherProject
 			}
-			r := record{at: task.Started, model: u.Model, in: u.Input, out: u.Output, cacheRead: u.CacheRead, cacheWrite: u.CacheWrite}
-			t := r.tally(book.Prices, unpriced)
-			if strings.Contains(u.Model, ",") || r.model == "" {
-				// Several models (or none): one count has no one price.
-				t.USD, t.Unpriced = 0, t.Tokens()
-				if u.USDKnown {
-					t.USD, t.Unpriced = u.USD, 0
-				}
-			}
-			if r.model != "" && !strings.Contains(r.model, ",") {
-				models[r.model] = true
-			}
-			session := run.ID + "/" + task.Task + "/" + strconv.Itoa(i)
-			k := rowKey{project, KindBenchmark, ""}
-			if rows[k] == nil {
-				rows[k] = &KindRow{Project: project, Kind: KindBenchmark}
-			}
-			turns := u.Turns
-			if turns < 1 {
-				turns = 1
-			}
-			for _, row := range []*KindRow{rows[k], projectRow(projects, project), &rep.Total} {
-				row.add(session, t)
-				row.Turns += turns - 1
-			}
-			rep.BenchTasks++
+			l.addBenchTask(project, run.ID+"/"+task.Task+"/"+strconv.Itoa(i), task)
 		}
 	}
+}
 
-	for m := range unpriced {
+// addBenchTask counts one benchmark task's usage as session in project.
+func (l *kindsLoad) addBenchTask(project, session string, task bench.TaskRecord) {
+	u := task.Usage
+	r := record{at: task.Started, model: u.Model, in: u.Input, out: u.Output, cacheRead: u.CacheRead, cacheWrite: u.CacheWrite}
+	t := r.tally(l.book.Prices, l.unpriced)
+	if strings.Contains(u.Model, ",") || r.model == "" {
+		// Several models (or none): one count has no one price.
+		t.USD, t.Unpriced = 0, t.Tokens()
+		if u.USDKnown {
+			t.USD, t.Unpriced = u.USD, 0
+		}
+	}
+	if r.model != "" && !strings.Contains(r.model, ",") {
+		l.models[r.model] = true
+	}
+	k := rowKey{project, KindBenchmark, ""}
+	if l.rows[k] == nil {
+		l.rows[k] = &KindRow{Project: project, Kind: KindBenchmark}
+	}
+	turns := u.Turns
+	if turns < 1 {
+		turns = 1
+	}
+	for _, row := range []*KindRow{l.rows[k], projectRow(l.projects, project), &l.rep.Total} {
+		row.add(session, t)
+		row.Turns += turns - 1
+	}
+	l.rep.BenchTasks++
+}
+
+// finish fills the report's prices, shares and sorted rows.
+func (l *kindsLoad) finish() {
+	rep := l.rep
+	for m := range l.unpriced {
 		rep.Unpriced = append(rep.Unpriced, m)
 	}
 	sort.Strings(rep.Unpriced)
-	rep.Prices = book.States(models)
+	rep.Prices = l.book.States(l.models)
 	rep.ShareOf = "usd"
 	if rep.Total.USD == 0 {
 		rep.ShareOf = "tokens"
 	}
-	order := map[string]int{}
-	for i, p := range rep.Projects {
-		order[p] = i
-	}
-	finish := func(r *KindRow) KindRow {
-		switch {
-		case rep.ShareOf == "usd" && rep.Total.USD > 0:
-			r.Share = r.USD / rep.Total.USD
-		case rep.Total.Tokens() > 0:
-			r.Share = float64(r.Tokens()) / float64(rep.Total.Tokens())
-		}
-		if s, ok := rep.WeeklyLimit.Share(r.Tally, rep.Days); ok {
-			r.LimitShare = &s
-		}
-		return *r
-	}
-	sorted := func(m []*KindRow) []KindRow {
-		sort.Slice(m, func(i, j int) bool {
-			if m[i].Project != m[j].Project {
-				return order[m[i].Project] < order[m[j].Project]
-			}
-			if m[i].USD != m[j].USD {
-				return m[i].USD > m[j].USD
-			}
-			if m[i].Tokens() != m[j].Tokens() {
-				return m[i].Tokens() > m[j].Tokens()
-			}
-			return m[i].Label() < m[j].Label()
-		})
-		out := make([]KindRow, 0, len(m))
-		for _, r := range m {
-			out = append(out, finish(r))
-		}
-		return out
-	}
 	var rs, ws, ps []*KindRow
-	for _, r := range rows {
+	for _, r := range l.rows {
 		rs = append(rs, r)
 	}
-	for _, r := range workers {
+	for _, r := range l.workers {
 		ws = append(ws, r)
 	}
 	for _, p := range rep.Projects {
-		if r := projects[p]; r != nil {
+		if r := l.projects[p]; r != nil {
 			ps = append(ps, r)
 		}
 	}
-	rep.Rows, rep.Workers, rep.ByProject = sorted(rs), sorted(ws), sorted(ps)
+	rep.Rows, rep.Workers, rep.ByProject = l.sorted(rs), l.sorted(ws), l.sorted(ps)
 	rep.Total.Project, rep.Total.Kind = "all", "all"
-	rep.Total = finish(&rep.Total)
+	rep.Total = l.share(&rep.Total)
 	if rep.WeeklyLimit == nil {
-		rep.LimitNote = "% of weekly limit: set " + LimitSnippet + " in " + book.Path
+		rep.LimitNote = "% of weekly limit: set " + LimitSnippet + " in " + l.book.Path
 	}
-	return rep
+}
+
+// share is r with its share of the window and of the weekly limit.
+func (l *kindsLoad) share(r *KindRow) KindRow {
+	rep := l.rep
+	switch {
+	case rep.ShareOf == "usd" && rep.Total.USD > 0:
+		r.Share = r.USD / rep.Total.USD
+	case rep.Total.Tokens() > 0:
+		r.Share = float64(r.Tokens()) / float64(rep.Total.Tokens())
+	}
+	if s, ok := rep.WeeklyLimit.Share(r.Tally, rep.Days); ok {
+		r.LimitShare = &s
+	}
+	return *r
+}
+
+// sorted is m in project order, then by USD, tokens and label, shared.
+func (l *kindsLoad) sorted(m []*KindRow) []KindRow {
+	order := map[string]int{}
+	for i, p := range l.rep.Projects {
+		order[p] = i
+	}
+	sort.Slice(m, func(i, j int) bool {
+		if m[i].Project != m[j].Project {
+			return order[m[i].Project] < order[m[j].Project]
+		}
+		if m[i].USD != m[j].USD {
+			return m[i].USD > m[j].USD
+		}
+		if m[i].Tokens() != m[j].Tokens() {
+			return m[i].Tokens() > m[j].Tokens()
+		}
+		return m[i].Label() < m[j].Label()
+	})
+	out := make([]KindRow, 0, len(m))
+	for _, r := range m {
+		out = append(out, l.share(r))
+	}
+	return out
 }
 
 func projectRow(m map[string]*KindRow, p string) *KindRow {

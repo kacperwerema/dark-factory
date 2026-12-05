@@ -83,25 +83,25 @@ func postJSON(t *testing.T, url, body string) (int, map[string]interface{}) {
 	return resp.StatusCode, out
 }
 
-func TestBoard_TypeBadgeAndFilter(t *testing.T) {
+func TestTypesOnHallStoreAndGraph(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{setupTypedProject(t)})
 	defer ts.Close()
 
-	_, html := getBody(t, ts.URL+"/p/typed/board?classic=1")
-	for _, want := range []string{`<select name="type"`, `board-card-type" title="Type of work">tweak<`, `board-card-type" title="Type of work">feature<`, `id="create-type"`} {
+	// The hall's crates carry the type; the crate store's New issue picks it.
+	_, html := getBody(t, ts.URL+"/p/typed/hall")
+	for _, want := range []string{`data-testid="hall.crate.field">tweak<`, `data-testid="hall.crate.field">feature<`} {
 		if !strings.Contains(html, want) {
-			t.Errorf("board missing %q", want)
+			t.Errorf("hall missing %q", want)
 		}
 	}
-
-	_, html = getBody(t, ts.URL+"/p/typed/board?classic=1&type=tweak")
-	if !strings.Contains(html, "Small tweak") || strings.Contains(html, "Big feature") {
-		t.Error("board ?type=tweak should show only the tweak")
+	_, html = getBody(t, ts.URL+"/p/typed/?new=1")
+	if !strings.Contains(html, `id="newissue-type"`) {
+		t.Error("the New issue form has no type select")
 	}
 
-	_, html = getBody(t, ts.URL+"/p/typed/?classic=1&type=feature")
-	if strings.Contains(html, "Small tweak") || !strings.Contains(html, "Big feature") || !strings.Contains(html, `class="type-badge"`) {
-		t.Errorf("list ?type=feature should show only features, with a type badge: tweak=%v feature=%v badge=%v", strings.Contains(html, "Small tweak"), strings.Contains(html, "Big feature"), strings.Contains(html, `class="type-badge"`))
+	_, html = getBody(t, ts.URL+"/p/typed/?type=feature")
+	if strings.Contains(html, "Small tweak") || !strings.Contains(html, "Big feature") {
+		t.Errorf("list ?type=feature should show only features, tweak=%v feature=%v", strings.Contains(html, "Small tweak"), strings.Contains(html, "Big feature"))
 	}
 
 	_, js := getBody(t, ts.URL+"/p/typed/issues.json")
@@ -126,14 +126,14 @@ func untypedWorkflow(t *testing.T) string {
 	return path
 }
 
-func TestBoard_UntypedProjectHasNoTypeControls(t *testing.T) {
+func TestUntypedProjectHasNoTypeControls(t *testing.T) {
 	proj, _ := setupTestProject(t)
 	proj.WorkflowFile = untypedWorkflow(t)
 	ts := newTestServer(t, []tracker.Project{proj})
 	defer ts.Close()
-	for _, page := range []string{"/board?classic=1", "/", "/graph"} {
+	for _, page := range []string{"/hall", "/", "/graph"} {
 		_, html := getBody(t, ts.URL+"/p/test-project"+page)
-		if strings.Contains(html, `name="type"`) || strings.Contains(html, `id="create-type"`) || strings.Contains(html, "board-card-type") {
+		if strings.Contains(html, `name="type"`) || strings.Contains(html, `id="newissue-type"`) || strings.Contains(html, `hall.crate.field">feature<`) {
 			t.Errorf("%s shows type controls in a project without types", page)
 		}
 	}
@@ -212,11 +212,11 @@ func TestDetail_ApprovalsAndPreviewFollowType(t *testing.T) {
 	ts := newTestServer(t, []tracker.Project{setupTypedProject(t)})
 	defer ts.Close()
 
-	_, html := getBody(t, ts.URL+"/p/typed/issue/small-tweak?classic=1")
-	if !strings.Contains(html, `id="approve-in-progress"`) || !strings.Contains(html, `id="type-select"`) {
+	_, html := getBody(t, ts.URL+"/p/typed/issue/small-tweak")
+	if !strings.Contains(html, `id="approve-in-progress"`) || !strings.Contains(html, `data-testid="station.field.type"`) {
 		t.Error("tweak at idea should show the in progress approval and the Type select")
 	}
-	_, html = getBody(t, ts.URL+"/p/typed/issue/big-feature?classic=1")
+	_, html = getBody(t, ts.URL+"/p/typed/issue/big-feature")
 	if strings.Contains(html, `id="approve-in-progress"`) {
 		t.Error("feature at idea should not show the tweak's approval")
 	}

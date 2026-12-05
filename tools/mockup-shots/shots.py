@@ -28,21 +28,59 @@ Design artboards need the claude.ai runtime, so they are rendered with a
 small shim (dc-shim.js) that fills {{holes}}, <sc-for>, <sc-if> and
 renderVals(). Rendering is static: each screen shows its initial state.
 
-Needs Python Playwright with Chromium. Without it installed, run it as
-`uv run --with playwright tools/mockup-shots/shots.py …` (once:
-`uv run --with playwright playwright install chromium`).
+Needs Python Playwright; without it installed, run it as
+`uv run --with playwright tools/mockup-shots/shots.py …`. It drives
+Playwright's own browser, else (that Playwright version's is not installed)
+the Chrome the playtest runner finds: PLAYTEST_CHROME, a Chrome or Chromium on
+PATH, or the newest Chrome for Testing in Playwright's cache.
 """
 import argparse
 import json
+import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 SHIM = Path(__file__).with_name("dc-shim.js")
 DEFAULT_WIDTH = 1440
 MAX_WIDTH = 4000
+NO_BROWSER = ("no browser found: run `uv run --with playwright playwright install chromium`, "
+              "or set PLAYTEST_CHROME=/path/to/chrome")
+
+
+def installed_chrome():
+    """The Chrome the playtest runner would drive (ChromePath in
+    cmd/playtest/browser.go, PlaywrightChrome in internal/playtestruns), or None."""
+    env = os.environ.get("PLAYTEST_CHROME", "").strip()
+    if env:
+        return None if env == "none" else env
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
+        if path := shutil.which(name):
+            return path
+    cache = Path.home() / "Library" / "Caches" / "ms-playwright"
+    best, best_n = None, -1
+    for path in cache.glob("chromium-*/chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"):
+        n = path.relative_to(cache).parts[0].removeprefix("chromium-")
+        if n.isdigit() and int(n) > best_n:
+            best, best_n = str(path), int(n)
+    return best
+
+
+def launch(chromium):
+    """Playwright's own browser, else the installed Chrome, else exit with one line."""
+    try:
+        return chromium.launch()
+    except PlaywrightError as e:
+        if "Executable doesn't exist" not in str(e):
+            raise
+    chrome = installed_chrome()
+    if chrome is None:
+        sys.exit(NO_BROWSER)
+    return chromium.launch(executable_path=chrome)
 
 
 def prepare_dc(src: str) -> str:
@@ -170,7 +208,7 @@ def main():
     if not files:
         sys.exit(f"no *.dc.html or *.html in {args.path}")
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = launch(pw.chromium)
         page = browser.new_page(device_scale_factor=1, color_scheme=args.scheme)
         for f in files:
             out_dir = Path(args.out) if args.out else f.parent

@@ -22,6 +22,8 @@ Every issue is a markdown file with YAML frontmatter.
 | `slug`     | No       | Pins the issue's slug. Normally the slug comes from the title (slugified, with the system folder lower-cased in front), not from the file name. `issue-cli update --title` and the web title editor write the old slug here, so a retitle keeps links and references valid. `update --rename` removes it. |
 | `type`     | No       | Type of work (`feature`, `tweak`, …) when `workflow.yaml` defines `types:`; picks the issue's path. Unset = `default_type`. Change with `issue-cli set-type` (see [Types of Work](Workflow/types.md)). In projects without types it is a plain custom field. |
 
+These keys are pinned for 1.x: a release may add a key, never drop, rename or retype one, since issue files on disk already set it. `TestIssueKeysArePinned` (`internal/tracker/issue_keys_test.go`) holds the keys the `Issue` struct reads, with their types, against `internal/tracker/testdata/issue-keys.txt` and fails on a lost, renamed or retyped key; a new key only prints the command that adds it to the list. Keys read from the raw frontmatter instead (`type`, custom fields) are not on that list.
+
 Epic links are custom fields that the [issues canvas](UI/overview.md#issues-canvas) reads:
 
 | Field      | Description |
@@ -36,7 +38,7 @@ Dependency links are a custom field too:
 |:-------------|:------------|
 | `depends_on` | The issues this one waits on, as a YAML list or a comma-separated string: `issue-cli set-meta <slug> --key depends_on --value "economy/shop-prices, ui/other"`. `set-meta` writes two or more slugs as a YAML list and one as a string; the value replaces the old one, so pass every slug the issue waits on. It refuses unknown slugs (and suggests close ones) and the issue itself. The detail page shows **Depends on** and, on the other issue, **Depended on by**; `issue-cli show` prints both lines, plus **Decided by** for the `slug#D-n` decisions the body cites. |
 
-Blocking markers are custom fields (and one label) that the [workboard](UI/overview.md#workboard) shows as red chips on the card and on system-page rows:
+Blocking markers are custom fields (and one label) that the hall's crates and system-page rows show as red chips ([Card markers](UI/overview.md#card-markers)):
 
 | Field / label    | Description |
 |:-----------------|:------------|
@@ -90,7 +92,7 @@ Allow users to switch between dark and light themes.
 
 ## Custom Fields
 
-Any frontmatter key not listed above is preserved as a custom field and displayed in the detail view sidebar. URL values render as clickable links, list values render as bullet lists:
+Any frontmatter key not listed above is preserved as a custom field and displayed in the station's Fields card. URL values render as clickable links, list values render as bullet lists:
 
 ```yaml
 pr: "https://github.com/org/repo/pull/456"   # renders as a link
@@ -123,7 +125,7 @@ failed to set frontmatter: <file>: not written: frontmatter would not parse afte
 
 The same check covers `issue-cli create`, the web create form and the GitHub import (`not written: frontmatter would not parse: …`). A file whose frontmatter is already broken is skipped on load (with a `warning: skipping …` line), so the CLI and the viewer can't find it; fix it in an editor.
 
-`queued_approval` is written by the detail page's **Approved for backlog and in progress** button next to `human_approval: backlog`. When the `backlog` approval is consumed by its transition, the queued approval becomes the new `human_approval`, so the agent's next `start` continues into `in progress` without a second wait. Any other transition drops it.
+`queued_approval` is written by the stamp's **I approve backlog, and then in progress** next to `human_approval: backlog`. When the `backlog` approval is consumed by its transition, the queued approval becomes the new `human_approval`, so the agent's next `start` continues into `in progress` without a second wait. Any other transition drops it.
 
 ## Scoring Fields
 
@@ -155,7 +157,7 @@ The table reads from a sidecar JSON file (`<slug>.data.json`) — manage rows vi
 
 ## The brief
 
-The issue page's Issue tab leads with one paragraph, the brief, and `issue-cli show` prints it as `Brief:`. `tracker.Brief` takes the first of these:
+The station leads with one paragraph, the brief, and `issue-cli show` prints it as `Brief:`. `tracker.Brief` takes the first of these:
 1. a paragraph opening with `**In short:**` (the label is dropped);
 2. the first prose line under `## Bug`;
 3. the body's first prose paragraph before any `##` heading;
@@ -191,13 +193,35 @@ The line format is `- **D-<n>** · <YYYY-MM-DD>[ · deferred] · <how>: <text>[,
 
 Comments live in an `<!-- issue-viewer-comments … -->` block at the end of the file, written by `issue-cli comment` and the issue page. Each has an id, text, status, source and `date`. Since v0.54 `date` is a full RFC3339 timestamp (`2026-10-23T14:05:07+02:00`); older comments have the day only (`2026-10-23`). Both forms are read, and pages and `issue-cli show` show the day.
 
+The block holds JSON lines, not markdown: one JSON object per comment, each on its own line, oldest first, between the line `<!-- issue-viewer-comments` and a closing `-->`, the last thing in the file:
+
+```
+<!-- issue-viewer-comments
+{"id":1,"block":0,"date":"2026-10-23T14:05:07+02:00","text":"progress: parser done\nnext: the page","status":"open","source":"cli","author":"agent-ui-add-dark-mode"}
+{"id":2,"block":0,"date":"2026-10-23T15:10:00+02:00","text":"question: keep \u003cb\u003e?","status":"done","source":"app","author":"owner"}
+-->
+```
+
+| Key | Holds |
+|:----|:------|
+| `id` | The comment's number in this issue: `#1`, `#2`, … |
+| `block` | The body block the page sent it for; `0` from issue-cli. |
+| `date` | When it was made (above). |
+| `text` | The whole comment, its line breaks as `\n`. `<`, `>` and `&` are stored as `\u003c`, `\u003e` and `\u0026`, so a text never closes the block. |
+| `status` | `open` or `done`; read as `open` when missing. |
+| `source` | What wrote it: `cli` or `issue-cli`, `app` (the viewer), `ci`. |
+| `author` | Who wrote it (below); absent when unsigned. |
+| `edits` | Earlier versions, oldest first, each a `date` and `text`; absent when never edited. |
+
+A script that reads comments from the files starts at the last `<!-- issue-viewer-comments` in the file (a body may quote the marker), stops at the next `-->` and parses each line as JSON: a pattern anchored to a line's start, such as `^progress:`, matches nothing, because every line starts with `{"id":`. A line that isn't JSON is skipped. An issue with no comments has no block. Write comments only with `issue-cli comment` or the issue page.
+
 Since v0.57 a comment can carry `author`, who wrote it:
 
 - **issue-cli** signs it with the session it runs in: `lead-<project>` for the CEO, `lead-<project>-<dept>` for a department lead, `agent-<slug>` for a worker (the same detection as `issue-cli lead whoami`). A worker found only by its `.worktrees/` folder signs with the issue's assignee. Run from a plain shell, it signs nothing. `issue-cli comment` says which: `✓ Comment added to <slug> by <author>`, or `(no author: no lead or worker session detected)`. `ci` and `report-bug` comments are unsigned.
 - **The viewer** signs every comment it writes (the comment box, approve, Send back, the YOLO review) `owner`.
 - **Older comments** have no `author` and are never rewritten. Their author is read from a trailing ` — recorded by <name>` (approval: and dispatch: comments), else they show their source. `GET /p/<project>/issue/<slug>/comments` returns that author.
 
-The classic issue page shows each comment's author, the Station's question card says who asked, and the company page [Radio](UI/overview.md#radio) lists `progress:` and `question:` comments by author.
+The Station's body comments show each comment's author, its question card says who asked, and the company page [Radio](UI/overview.md#radio) lists `progress:` and `question:` comments by author.
 
 ## Balance notes
 
@@ -266,3 +290,7 @@ issues/
 ```
 
 Folders whose name starts with `.` or `_` hold no issues, and loading skips them without a word: dot folders keep the work files' logs and reports (`.goals/`, `.outputs/`, `.jobs/`, `.reports/`), underscore folders evidence (`_evidence/`: READMEs, reports, shots, with or without frontmatter). A file moved into such a folder leaves the board. Images there still serve through `/files/`, so an issue can link `../_evidence/<run>/after.png`. Any other `.md` file without frontmatter is reported once per process: `warning: skipping <path>: … missing frontmatter delimiter`.
+
+### The issue lock
+
+Every write to an issue (a comment, a box, a transition, a field) holds `<issue>.md.lock` beside it, a file holding `pid=` and `time=` of the writer, removed when the write ends. A writer that finds it waits for up to 15 s, then refuses: `timed out after 15s waiting for issue lock <issue>.md.lock (held by pid N since <time>; remove it if that process is gone)`. A lock its holder left behind (killed while writing) is taken over at once: one whose pid is no live process, one older than 10 minutes whatever its pid (no write takes that long, so a live pid there is a reused one), or one naming no pid that is older than 5 s. Waiters take over one at a time through `<issue>.md.lock.takeover`, so none removes a lock another has just taken (internal/tracker/issue.go `withIssueLock`). Until 2026-11-29 a lock left by a SIGKILLed issue-cli made every later write to that issue wait 15 s and fail, until someone removed it by hand.

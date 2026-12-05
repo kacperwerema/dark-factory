@@ -105,7 +105,7 @@ A test or commit link then reads `not checked: no branch found`, with that text 
 | test | the name (one word, or a quoted title as one phrase) is a whole word in a test file on the branch (`git grep -w` at the branch head, each name looked up on its own; paths such as `_test.`, `test_`, `.test.`, `.spec.`, `tests/`, `*Tests.cs`, or a `.rs` file with a test attribute such as `#[test]` or `#[cfg(test)]`, where Rust keeps its unit tests inline), **and** a `tests:` comment is newer than the branch's last code commit (see below) | not found · stale (code changed since the last tests: comment) · no tests: report |
 | step | the step's latest verdict (pass or fail, any mode) is pass, in a run of one of the issue's own sessions (`issue:` names the issue) | failed · not run |
 | commit | a trailer's commit; or, for `prove --commit`, the sha is reachable from the work branch or its merge, or a branch commit has its patch (amended or rebased) | not found |
-| value | always; shown as "reported" | — |
+| value | always; shown as "reported". An after-install value (`after install: <command>`) passes too, but its box stays open until the lead passes it ([Proof after the install](#proof-after-the-install)) | an after-install value the lead's comment failed: failed after install of `<version>` |
 | shot | the file exists in the worktree or the project checkout | missing |
 | lead | the lead's newest recorded run of the command passed, after the branch's last code commit (or at a commit holding it) | waits on the lead: `<command>` · … (last run failed …) · … (ran before the last change) |
 
@@ -139,7 +139,9 @@ not. The worktree is the issue branch's own, wherever `git worktree list` has it
 fallback.
 It refuses, with the manual `issue-cli comment <slug> --text "tests: ..."` as the way out, when the issue has
 no test links, no worktree, or neither a `go.mod` nor a `ci:` command; it refuses uncommitted code in the worktree (commit first: that commit
-would stale the report anyway) and runs `mem-guard check` first when `mem-guard` is on PATH. `--json` adds a `run`
+would stale the report anyway), naming each file and marking the untracked ones (`untracked: <file>`). In a Go project an
+untracked `_test.go` outside every package the run tests is left out instead (go test never builds it): the output
+lists it as `– ignored untracked <file>` and `--json` as `ignored`. A `ci:` run refuses every untracked code file and runs `mem-guard check` first when `mem-guard` is on PATH. `--json` adds a `run`
 object (`command`, `head`, `packages`, `results` with each name's `outcome` and output tail, `posted`, and `suite: true`
 for a `ci:` run). The "no tests: report" and "stale" hints under a test link name `prove --run` in a Go project or
 one with a `ci:` command. So the order is: the test commit with
@@ -223,10 +225,16 @@ The briefing text handles it without an engine marker:
   (when the window ends) and what to revert on no gain.
 - **Testing:** the worker records it, `issue-cli prove <slug> AC4 --value "after install: <command>"`, with a
   provisional decision saying so. The `criteria_proven` gate lists it as reported and moves on; its hint names the
-  form.
+  form. The box stays open (`box stays open: after install: …` on `prove --list`): it is not measured yet.
 - **The lead:** after installing a build of main, `issue-cli search "after install:"` lists the issues whose
   criteria name a check. The lead runs each landed one and posts `tests: after install of <version>: AC4 pass|fail`
   on the issue; a failure is a bugfix issue, a measure-after window a queue item or a job due at T1.
+- **Closing it.** Proof reads the lead's comment: `tests: after install of v0.66.0: AC4 pass` ticks AC4 (ids before
+  one verdict share it, `AC4, AC5 pass`), `… AC4 fail` fails the link. For a measure-after window whose install
+  comes after the issue is done, T0 is the lead's first comment that names the criterion with no verdict, `tests:
+  after install of v0.66.0: AC4 window open, T1 2026-12-03`: `prove --list` shows `window open since <date>, T0`,
+  so the design writes T1 as a span after T0 ("T1: 7 days after T0"). The lead's due-date tick at T1 posts the
+  pass or fail that closes it. The newest comment naming an id gives its verdict.
 
 Two things keep such a check from staying prose. Lint check `after-install` (and `issue-cli transition` on the move
 into shipping) warns on a Test Plan line opening with "After install" or "Live:" that names no `after install:`
@@ -249,6 +257,7 @@ issue-cli prove <slug> <AC-id> --shot <path>           # see above
 issue-cli prove <slug> <AC-id> --clear                 # removes this criterion's prove links
 issue-cli prove <slug> [--list] [--json]               # every criterion, its links and checks
 issue-cli prove <slug> --run [--json]                  # run the test links' tests, post the tests: comment
+issue-cli prove <slug> <AC-id> --test <TestName> --run # link the test, then --run
 issue-cli prove <slug> <AC-id> --lead "<command>"      # a command only the lead can run; see above
 issue-cli prove <slug> --lead-run [<AC-id>…]           # the lead: run them, record each run
 ```
@@ -272,6 +281,19 @@ check result (with a `→` fix line when it fails).
 
 `prove`, `prove --list` and the transition that runs `criteria_proven` tick every proven criterion that is still
 unticked. A ticked box whose proof stops passing is reported, not unticked.
+
+Two kinds of proof pass the gate but leave the box open, so a box never reads as measured before it is (queue sweep
+2026-11-26, C2). `prove --list` shows why under the criterion, `box stays open: …`, and `--json` gives it as the
+criterion's `hold`; `uncheck` of such a box is not undone.
+
+- **An after-install check.** A criterion with an `after install: <command>` value, or whose text names
+  `(after install: …)`, ticks only on the lead's comment `tests: after install of <version>: <AC> pass`
+  ([Proof after the install](#proof-after-the-install)).
+- **A step that hasn't passed.** A criterion that a playtest step claims (its `proves:`, or `prove --step`) ticks
+  only when every step that claims it passed, whatever else proves it: `1 of 2 steps that claim AC5 passed; it
+  ticks when TP6 (not run) passes too`. A step no longer in its session file (stale) holds nothing. Whether a
+  step shows every part of a criterion's text is still the worker's read: give each part a step, or split the
+  criterion.
 
 ### Criteria a command can fail
 
@@ -322,7 +344,7 @@ Only the owner ticks such a box: a passing judgement step (their playtest) ticks
 ticking it by hand. A `Proves:` trailer, test, value or commit never does. `prove --list` shows
 `owner check (<why>): only the owner ticks it`. With YOLO off, the gate still counts every link as before.
 When a judgement step is what makes a criterion the owner's while a test or commit link proves it too,
-`prove --list` and the transition into `criteria_proven` print `Warning: AC1 is the owner's only because
+`prove --list` and the transition into `criteria_proven` print `⚠ AC1 is the owner's only because
 judgement step TP4 (session <s>) lists it, while test TestX (…) proves it too: drop AC1 from that step's
 proves: …` (`Report.Overlaps`, `overlaps` in `--json`). A warning, not a gate.
 

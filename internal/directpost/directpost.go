@@ -28,8 +28,12 @@ import (
 	"time"
 )
 
-// Platforms a publish: connector names.
+// Platforms a publish: connector names. Instagram and Facebook publish a
+// reel (--file) or a post and carousel (--item); InstagramReels and
+// FacebookReels are their older names, the same publisher.
 const (
+	Instagram      = "instagram"
+	Facebook       = "facebook"
 	InstagramReels = "instagram-reels"
 	FacebookReels  = "facebook-reels"
 	TikTok         = "tiktok"
@@ -37,7 +41,25 @@ const (
 )
 
 // Platforms is every publish: value, in the order docs list them.
-var Platforms = []string{InstagramReels, FacebookReels, TikTok, Pinterest}
+var Platforms = []string{Instagram, Facebook, TikTok, Pinterest, InstagramReels, FacebookReels}
+
+// Network is the platform a publish: value posts to: instagram-reels is
+// instagram, facebook-reels facebook, the rest themselves.
+func Network(platform string) string {
+	switch platform {
+	case InstagramReels:
+		return Instagram
+	case FacebookReels:
+		return Facebook
+	}
+	return platform
+}
+
+// Meta says whether platform posts through Meta's Graph API.
+func Meta(platform string) bool {
+	n := Network(platform)
+	return n == Instagram || n == Facebook
+}
 
 // Known says whether platform is a publish: value.
 func Known(platform string) bool {
@@ -84,10 +106,10 @@ type Needs struct {
 
 // Require is each platform's Needs.
 func Require(platform string) Needs {
-	switch platform {
-	case InstagramReels:
+	switch Network(platform) {
+	case Instagram:
 		return Needs{Secrets: [][]string{{MetaPageToken}}, Account: []string{AccountIGUserID}, Optional: []string{MetaAppID, MetaAppSecret}}
-	case FacebookReels:
+	case Facebook:
 		return Needs{Secrets: [][]string{{MetaPageToken}}, Account: []string{AccountPageID}, Optional: []string{MetaAppID, MetaAppSecret}}
 	case TikTok:
 		return Needs{Secrets: [][]string{{TikTokAccessToken, TikTokRefreshToken}}, Optional: []string{TikTokClientKey, TikTokClientSecret, TikTokRefreshToken, TikTokAccessToken}}
@@ -95,6 +117,16 @@ func Require(platform string) Needs {
 		return Needs{Secrets: [][]string{{PinterestToken}}, Optional: []string{PinterestAppID, PinterestAppSecret, PinterestRefreshTok}}
 	}
 	return Needs{}
+}
+
+// RequirePost is Require for an image post or carousel: Instagram also
+// needs the page, since its images go up as unpublished page photos first.
+func RequirePost(platform string) Needs {
+	n := Require(platform)
+	if Network(platform) == Instagram {
+		n.Account = append(append([]string(nil), n.Account...), AccountPageID)
+	}
+	return n
 }
 
 // MetaVersion is the Graph API version the Meta calls name.

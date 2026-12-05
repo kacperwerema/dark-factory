@@ -18,7 +18,8 @@
   .wb .wb-fl-head, .wb .wb-fl-subhead, .wb .wb-fl-tab, .wb .wb-fl-btn, .wb .wb-fl-ink, .wb .wb-fl-ghost, .wb .wb-fl-you, .wb .wb-fl-after, .wb .wb-fl-crumb, .wb .wb-fl-yolo-btn { min-height: 44px; }
   /* The floor is scaled to fit (about 0.35 at 390px): its heads are too
      small to tap, so the rail's Rooms list is the phone's way to a room. */
-  .wb .wb-fl-rooms .wb-fl-irow { min-height: 44px; }
+  .wb .wb-fl-rooms .wb-fl-irow, .wb .wb-fl-act, .wb .wb-fl-acts > summary, .wb .wb-act-prompt > summary { min-height: 44px; }
+  .wb .wb-fl-acts > summary, .wb .wb-act-prompt > summary { line-height: 32px; }
   .wb .wb-fl-avatar, .wb .wb-fl-logo { width: 44px; height: 44px; }
 }
 

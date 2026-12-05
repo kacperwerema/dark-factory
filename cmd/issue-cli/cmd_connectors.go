@@ -363,11 +363,8 @@ func runConnectorExec(ctx *Context, args []string) error {
 	}
 	fs := newFlagSet("connector exec", ctx)
 	asOwner := fs.Bool("as-owner", false, "the owner's own shell, outside any agent session")
-	if err := parseFlagsArgs(ctx, fs, args); err != nil {
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli connector exec <dept>/<name> [--as-owner] [-- <cmd> ... | -- <path> ... for a rest connector]"})); err != nil {
 		return err
-	}
-	if fs.NArg() != 1 {
-		return &usageError{msg: "usage: issue-cli connector exec <dept>/<name> [--as-owner] [-- <cmd> ... | -- <path> ... for a rest connector]"}
 	}
 	p := ctx.Project
 	dept, c, err := connectors.Find(p, fs.Arg(0))

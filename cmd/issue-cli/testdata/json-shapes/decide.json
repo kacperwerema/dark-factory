@@ -1,0 +1,24 @@
+{
+  "command": "decide sim/phases --text 'Two phases.' --replaces D-1 --deferred",
+  "keys": {
+    ".": "object",
+    "decision": "object",
+    "decision.date": "string",
+    "decision.deferred": "bool",
+    "decision.how": "string",
+    "decision.id": "string",
+    "decision.line": "string",
+    "decision.ref": "string",
+    "decision.replaces": "array",
+    "decision.replaces[]": "string",
+    "decision.scope": "string",
+    "decision.slug": "string",
+    "decision.text": "string",
+    "decisions_url": "string",
+    "stale_citers": "array",
+    "stale_citers[]": "object",
+    "stale_citers[].cites": "string",
+    "stale_citers[].slug": "string",
+    "stale_citers[].status": "string"
+  }
+}

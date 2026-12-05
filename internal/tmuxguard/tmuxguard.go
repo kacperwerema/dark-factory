@@ -21,11 +21,19 @@
 // folder here: it finds no login and stops at sign-in, and anything it writes
 // at start shows up in that folder, which fails the run (agentCLIs).
 //
+// No test reads the machine's memory store either: XDG_DATA_HOME points at
+// an empty folder here (privateDataHome), so a brief a test renders lists no
+// machine memory of the owner's Mac that a CI runner lacks (the pins line
+// that went red on public CI at v0.65.3). TestNoTestReadsTheMachineStore
+// (internal/briefing) runs a test binary with a memory planted at the real
+// store's path and fails when a brief shows it.
+//
 // The cleanup also removes the binaries internal/testbin built for the
 // binary's tests.
 package tmuxguard
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -77,6 +85,7 @@ func Isolate() (cleanup func()) {
 		// started now finds no TMUX and the default socket of an unused name.
 		none := filepath.Join("/tmp", "tmg-none-"+strconv.Itoa(os.Getpid()))
 		os.Setenv("TMUX_TMPDIR", none)
+		privateDataHome(none)
 		guardAgentCLIs(none)
 		return func() {
 			testbin.Cleanup()
@@ -84,6 +93,8 @@ func Isolate() (cleanup func()) {
 		}
 	}
 	os.Setenv("TMUX_TMPDIR", dir)
+	privateDataHome(dir)
+	realGitFirst(dir)
 	realHomes := realTempHomes()
 	guarded := guardAgentCLIs(dir)
 	return func() {
@@ -105,6 +116,19 @@ func Isolate() (cleanup func()) {
 			os.Exit(1)
 		}
 	}
+}
+
+// privateDataHome points XDG_DATA_HOME at an empty folder under dir: the
+// machine memory store (memory.MachinePath, $XDG_DATA_HOME, else
+// ~/.local/share) is then the binary's own, empty one, whatever the
+// owner's Mac holds. HOME stays: go build's cache, git's identity and a
+// pane's login shell read it, and with XDG_DATA_HOME set the store never
+// falls back to it. A test that wants machine memories sets its own with
+// t.Setenv.
+func privateDataHome(dir string) {
+	data := filepath.Join(dir, "data")
+	_ = os.MkdirAll(data, 0o700)
+	os.Setenv("XDG_DATA_HOME", data)
 }
 
 // agentCLIs are the real CLIs a test must not reach: the variable that names
@@ -336,14 +360,20 @@ func fileExists(path string) bool {
 // TMPDIR" (TestNewcomerWalkthrough, 2026-11-21). So the server and every
 // process under it are killed (procs.StopTree) before kill-server runs.
 func KillServer(socket string, env []string) {
-	pidCmd := exec.Command("tmux", "-S", socket, "display-message", "-p", "#{pid}")
-	pidCmd.Env = env
-	if out, err := pidCmd.Output(); err == nil {
+	// A server that stopped answering must not hang the caller.
+	tmux := func(args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "tmux", append([]string{"-S", socket}, args...)...)
+		cmd.Env = env
+		return cmd.Output()
+	}
+	if out, err := tmux("display-message", "-p", "#{pid}"); err == nil {
 		if pid, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
-			procs.StopTree(pid, 5*time.Second)
+			// Its wait covers listing the processes too, which takes
+			// seconds on a loaded machine.
+			procs.StopTree(pid, 30*time.Second)
 		}
 	}
-	kill := exec.Command("tmux", "-S", socket, "kill-server")
-	kill.Env = env
-	_ = kill.Run()
+	_, _ = tmux("kill-server")
 }

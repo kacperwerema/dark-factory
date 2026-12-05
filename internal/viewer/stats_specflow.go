@@ -88,7 +88,7 @@ func buildSpecFlow(rep specflow.Report, slug, prefix, rangeLabel string) WbStats
 
 	pt := rep.PostMortem.Totals
 	pm := WbTable{Key: "specflow-postmortem", Title: "Post-mortem actions",
-		Sub:   fmt.Sprintf("%s proposed in %s · %d applied, %d refused, %d overtaken, %d waiting", plural(pt.Proposed, "action", "actions"), plural(pt.PostMortems, "post-mortem", "post-mortems"), pt.Applied, pt.Refused, pt.Overtaken, pt.Waiting),
+		Sub:   fmt.Sprintf("%s proposed in %s · %d applied, %d refused (%d by default), %d overtaken, %d waiting", plural(pt.Proposed, "action", "actions"), plural(pt.PostMortems, "post-mortem", "post-mortems"), pt.Applied, pt.Refused, pt.Defaulted, pt.Overtaken, pt.Waiting),
 		Head:  []WbTH{{Text: "Date"}, {Text: "Issue"}, {Text: "Proposed", Num: true}, {Text: "Applied", Num: true}, {Text: "Refused", Num: true}, {Text: "Overtaken", Num: true}, {Text: "Waiting", Num: true}},
 		Empty: &WbEmpty{Text: "No post-mortem in this range. One is written when an issue closes.", Cmd: cmd("postmortem list")}}
 	for _, r := range rep.PostMortem.Rows {

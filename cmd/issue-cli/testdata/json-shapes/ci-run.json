@@ -1,0 +1,23 @@
+{
+  "command": "ci run",
+  "keys": {
+    ".": "array",
+    "[]": "object",
+    "[].branch": "string",
+    "[].commands": "array",
+    "[].commands[]": "object",
+    "[].commands[].cmd": "string",
+    "[].commands[].duration_ms": "number",
+    "[].commands[].exit": "number",
+    "[].commands[].tier": "string",
+    "[].finished": "string",
+    "[].log": "string",
+    "[].log_tail": "array",
+    "[].log_tail[]": "string",
+    "[].sha": "string",
+    "[].started": "string",
+    "[].state": "string",
+    "[].subject": "string",
+    "[].tier": "string"
+  }
+}

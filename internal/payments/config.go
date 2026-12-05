@@ -42,6 +42,9 @@ type Config struct {
 	// Consent turns on the consent flow: the waiver record, confirmation
 	// messages and the two-step withdrawal and cancel pages.
 	Consent *ConsentConfig `yaml:"consent"`
+	// Renewals sets the retries and grace of a subscription the kit renews;
+	// refused when the provider renews by itself.
+	Renewals *RenewalsConfig `yaml:"renewals"`
 
 	// Dir is the folder of the config file; StateDir is resolved from it.
 	Dir string `yaml:"-"`
@@ -66,6 +69,9 @@ type Settings struct {
 	PublicURL string
 	// WebhookURL is PublicURL + /v1/webhooks/<provider>.
 	WebhookURL string
+	// StateDir is the kit's state dir; an adapter that keeps state uses a
+	// folder of its own name in it.
+	StateDir string
 }
 
 // Registration is one provider adapter.
@@ -77,7 +83,13 @@ type Registration struct {
 	Required []string
 	// Live: the adapter can take real money (mode: live).
 	Live bool
-	New  func(Settings) (Provider, error)
+	// RenewedBy says, from the provider_settings as written, who starts
+	// renewals; nil means the provider.
+	RenewedBy func(settings map[string]string) RenewalsBy
+	// Check, when set, lists what is wrong with the provider_settings as
+	// written; it gets no key that Secrets names.
+	Check func(settings map[string]string) []Problem
+	New   func(Settings) (Provider, error)
 }
 
 var (
@@ -249,6 +261,12 @@ func (c Config) Validate() []Problem {
 	if c.Consent != nil {
 		ps = append(ps, c.Consent.problems(c.Dir, c.Mode == "live")...)
 	}
+	if c.Renewals != nil {
+		ps = append(ps, c.Renewals.problems()...)
+		if ok && c.RenewedBy() != RenewalsApp {
+			add("renewals", "%s runs renewals itself, so the block does nothing: remove it", c.Provider)
+		}
+	}
 	if ok {
 		for _, k := range reg.Required {
 			if _, have := c.ProviderSettings[k]; !have {
@@ -262,6 +280,17 @@ func (c Config) Validate() []Problem {
 			}
 			if _, err := ParseSecretRef(raw); err != nil {
 				add("provider_settings."+k, "%v", err)
+			}
+		}
+		if reg.Check != nil {
+			plain := map[string]string{}
+			for k, v := range c.ProviderSettings {
+				if !slices.Contains(reg.Secrets, k) {
+					plain[k] = v
+				}
+			}
+			for _, p := range reg.Check(plain) {
+				add("provider_settings."+p.Field, "%s", p.Msg)
 			}
 		}
 	}
@@ -361,7 +390,16 @@ func (c Config) settings(reg Registration) (Settings, error) {
 		Values:     vals,
 		PublicURL:  c.PublicURL,
 		WebhookURL: c.PublicURL + "/v1/webhooks/" + c.Provider,
+		StateDir:   c.StatePath(),
 	}, nil
+}
+
+// RenewedBy is who starts a subscription's renewals under c.
+func (c Config) RenewedBy() RenewalsBy {
+	if reg, ok := lookup(c.Provider); ok && reg.RenewedBy != nil {
+		return reg.RenewedBy(c.ProviderSettings)
+	}
+	return RenewalsProvider
 }
 
 func (c Config) secret(k string) (string, error) {
