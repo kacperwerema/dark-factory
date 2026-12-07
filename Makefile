@@ -1,4 +1,4 @@
-.PHONY: build build-cli install hooks fmt-check merge-check leak-check codemap-check guard-check demo readme-shots page-metrics page-weight clean validate test vet cover-cli catalog-check link-check playtest-check ux-test playtest playtest-report shot serve serve-stop viewer-memory security-check ported-checks fuzz-smoke linux-check race
+.PHONY: build build-cli install hooks fmt-check merge-check leak-check codemap-check guard-check demo readme-shots page-metrics page-weight clean validate test vet cover-cli catalog-check link-check playtest-check ux-test playtest playtest-report shot serve serve-stop validate-stop viewer-memory security-check ported-checks fuzz-smoke linux-check race
 
 # The build's version is `git describe`: the tag on a release or release
 # candidate (v0.54.0-rc.1), "<tag>-N-g<sha>" past one, "-dirty" with
@@ -262,6 +262,23 @@ VALIDATE_FLAGS = $(if $(filter test,$(VALIDATE_STEPS)),COVER_FROM_TEST=1 $(if $(
 # variable (VALIDATE_LOG aside) were set by hand, when the tree had edits or
 # untracked files at the start or the end, or when HEAD moved meanwhile
 # (TestValidateRecordsItsPassPerCommit).
+# One run at a time per log: before it writes anything, validate takes
+# <file>.lock (a directory holding its pid and start time) beside VALIDATE_LOG,
+# and beside VALIDATE_FULL_LOG, whenever it is a fixed file, and removes it
+# when it ends. A second run while that pid lives prints `validate: refused:
+# another make validate (pid <n>, since <time>) is writing <file>: ...` and
+# `validate: FAIL (another validate is writing <file>)` and exits 2 without
+# touching either log, so the first run's output and verdict stay whole; a
+# lock whose pid is gone (a killed run) is taken over. A shell redirect into
+# the log (make validate > <log>) truncates it before make starts, which no
+# rule can stop: wait for the first run (kill -0 <pid>) or give each run its
+# own VALIDATE_LOG (TestValidateRefusesWhileAnotherRunWritesItsLog).
+# make validate-stop [VALIDATE_LOG=<file> VALIDATE_FULL_LOG=<file>] stops the
+# run that holds those locks (scripts/validate-stop.sh: TERM to its process
+# tree, KILL after VALIDATE_STOP_WAIT seconds), removes the locks and ends each
+# log with `validate: FAIL (stopped by make validate-stop)`; a lock whose run
+# is gone is only removed, and with no lock it says so and exits 0
+# (TestValidateStopCancelsARunAndReleasesItsLog).
 VALIDATE_RECORDS = $(if $(filter file,$(origin VALIDATE_STEPS)),$(if $(filter-out VALIDATE_LOG=% VALIDATE_OUTPUT=% VALIDATE_FULL_LOG=%,$(MAKEOVERRIDES)),,1))
 ifeq ($(origin VALIDATE_LOG),undefined)
 VALIDATE_LOG = $(if $(wildcard .git/HEAD),,$(if $(wildcard .git),$(shell git rev-parse --path-format=absolute --git-path validate.log 2>/dev/null)))
@@ -276,8 +293,9 @@ endif
 # total and the verdict; on FAIL, before the total, each red step's first
 # VALIDATE_EXCERPT_LINES lines that aren't noise (from its first failing line,
 # VALIDATE_EXCERPT_START, when it has one; go test's ok and no-test
-# lines, passing tests, the go and make command lines, make's warnings, blank
-# lines) under
+# lines, passing tests, the go and make command lines, make's overriding
+# and ignoring-old warnings in GNU make 4.x's (recipe) and 3.81's
+# (commands) wording, blank lines) under
 # `validate: <step> red, its first lines (all of it: <path>):`, each
 # indented two spaces. A PASS is three lines, so a worker reading a validate
 # log reads the verdict, not the suite
@@ -293,12 +311,13 @@ VALIDATE_EXCERPT_LINES ?= 20
 # A step whose output has a failing test, a FAIL line or a panic starts its
 # excerpt there, past the passing packages' log lines.
 VALIDATE_EXCERPT_START = ^([[:space:]]*--- FAIL|FAIL|panic: )
-VALIDATE_EXCERPT_NOISE = ^((ok|\?)[[:space:]]|PASS$$|=== |[[:space:]]*--- (PASS|SKIP)|go (run|test) |make(\[[0-9]+\])?: |[^ ]*:[0-9]+: warning: (overriding|ignoring old) commands|[[:space:]]*$$)
+VALIDATE_EXCERPT_NOISE = ^((ok|\?)[[:space:]]|PASS$$|=== |[[:space:]]*--- (PASS|SKIP)|go (run|test) |make(\[[0-9]+\])?: |[^ ]*:[0-9]+: warning: (overriding|ignoring old) (commands|recipe)|[[:space:]]*$$)
 VALIDATE_SHORT_AWK = /^validate: / { ex = ($$0 ~ / red, its first lines /); if ($$0 ~ /^validate: [^ ]+ [0-9]+s$$/ && $$0 !~ /^validate: total /) next; print; fflush(); next } ex { print; fflush() }
 
 validate:
 	@tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/validate.XXXXXX") || exit 1; \
-	trap '[ -n "$$tmp" ] && rm -rf "$$tmp"' EXIT; : > "$$tmp/red"; echo 1 > "$$tmp/rc"; \
+	unlock() { [ -n "$$1" ] && rm -f "$$1/pid" && rmdir "$$1" 2>/dev/null; return 0; }; held1=""; held2=""; \
+	trap '[ -n "$$tmp" ] && rm -rf "$$tmp"; unlock "$$held1"; unlock "$$held2"' EXIT; : > "$$tmp/red"; echo 1 > "$$tmp/rc"; \
 	red() { echo "$$1" >> "$$tmp/red"; echo "validate: red so far: $$(paste -sd , "$$tmp/red" | sed 's/,/, /g')"; }; \
 	took() { echo "validate: $$1 $$(( $$(date +%s) - $$2 ))s"; }; \
 	step() { st=$$(date +%s); { $(MAKE) --no-print-directory "$$1" $(VALIDATE_FLAGS); echo $$? > "$$tmp/$$1.rc"; } 2>&1 | tee "$$tmp/$$1.log"; took "$$1" "$$st"; return "$$(cat "$$tmp/$$1.rc")"; }; \
@@ -342,6 +361,19 @@ validate:
 	inode() { ls -iL "$$1" 2>/dev/null | awk '{ print $$1 }'; }; \
 	tee=""; if [ -n "$$log" ] && { [ ! -e "$$log" ] || [ "$$(inode /dev/fd/3)" != "$$(inode "$$log")" ]; }; then tee=1; fi; \
 	exec 3>&-; full='$(VALIDATE_FULL_LOG)'; \
+	lock() { got=""; [ -n "$$1" ] || return 0; d="$$1.lock"; \
+	  for i in 1 2; do \
+	    if mkdir "$$d" 2>/dev/null; then echo "$$$$ $$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$$d/pid"; got="$$d"; return 0; fi; \
+	    set -- "$$1" $$(cat "$$d/pid" 2>/dev/null); \
+	    if [ -z "$$2" ]; then sleep 1; set -- "$$1" $$(cat "$$d/pid" 2>/dev/null); fi; \
+	    [ "$$2" = "$$$$" ] && return 0; \
+	    if [ -n "$$2" ] && kill -0 "$$2" 2>/dev/null; then \
+	      echo "validate: refused: another make validate (pid $$2, since $$3) is writing $$1: wait for it to end (kill -0 $$2), stop it (make validate-stop) or give this run its own log (VALIDATE_LOG=<file> VALIDATE_FULL_LOG=<file>)"; \
+	      echo "validate: FAIL (another validate is writing $$1)"; return 1; \
+	    fi; \
+	    unlock "$$d"; \
+	  done; }; \
+	lock "$$log" || exit 2; held1=$$got; lock "$$full" || exit 2; held2=$$got; \
 	if [ '$(VALIDATE_OUTPUT)' = full ]; then out() { run; }; else \
 	  if [ -z "$$full" ]; then full=$$(mktemp "$${TMPDIR:-/tmp}/validate-full.XXXXXX") || exit 1; fi; \
 	  out() { echo "validate: full log $$full"; run 2>&1 | tee "$$full" | awk '$(VALIDATE_SHORT_AWK)'; }; \
@@ -350,6 +382,9 @@ validate:
 	  { echo "validate: log $$log"; out; } 2>&1 | tee "$$log"; \
 	else out; fi; \
 	exit "$$(cat "$$tmp/rc")"
+
+validate-stop:
+	@scripts/validate-stop.sh '$(VALIDATE_LOG)' '$(VALIDATE_FULL_LOG)'
 
 # The ported guided check scripts (internal/checks/testdata/ported) as
 # machine runs: this checkout's issue-cli, the library from LIB= (default

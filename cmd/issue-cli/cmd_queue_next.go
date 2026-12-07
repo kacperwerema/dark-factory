@@ -149,6 +149,7 @@ func runQueueNext(ctx *Context, args []string) error {
 		return queueStart(ctx, issues, *agentFlag)
 	}
 	printDueJobs(ctx, issues)
+	printReleaseDue(ctx)
 	q, err := loadQueue(ctx, issues)
 	if err != nil {
 		return err
@@ -265,7 +266,7 @@ func queueStart(ctx *Context, issues []*tracker.Issue, agentType string) error {
 		_, yoloOn, _ := yolo.Active(yoloRoot(proj), proj.Slug, now)
 		spec, refused := agentrun.DispatchSpec(proj, issue, agentType, projectRoot(proj), yoloOn)
 		if refused != nil {
-			return nil, &exitCodeError{Code: exitWaitingOnGate, Msg: fmt.Sprintf("✗ Not started: %s waits on the owner's approval for %q. Nothing was started.", issue.Slug, refused.Gate)}
+			return nil, refusedStart("✗ Not started", issue, refused)
 		}
 		if spec.Route != nil && spec.Route.Hold != "" {
 			return nil, &exitCodeError{Code: 1, Hold: true, Clears: true, Msg: fmt.Sprintf("✗ Not started: hold: %s. Nothing was started.", spec.Route.Hold)}

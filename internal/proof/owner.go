@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/kacperwerema/dark-factory/internal/checks"
+	"github.com/kacperwerema/dark-factory/internal/shell"
 	"github.com/kacperwerema/dark-factory/internal/timeline"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
@@ -184,26 +185,48 @@ func ownerPassedSteps(runs []timeline.PlaytestRun) map[string]bool {
 	return out
 }
 
-// guidedOwnerBoxes is, by box id, why a guided check left it to the owner:
-// the newest machine run of each of the issue's scripts, in its worktree,
-// the git worktree on its branch (or the one holding its scripts:
-// checks.WorktreeFor), or the project checkout.
-func guidedOwnerBoxes(root, worktree, slug string) map[string]string {
+// guidedLeft is a box a guided check's newest machine run left to the
+// owner: the script, the step and its verdict (eyes or skip).
+type guidedLeft struct {
+	script, step, verdict string
+}
+
+// why is what OwnerBoxWhy says for the box.
+func (g guidedLeft) why() string {
+	left := "needs your eyes"
+	if g.verdict == "skip" {
+		left = "skipped"
+	}
+	return "guided check " + g.script + " step " + g.step + ": " + left
+}
+
+// hint is what to do about box id when the step is really the worker's:
+// the ask (or skip) that left it goes, or moves to a step of its own on an
+// owner box, and the machine run is re-run.
+func (g guidedLeft) hint(id, slug string) string {
+	rerun := "then re-run issue-cli check-script " + shell.Quote(slug) + " --yes"
+	if g.verdict == "skip" {
+		return "step " + g.step + " of guided check " + g.script + " was skipped, which leaves " + id + " to the owner; if a machine run can run it, drop the skip (or --touches-real), " + rerun
+	}
+	return "the ask in step " + g.step + " of guided check " + g.script + " leaves " + id + " to the owner; if the machine checks prove " + id + ", drop the ask or move it to a step of its own with an owner box (such as --box HT1), " + rerun
+}
+
+// guidedOwnerBoxes is, by box id (upper case), the guided check step that
+// left it to the owner: the newest machine run of each of the issue's
+// scripts, in its worktree, the git worktree on its branch (or the one
+// holding its scripts: checks.WorktreeFor), or the project checkout.
+func guidedOwnerBoxes(root, worktree, slug string) map[string]guidedLeft {
 	roots := []string{worktree}
 	if wt := checks.WorktreeFor(root, slug); wt != "" && filepath.Clean(wt) != filepath.Clean(worktree) {
 		roots = append(roots, wt)
 	}
 	roots = append(roots, root)
-	out := map[string]string{}
+	out := map[string]guidedLeft{}
 	for _, s := range checks.Find(roots, slug) {
 		for _, st := range checks.MachineRunOwnerSteps(s.Root, s.Name) {
-			left := "needs your eyes"
-			if st.Verdict == "skip" {
-				left = "skipped"
-			}
 			for _, b := range st.Boxes {
-				if id := strings.ToUpper(b); out[id] == "" {
-					out[id] = "guided check " + s.Name + " step " + st.ID + ": " + left
+				if id := strings.ToUpper(b); out[id].script == "" {
+					out[id] = guidedLeft{script: s.Name, step: st.ID, verdict: st.Verdict}
 				}
 			}
 		}
@@ -211,13 +234,27 @@ func guidedOwnerBoxes(root, worktree, slug string) map[string]string {
 	return out
 }
 
+// OwnerHint is how to hand box id back to the worker when what makes it
+// the owner's is really automated: a playtest judgement step
+// (JudgementHint) or a guided check's ask or skip. "" for any other box.
+func (r Report) OwnerHint(id string) string {
+	if h := r.JudgementHint(id); h != "" {
+		return h
+	}
+	if g, ok := r.guided[strings.ToUpper(strings.TrimSpace(id))]; ok {
+		return g.hint(strings.TrimSpace(id), r.Slug)
+	}
+	return ""
+}
+
 // markOwner sets each criterion's Owner and its judgement step links, and
 // lists the other unticked boxes that are the owner's: a guided check left
 // them, they are a playtest judgement step (the session's step id is the
 // box id, as "TP7 … (owner's look)"), they are in ## Human Testing, or they
 // are marked "(owner)".
-func (r *Report) markOwner(issue *tracker.Issue, judgement map[string]string, ownerPassed map[string]bool, guided map[string]string) {
+func (r *Report) markOwner(issue *tracker.Issue, judgement map[string]string, ownerPassed map[string]bool, guided map[string]guidedLeft) {
 	r.judgement = judgement
+	r.guided = guided
 	isCriterion := map[string]bool{}
 	for i := range r.Criteria {
 		c := &r.Criteria[i]
@@ -232,8 +269,8 @@ func (r *Report) markOwner(issue *tracker.Issue, judgement map[string]string, ow
 				}
 			}
 		}
-		if c.Owner == "" {
-			c.Owner = guided[strings.ToUpper(c.ID)]
+		if g, ok := guided[strings.ToUpper(c.ID)]; ok && c.Owner == "" {
+			c.Owner = g.why()
 		}
 		if c.Owner == "" && IsOwnerCriterion(c.Text) {
 			c.Owner = "marked (owner)"
@@ -244,7 +281,10 @@ func (r *Report) markOwner(issue *tracker.Issue, judgement map[string]string, ow
 		if it.Checked || id == "" || isCriterion[id] {
 			continue
 		}
-		why := guided[id]
+		why := ""
+		if g, ok := guided[id]; ok {
+			why = g.why()
+		}
 		if _, j := judgement[id]; why == "" && j {
 			why = "playtest judgement step " + it.ID
 		}

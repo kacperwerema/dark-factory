@@ -212,7 +212,7 @@ func TestDecideAmendScopeKeepsBytes(t *testing.T) {
 	}
 	want := strings.Replace(ledgerRules, "- **D-4** · 2026-10-04 · chat: Timed rule, \"ok\" {at: in progress}",
 		"- **D-4** · 2026-10-04 · chat: Timed rule, \"ok\" {scope: system:Workflow; at: in progress}", 1)
-	if got := readFile(t, path); got != strings.Replace(want, "---\n\n## Decisions", "---\n## Decisions", 1) {
+	if got := readFile(t, path); got != want {
 		t.Fatalf("file =\n%s", got)
 	}
 	ctx, stdout, _ := newTestContext(proj, false)

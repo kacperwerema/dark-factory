@@ -120,13 +120,34 @@ summary() {
 	[ "$_ck_verdict" = pass ]
 }
 
+# _ck_free_stamp <dir> prints the name stamp of a file written into dir now:
+# the UTC second, and when dir already holds a file of that second, the
+# second with .01, .02 … after it (checks.freeStamp is the same rule). Two
+# runs in one second so each keep their own file, and the later one still
+# sorts last ('.' sorts after '-'), which is how the gate finds the newest.
+_ck_free_stamp() {
+	local stamp n=0 s f taken
+	stamp=$(date -u +%Y%m%dT%H%M%SZ)
+	s=$stamp
+	while :; do
+		taken=
+		for f in "$1/$s"-*; do
+			[ -e "$f" ] && taken=1 && break
+		done
+		[ -z "$taken" ] && break
+		n=$((n + 1))
+		s=$(printf '%s.%02d' "$stamp" "$n")
+	done
+	printf '%s\n' "$s"
+}
+
 # _ck_record <pass|fail> <note> <boxes passed> writes the run record under
 # .agent-logs/checks/<name>/: the step lines so far, then the run's result,
 # which the human-testing gate reads (checks.MachineRunPassed).
 _ck_record() {
 	local dir="$CHECKS_ROOT/.agent-logs/checks/$CHECKS_NAME" stamp id
-	stamp=$(date -u +%Y%m%dT%H%M%SZ)
 	mkdir -p "$dir" 2> /dev/null || return 0
+	stamp=$(_ck_free_stamp "$dir")
 	{
 		echo "script: $CHECKS_NAME"
 		echo "issue: ${CHECKS_SLUG:-}"

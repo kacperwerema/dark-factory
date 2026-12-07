@@ -105,7 +105,7 @@ A test or commit link then reads `not checked: no branch found`, with that text 
 | test | the name (one word, or a quoted title as one phrase) is a whole word in a test file on the branch (`git grep -w` at the branch head, each name looked up on its own; paths such as `_test.`, `test_`, `.test.`, `.spec.`, `tests/`, `*Tests.cs`, or a `.rs` file with a test attribute such as `#[test]` or `#[cfg(test)]`, where Rust keeps its unit tests inline), **and** a `tests:` comment is newer than the branch's last code commit (see below) | not found · stale (code changed since the last tests: comment) · no tests: report |
 | step | the step's latest verdict (pass or fail, any mode) is pass, in a run of one of the issue's own sessions (`issue:` names the issue) | failed · not run |
 | commit | a trailer's commit; or, for `prove --commit`, the sha is reachable from the work branch or its merge, or a branch commit has its patch (amended or rebased) | not found |
-| value | always; shown as "reported". An after-install value (`after install: <command>`) passes too, but its box stays open until the lead passes it ([Proof after the install](#proof-after-the-install)) | an after-install value the lead's comment failed: failed after install of `<version>` |
+| value | always; shown as "reported". An after-install value (`after install: <command>`) or after-ship value (`after ship: <check>`) passes too, but its box stays open until the lead passes it ([Proof after the install](#proof-after-the-install), [Proof after ship](#proof-after-ship)) | a value the lead's comment failed: failed after install of `<version>` · failed after ship |
 | shot | the file exists in the worktree or the project checkout | missing |
 | lead | the lead's newest recorded run of the command passed, after the branch's last code commit (or at a commit holding it) | waits on the lead: `<command>` · … (last run failed …) · … (ran before the last change) |
 
@@ -242,6 +242,27 @@ criterion, with the `check-add` fix. And a change to a guard the installed issue
 pre-push guard, the leak scan) needs no criterion at all: once the installed build holds the commit, `lead tick` says
 it in one `after install:` line with the guard's live check and the comment to post (queue sweep 2026-11-21, C6).
 
+### Proof after ship
+
+Some checks are not tied to an install: a release pick, a check after a real (not sandboxed) clean, anything only
+the lead can see once main holds the change. Workers used to close such a box with `check --na`, or wrap it in a
+guided check script behind `prove --lead`, so the check was never made (retro sweep o-20261205-0029 P1). The form
+for them:
+
+- **Testing:** `issue-cli prove <slug> AC3 --value "after ship: <what the lead checks>"`, or a criterion whose text
+  names `(after ship: …)` outside backticks (a criterion that quotes the mark in inline code is about it, not held by
+  it). The `criteria_proven` gate counts it as reported and moves on; prove says to stop there
+  (no `--na`, no `question:`). The box stays open: `box stays open: after ship: the box ticks on the lead's comment
+  "tests: after ship: AC3 pass"`.
+- **The lead:** once the issue is at a closed status, `lead tick` says it once: `⚠ after ship: <slug> AC3: <check> →
+  issue-cli comment <slug> --text "tests: after ship: AC3 pass|fail: <what you saw>", then issue-cli prove <slug>`.
+  An issue not landed yet gets no line, and neither does one the lead already gave a verdict on.
+- **Closing it:** `tests: after ship: AC3 pass` ticks AC3 at the next `prove` (ids before one verdict share it);
+  `… fail` fails the link, with a bugfix issue as its fix. The newest comment naming an id wins. Unlike `after
+  install:`, the comment names no version.
+
+`prove --lead` refusing a command outside its forms, and `check` refusing a criterion, both end with this form.
+
 A criterion that only the lead can run before landing (a check script the worker guard refuses) is the lead link
 above, not this. An engine-read `(after landing)` marker that the gate and the lead's tick know is the owner's
 experiment (post-mortem 2026-11-20 A4). Source: the retro sweep 2026-11-20, N3.
@@ -279,8 +300,9 @@ check result (with a `→` fix line when it fails).
 
 ## Ticking
 
-`prove`, `prove --list` and the transition that runs `criteria_proven` tick every proven criterion that is still
-unticked. A ticked box whose proof stops passing is reported, not unticked.
+`prove` (without `--list`) and the transition that runs `criteria_proven` tick every proven criterion that is still
+unticked. A ticked box whose proof stops passing is reported, not unticked. `prove --list` only reads: it never
+ticks, and names the proven boxes it left open (`unticked` in `--json`).
 
 Two kinds of proof pass the gate but leave the box open, so a box never reads as measured before it is (queue sweep
 2026-11-26, C2). `prove --list` shows why under the criterion, `box stays open: …`, and `--json` gives it as the
@@ -289,6 +311,8 @@ criterion's `hold`; `uncheck` of such a box is not undone.
 - **An after-install check.** A criterion with an `after install: <command>` value, or whose text names
   `(after install: …)`, ticks only on the lead's comment `tests: after install of <version>: <AC> pass`
   ([Proof after the install](#proof-after-the-install)).
+- **An after-ship check.** A criterion with an `after ship: <check>` value, or whose text names `(after ship: …)`,
+  ticks only on the lead's comment `tests: after ship: <AC> pass` ([Proof after ship](#proof-after-ship)).
 - **A step that hasn't passed.** A criterion that a playtest step claims (its `proves:`, or `prove --step`) ticks
   only when every step that claims it passed, whatever else proves it: `1 of 2 steps that claim AC5 passed; it
   ticks when TP6 (not run) passes too`. A step no longer in its session file (stale) holds nothing. Whether a
@@ -329,7 +353,8 @@ Some criteria only the owner can prove. A criterion is the owner's when:
 
 - it links a playtest step with `judgement_step: true` (by `proves:` or `prove --step`);
 - a guided check step names it with `--box`, and that script's newest machine run (`check-script --yes`) left
-  the step to the owner: `needs your eyes` or `skipped`;
+  the step to the owner: `needs your eyes` or `skipped` (an `ask` in the step does that; the refusal says how to
+  hand the box back: [Guided check scripts](../patterns/guided-check-scripts.md));
 - it is marked for the owner: `(owner)` anywhere in its text (`(owner) The owner picks …`, `… (owner)`), outside
   quotes and backticks (`"(owner)"` names the marker), or it starts with `Owner ` and names a
   check, read-through, review or decision (`Owner visual check of the board (after ship)`, `Owner decides the

@@ -181,7 +181,7 @@ func TestOutputsList(t *testing.T) {
 	}
 	assertContains(t, list(false, "--state", "published"), "No outputs match.")
 	ctx, _ := goalsCtx(t, proj, false)
-	if err := runOutputs(ctx, []string{"--state", "maybe"}); err == nil || !strings.Contains(err.Error(), "review, approved, rejected, published") {
+	if err := runOutputs(ctx, []string{"--state", "maybe"}); err == nil || !strings.Contains(err.Error(), "review, approved, queued, rejected, published") {
 		t.Errorf("bad state: %v", err)
 	}
 	ctx, _ = goalsCtx(t, proj, false)
@@ -189,7 +189,7 @@ func TestOutputsList(t *testing.T) {
 		t.Error("output with no subcommand")
 	}
 	ctx, _ = goalsCtx(t, proj, false)
-	if err := runOutput(ctx, []string{"nope"}); err == nil || !strings.Contains(err.Error(), "add, list, review, publish, use, show, revise, comments or reply") {
+	if err := runOutput(ctx, []string{"nope"}); err == nil || !strings.Contains(err.Error(), "add, list, review, publish, queue, unqueue, release, use, show, revise, comments or reply") {
 		t.Errorf("unknown subcommand: %v", err)
 	}
 }
@@ -509,5 +509,34 @@ func TestOutputAddPathReadsTheIssuesWorktree(t *testing.T) {
 	o = addOutput(t, proj, "--issue", "seo-pass", "--title", "Main report", "--kind", "report", "--path", "docs/report.md")
 	if o.Branch != "" || o.Worktree != "" {
 		t.Errorf("main output = %+v", o)
+	}
+}
+
+// output_approval: lead: the lead approves without the owner's words; an
+// owner-approved department still needs them.
+func TestOutputReviewByTheLeadWhereItApproves(t *testing.T) {
+	asLead(t)
+	proj := outputsProject(t)
+	o := addOutput(t, proj, "--issue", "seo-pass", "--title", "Post", "--kind", "post", "--url", "https://a.example/draft")
+	run := func(args ...string) (string, error) {
+		ctx, out := goalsCtx(t, proj, false)
+		err := runOutput(ctx, args)
+		return out.String(), err
+	}
+	if _, err := run("review", shortID(o.ID), "approve"); err == nil || !strings.Contains(err.Error(), "output_approval: lead") {
+		t.Errorf("owner department without a quote should name the setting: %v", err)
+	}
+	for i := range proj.Departments {
+		if proj.Departments[i].Name == "Marketing" {
+			proj.Departments[i].OutputApproval = "lead"
+		}
+	}
+	s, err := run("review", shortID(o.ID), "approve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, s, "✓ Approved "+o.ID+": Post (lead review (output_approval: lead))")
+	if _, err := run("publish", shortID(o.ID), "--url", "https://a.example/live"); err != nil {
+		t.Errorf("publish after the lead's approval: %v", err)
 	}
 }

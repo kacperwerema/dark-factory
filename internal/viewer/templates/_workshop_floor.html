@@ -128,7 +128,7 @@ tile's head does. */}}
     <a class="wb-fl-head" href="#room-{{$.Box}}" data-pick="{{$.Box}}" draggable="false" style="background:{{$.Color}}" data-testid="floor.head.product"><span class="wb-fl-name">{{$.Title}}</span><span class="wb-grow"></span>{{range .Head.Chips}}<span class="wb-fl-pill{{if eq .Tone "green"}} wb-fl-pill--green{{else if eq .Tone "red"}} wb-fl-pill--red{{end}}"{{with .Title}} title="{{.}}"{{end}}>{{if .Dot}}<i class="wb-fl-dot wb-fl-dot--{{.Tone}}"></i>{{end}}{{.Text}}</span>{{end}}{{if and .YOLO (or .YOLO.On .YOLO.Queue)}}<span class="wb-fl-yolo-pill" title="Issues YOLO moved without you, waiting for review after the fact" data-testid="floor.product.yolo">YOLO · {{len .YOLO.Queue}}</span>{{else if .Waiting}}<span class="wb-fl-pill wb-fl-pill--you">! {{.Waiting}}</span>{{end}}</a>
     <div class="wb-fl-body wb-fl-body--product">
         {{template "wb/fl-stations" $}}
-        <div class="wb-fl-lod-normal" data-testid="floor.lod.normal">{{with .Shelf}}<a class="wb-fl-outline" href="{{.URL}}">📦 {{if .ToReview}}<b class="wb-fl-you-text">{{.ToReview}} to review</b> · {{end}}{{.Week}} made this week</a>{{end}}</div>
+        <div class="wb-fl-lod-normal" data-testid="floor.lod.normal">{{with .Shelf}}<a class="wb-fl-outline" href="{{.URL}}">📦 {{if .ToReview}}<b class="wb-fl-you-text">{{.ToReview}} to review</b> · {{end}}{{.Week}} made this week{{if .Queued}} · <span data-testid="floor.room.queued">🗓 {{.Queued}} queued · next {{.Next}}</span>{{end}}</a>{{end}}</div>
         <div class="wb-fl-lod-detail wb-fl-lod-row" data-testid="floor.lod.detail">{{template "wb/fl-goals" $.Goals}}{{with .Spend}}<div class="wb-fl-spendline">{{.Line}}</div>{{end}}</div>
         <div class="wb-grow"></div>
         <div class="wb-fl-pfoot">

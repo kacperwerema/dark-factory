@@ -22,7 +22,7 @@ func setupWorktreeProject(t *testing.T) (tracker.Project, string) {
 	t.Helper()
 	proj, tmpDir := setupTestProject(t)
 	wfPath := filepath.Join(tmpDir, "workflow.yaml")
-	if err := os.WriteFile(wfPath, []byte("worktree: true\nstatuses:\n  - name: \"in progress\"\n    prompt: \"Implement it.\"\n"), 0644); err != nil {
+	if err := os.WriteFile(wfPath, []byte("worktree: true\nstatuses:\n  - name: \"in progress\"\n    prompt: \"Implement it.\"\n  - name: \"done\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	proj.WorkflowFile = wfPath

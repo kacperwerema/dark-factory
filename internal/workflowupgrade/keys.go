@@ -109,14 +109,28 @@ func schemaType(p string) (reflect.Type, error) {
 // KeyCovered reports whether an entry's detect: path starts at the key, or
 // an entry's snippet sets it.
 func KeyCovered(entries []Entry, key string) bool {
-	for _, e := range entries {
+	return keyCovered(entries, snippetDocs(entries), key)
+}
+
+// snippetDocs is each entry's snippet parsed, by the entry's index: parsed
+// once for every key KeyProblems asks about, not once per key.
+func snippetDocs(entries []Entry) []map[string]any {
+	docs := make([]map[string]any, len(entries))
+	for i, e := range entries {
+		docs[i] = ParseDoc([]byte(e.Snippet))
+	}
+	return docs
+}
+
+func keyCovered(entries []Entry, docs []map[string]any, key string) bool {
+	for i, e := range entries {
 		for _, p := range e.Detect {
 			if p.Path == key || strings.HasPrefix(p.Path, key+".") || strings.HasPrefix(p.Path, key+"[]") {
 				return true
 			}
 		}
 		found := false
-		walkProbePath(ParseDoc([]byte(e.Snippet)), key, func(string, any) { found = true })
+		walkProbePath(docs[i], key, func(string, any) { found = true })
 		if found {
 			return true
 		}
@@ -175,8 +189,9 @@ func KeyProblems(entries []Entry, sources func() []byte) ([]string, error) {
 		src = string(sources())
 	}
 	var out []string
+	docs := snippetDocs(entries)
 	for _, k := range keys {
-		if _, allowed := NonFeatureKeys[k]; allowed || KeyCovered(entries, k) {
+		if _, allowed := NonFeatureKeys[k]; allowed || keyCovered(entries, docs, k) {
 			continue
 		}
 		if sources != nil && !strings.Contains(src, `yaml:"`+lastKeySegment(k)) {

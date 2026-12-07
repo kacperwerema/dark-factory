@@ -158,6 +158,17 @@ func TestGuidedCheckOwnerStepsAreTheOwners(t *testing.T) {
 	if strings.Join(ids, ",") != "AC2,TP1" {
 		t.Errorf("owner waiting = %v, want AC2 and the skipped Manual box TP1", ids)
 	}
+	// Each says how to hand it back: the ask, or the skip, and the re-run.
+	rerun := "then re-run issue-cli check-script " + f.issue.Slug + " --yes"
+	if got, want := r.OwnerHint("AC2"), "the ask in step S2 of guided check walk leaves AC2 to the owner; if the machine checks prove AC2, drop the ask or move it to a step of its own with an owner box (such as --box HT1), "+rerun; got != want {
+		t.Errorf("AC2 hint = %q\nwant       %q", got, want)
+	}
+	if got, want := r.OwnerHint("tp1"), "step S3 of guided check walk was skipped, which leaves tp1 to the owner; if a machine run can run it, drop the skip (or --touches-real), "+rerun; got != want {
+		t.Errorf("TP1 hint = %q\nwant       %q", got, want)
+	}
+	if got := r.OwnerHint("AC1"); got != "" {
+		t.Errorf("AC1 hint = %q: its step passed", got)
+	}
 }
 
 func TestHumanTestingAndOwnerMarkedBoxesAreTheOwners(t *testing.T) {
@@ -291,5 +302,41 @@ func TestOwnerMarkedAnywhereDefersUnderYOLO(t *testing.T) {
 		if strings.Contains(strings.Join(ticked, ","), "AC2") {
 			t.Errorf("%q: ticked %v: the owner ticks an owner box", crit, ticked)
 		}
+	}
+}
+
+// CollectOwners, the owner part alone that every box listing and tick guard
+// reads, answers each box as the full report does: a judgement step's
+// criterion, a guided check's owner step, a judgement step box, a Human
+// Testing box and an "(owner)" box, with the same judgement hint.
+func TestCollectOwnersAnswersAsCollect(t *testing.T) {
+	f := newFixture(t, "TestFoo")
+	body, _ := os.ReadFile(f.issue.FilePath)
+	more := string(body) + "\n## Test Plan\n- [ ] TP1 The owner walks the sandbox\n- [ ] TP2 The page reads like the Workshop Board (owner's look)\n- [ ] TP3 Repro steps re-run (owner)\n- [ ] TP4 Sandbox prepared\n\n## Human Testing\n- [ ] Human verification complete if required\n"
+	if err := os.WriteFile(f.issue.FilePath, []byte(more), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.issue.BodyRaw = more[strings.Index(more, "\n---\n")+5:]
+	writeRun(t, f.root, "s", "1-auto", judgementRun(f.issue.Slug, "pending")+"  - id: TP2\n    status: pass\n    judgement_step: true\n")
+	writeCheckScript(t, f.root, f.issue.Slug, "step S1 pass boxes=AC1", "step S2 eyes boxes=AC2", "step S3 skip boxes=TP1")
+
+	comments := testsComment(t0.Add(5 * time.Hour))
+	full := Collect(f.root, f.issue, comments)
+	owners := CollectOwners(f.root, f.issue, comments)
+	n := 0
+	for _, it := range tracker.ListCheckboxes(f.issue.BodyRaw) {
+		want, got := full.OwnerBoxWhy(it), owners.OwnerBoxWhy(it)
+		if want != got {
+			t.Errorf("%s %q: CollectOwners says %q, Collect %q", it.ID, it.Label(), got, want)
+		}
+		if want != "" {
+			n++
+		}
+		if a, b := full.OwnerHint(it.ID), owners.OwnerHint(it.ID); a != b {
+			t.Errorf("%s owner hint: %q, want %q", it.ID, b, a)
+		}
+	}
+	if n < 5 {
+		t.Errorf("only %d owner boxes: the fixture should hold AC2, AC4, TP1, TP2, TP3 and HT1", n)
 	}
 }

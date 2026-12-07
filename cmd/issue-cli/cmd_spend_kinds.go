@@ -263,6 +263,11 @@ func runSpendTurns(ctx *Context, w spendWindow, slug string) error {
 			t.DryRuns, float64(t.DryRuns)/n, t.FollowOnReads, float64(t.FollowOnReads)/n,
 			t.FollowOnReadOnly, pct(float64(t.FollowOnReadOnly)/float64(t.Turns)), tokens.Format(t.FollowOnReadOnlyContext),
 			t.FollowOnExplore, float64(t.FollowOnExplore)/n, tokens.Format(t.FollowOnExploreContext))
+		var runs []string
+		for _, b := range spend.RunBuckets {
+			runs = append(runs, fmt.Sprintf("%d of %s", t.FollowOnRuns[b], b))
+		}
+		fmt.Fprintf(out, "Follow-on read-only runs (one-call read-only turns in a row, by length): %s; the read nudge fires on the second, so runs of 3 or more are turns it did not stop.\n", strings.Join(runs, ", "))
 	}
 	fmt.Fprintln(out, "Causes: transition = an issue-cli transition call (refused: its result was an error); validate = make validate or reading its log; read = one Read, or one cat/head/tail/nl/sed -n of one file; red round = any other turn while a check of the issue's rounds or the session's make validate is red; edit = Edit/Write or a shell patch (heredoc, sed -i, gofmt -w); run = go/make (not validate); git = a git call; issue-cli read = an issue-cli call that only prints (show, checklist, memory, ref, …); explore = Grep/Glob or a shell search or listing (grep -r, ls, find, several files); text only = no tool call; rest = the others; dry runs = transition calls with --dry-run; follow-on reads = read turns straight after another read turn; follow-on read-only = a turn of one read-only call (Read, Grep, Glob, or a shell call of grep/ls/sed -n/cat, read-only git or issue-cli) straight after another; follow-on explore = explore, git or issue-cli read turns of one call straight after another read-only turn of one call. Only counts are kept: no command text.")
 	return nil

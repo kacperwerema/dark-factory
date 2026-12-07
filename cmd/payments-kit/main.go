@@ -22,6 +22,8 @@ import (
 	"github.com/kacperwerema/dark-factory/internal/payments"
 	_ "github.com/kacperwerema/dark-factory/internal/payments/przelewy24"
 	_ "github.com/kacperwerema/dark-factory/internal/payments/standin"
+
+	_ "time/tzdata" // consent: timezone: on a host without a zoneinfo database
 )
 
 // Version is stamped by make install (-X main.Version=…).
@@ -104,7 +106,10 @@ func check(cfg payments.Config, path string, out io.Writer) int {
 			if t.Placeholder {
 				state = "PLACEHOLDER wording, pending the lawyer's review: no live use"
 			}
-			fmt.Fprintf(out, "consent: on, texts %s (%s)\n", t.Version, state)
+			fmt.Fprintf(out, "consent: on, texts %s (%s), times in %s\n", t.Version, state, cc.Zone())
+			if miss := t.MissingKeys(); len(miss) > 0 {
+				fmt.Fprintf(out, "consent: texts lack %s: those messages use the built-in PLACEHOLDER wording until the lawyer reviews them into the pack\n", strings.Join(miss, ", "))
+			}
 		}
 	}
 	if cfg.RenewedBy() == payments.RenewalsApp {

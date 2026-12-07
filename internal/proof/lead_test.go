@@ -62,6 +62,8 @@ func TestLeadCommandAllowlist(t *testing.T) {
 			t.Errorf("%q accepted as %+v, want refused", cmd, got)
 		} else if !strings.Contains(err.Error(), "check-script "+slug) {
 			t.Errorf("%q refusal doesn't name the allowed forms: %v", cmd, err)
+		} else if !strings.Contains(err.Error(), `--value "after ship: `) {
+			t.Errorf("%q refusal doesn't name the after-ship form: %v", cmd, err)
 		}
 	}
 }

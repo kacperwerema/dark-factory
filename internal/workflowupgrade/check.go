@@ -144,12 +144,18 @@ func NextRelease(last string) string {
 	return fmt.Sprintf("v%d.%d.0", v[0], v[1]+1)
 }
 
+// EmptyReport is the report of a branch that touches nothing: every list
+// empty, not nil, so its JSON is the one a full check prints.
+func EmptyReport(lastRelease string) *CheckReport {
+	return &CheckReport{LastRelease: lastRelease, NextRelease: NextRelease(lastRelease), Entries: []CheckEntry{}, Templates: []CheckTemplate{}, BadTrailers: []BadTrailer{}, Problems: []string{}}
+}
+
 // CheckBranch asks for a version bump on every catalog entry whose sources
 // the branch changes, and a stamp bump on every bundled template it changes.
 // The catalog and templates are read from the branch head, so the check
 // sees the bumps the branch itself makes.
 func CheckBranch(b Branch, lastRelease string) (*CheckReport, error) {
-	rep := &CheckReport{LastRelease: lastRelease, NextRelease: NextRelease(lastRelease), Entries: []CheckEntry{}, Templates: []CheckTemplate{}, BadTrailers: []BadTrailer{}, Problems: []string{}}
+	rep := EmptyReport(lastRelease)
 	entries, err := RepoCatalog(Repo{Read: b.Head, Dir: b.HeadDir})
 	if err != nil {
 		return nil, err

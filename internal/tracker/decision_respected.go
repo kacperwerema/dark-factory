@@ -171,10 +171,11 @@ func BranchChanges(repoRoot string, issue *Issue) (BranchDiff, error) {
 	if repoRoot == "" {
 		return BranchDiff{}, fmt.Errorf("decisions_respected needs the project's checkout, which this program doesn't know — run the transition with issue-cli")
 	}
-	head := ""
-	if out, err := runGit(repoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/work/"+issue.Slug+"^{commit}"); err == nil {
-		head = strings.TrimSpace(out)
-	}
+	// The head and main come from the ref snapshot (gitRefs) and every git
+	// call below names commits by sha (gitCached): a transition asks three
+	// times (decisions_respected, the footprint, the work tags) and a later
+	// call on the same commits runs no git.
+	head := BranchHead(repoRoot, "work/"+issue.Slug)
 	if head == "" {
 		for i := len(stats.Transitions) - 1; i >= 0; i-- {
 			if h := stats.Transitions[i].BranchHead; hexSHARe.MatchString(h) {
@@ -187,14 +188,14 @@ func BranchChanges(repoRoot string, issue *Issue) (BranchDiff, error) {
 		return BranchDiff{Warn: fmt.Sprintf("decisions_respected: no branch work/%s and no recorded branch head: the diff audit didn't run", issue.Slug)}, nil
 	}
 	from := d.BaseSHA
-	if main, err := MainBranch(repoRoot); err == nil && main != "" && !strings.HasPrefix(main, "-") {
-		if _, err := runGit(repoRoot, "merge-base", "--is-ancestor", head, main); err != nil {
-			if mb, err := runGit(repoRoot, "merge-base", head, main); err == nil && strings.TrimSpace(mb) != "" {
+	if _, main, err := MainHead(repoRoot); err == nil && hexSHARe.MatchString(main) {
+		if _, err := gitCached(repoRoot, "merge-base", "--is-ancestor", head, main); err != nil {
+			if mb, err := gitCached(repoRoot, "merge-base", head, main); err == nil && strings.TrimSpace(mb) != "" {
 				from = strings.TrimSpace(mb)
 			}
 		}
 	}
-	out, err := runGit(repoRoot, "diff", "--name-only", "--no-renames", from+"..."+head)
+	out, err := gitCached(repoRoot, "diff", "--name-only", "--no-renames", from+"..."+head)
 	if err != nil {
 		return BranchDiff{Base: from, Head: head}, fmt.Errorf("decisions_respected: can't read the branch's changes (%s...%s): %v", gitdir.ShortSHA(from), gitdir.ShortSHA(head), err)
 	}

@@ -32,14 +32,14 @@ Change the issue with issue-cli, never its .md file (gates: issue-cli process wo
 {{ask_rule}}
 5. issue-cli transition {{slug}} --to "<next-status>" --check <id> [<id>...] moves (an owner box refuses the call; no --dry-run needed).
 
-This issue is your one task: at its last status, or a gate that waits on the human, stop. Don't run next, start, claim or move another issue, or start other agents. ` + CloseRule + ` (issue-cli close <dup> --duplicate-of "$ISSUE_VIEWER_ISSUE_SLUG")
+This issue is your one task: at its last status, or a gate that waits on the human, stop. Don't run next, start, claim or move another issue, or start other agents. ` + CloseRule + `
 Ask the user first: a backward transition, creating or deleting issues (except a child issue your lead asks for, or a failure main already has that no issue names).
 Bugs: issue-cli report-bug "..." (engine), issue-cli create (project).
 On a stop: issue-cli retrospective {{slug}} --body "Base workflow: ...\nSubsystem workflow for {{system}}: ...\nMissing system-specific instructions: ...\nTooling friction: ...", and tell the user.
 
 ## Reading code and docs
 
-` + ReadRule + `
+` + ReadRule + `{{named_files}}
 
 ## Issue metadata
   Title: {{title}}
@@ -54,14 +54,14 @@ On a stop: issue-cli retrospective {{slug}} --body "Base workflow: ...\nSubsyste
 // the most common repeat turn, spend --turns follow_on_reads).
 const ReadRule = "Read the short form first: issue-cli codemap (where each concern's code lives) and issue-cli affected \"$ISSUE_VIEWER_ISSUE_SLUG\" (what your branch touches) before opening files; issue-cli ref <page> (a docs page's outline, e.g. ref cli) and ref <page> <heading words> (one section) instead of reading a whole docs page. Each turn re-reads the whole context: read every file and run every look-up a step needs in one turn (one command over several files, or several tool calls in one message), not one per turn."
 
-// CloseRule is who may close an issue as a duplicate: one sentence, the same
-// in the worker brief, issue-cli close's help and its refusal.
 // JSONContractRule is the 1.x --json output contract. The shape guard
 // (cmd/issue-cli TestJSONShapesMatchTheirCommands) prints it when a key is gone
 // or retyped, and docs/CLI/overview.md quotes it.
 const JSONContractRule = "Within 1.x a --json output may gain keys but never loses, renames or retypes one, and carries no schema_version unless the owner asks."
 
-const CloseRule = "A worker closes only duplicates of its own issue (--duplicate-of or --fixed-by its own slug), when its lead asks."
+// CloseRule is who may close an issue as a duplicate: one sentence, the same
+// in the worker brief, issue-cli close's help and its refusal.
+const CloseRule = "A worker closes only duplicates of its own issue (--duplicate-of or --fixed-by its own slug) when its lead asks, and its own issue once main fixes it (--fixed-on-main <commit>)."
 
 // DispatchGateLines fills the How to work section's stop line (gate_rules)
 // and its step 4 (ask_rule): today's with YOLO off, the YOLO rule's with it on (D-5 of

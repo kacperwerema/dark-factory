@@ -184,8 +184,8 @@ func TestClose_Refusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"cli/dup"}, "close needs --duplicate-of <slug> or --fixed-by <slug>"},
-		{[]string{"cli/dup", "--duplicate-of", "cli/main", "--fixed-by", "cli/other"}, "not both"},
+		{[]string{"cli/dup"}, "close needs --duplicate-of <slug>, --fixed-by <slug> or --fixed-on-main <commit>"},
+		{[]string{"cli/dup", "--duplicate-of", "cli/main", "--fixed-by", "cli/other"}, "close takes one of"},
 		{[]string{"cli/dup", "--duplicate-of", "cli/dup"}, "can't be a duplicate of itself"},
 		{[]string{"cli/dup", "--duplicate-of", "cli/nope"}, "cli/nope"},
 		{[]string{"cli/shipped", "--duplicate-of", "cli/main"}, "close cli/shipped changed nothing: it is already done"},
@@ -220,5 +220,96 @@ func TestTransition_WorkerParkingAnotherIssuePointsAtClose(t *testing.T) {
 	err := runTransition(ctx, []string{"cli/dup", "--to", "parked", "--field", "parked_reason=dup"})
 	if err == nil || !strings.Contains(err.Error(), "issue-cli --project proj close cli/dup --duplicate-of <your slug>") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// closeProjectWithGit makes makeCloseProject's root a repo: a fix commit on
+// main and a commit only on a side branch. It returns both hashes.
+func closeProjectWithGit(t *testing.T) (proj *tracker.Project, onMain, onSide string) {
+	t.Helper()
+	proj = makeCloseProject(t)
+	root := proj.WorkDir
+	gitIn(t, root, "init", "-q", "-b", "main")
+	gitIn(t, root, "config", "commit.gpgsign", "false")
+	gitIn(t, root, "add", "workflow.yaml")
+	gitIn(t, root, "commit", "-q", "-m", "fix(close): the bug the brief names")
+	onMain = gitOut(t, root, "rev-parse", "HEAD")
+	gitIn(t, root, "checkout", "-q", "-b", "side")
+	gitIn(t, root, "commit", "-q", "--allow-empty", "-m", "side work")
+	onSide = gitOut(t, root, "rev-parse", "HEAD")
+	gitIn(t, root, "checkout", "-q", "main")
+	return proj, onMain, onSide
+}
+
+// A worker whose own issue is already fixed on main closes it itself with
+// the commit, instead of asking its lead.
+func TestClose_WorkerClosesItsOwnIssueFixedOnMain(t *testing.T) {
+	proj, onMain, _ := closeProjectWithGit(t)
+	t.Setenv("ISSUE_VIEWER_LEAD_SCOPE", "")
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "cli/main")
+	short := gitOut(t, proj.WorkDir, "rev-parse", "--short", onMain)
+
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runClose(ctx, []string{"cli/main", "--fixed-on-main", onMain[:10]}); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	main := loadLeadIssue(t, proj, "cli/main")
+	if main.Status != "parked" || frontmatterLine(t, main, "fixed_on_main") != short {
+		t.Fatalf("status = %q fixed_on_main = %q, want parked %s", main.Status, frontmatterLine(t, main, "fixed_on_main"), short)
+	}
+	want := "Fixed on main by " + short + " (fix(close): the bug the brief names)."
+	if !strings.Contains(main.BodyRaw, want) || !strings.Contains(main.BodyRaw, "- [ ] owner box of Main") {
+		t.Errorf("body lacks %q or changed a box:\n%s", want, main.BodyRaw)
+	}
+	if got := closeComments(t, main); !strings.Contains(got, "closed: fixed on main by "+short+" (fix(close): the bug the brief names) (was in progress) [agent-cli-main]") {
+		t.Errorf("comments = %q", got)
+	}
+	if out := stdout.String(); !strings.Contains(out, "cli/main: in progress → parked") || !strings.Contains(out, "✓ Comment on cli/main\n") {
+		t.Errorf("stdout = %q", out)
+	}
+}
+
+// --fixed-on-main refuses another worker's issue, a commit not on main and an
+// unknown commit, changing nothing; a lead closes any issue with it.
+func TestClose_FixedOnMainRefusals(t *testing.T) {
+	proj, onMain, onSide := closeProjectWithGit(t)
+	t.Setenv("ISSUE_VIEWER_LEAD_SCOPE", "")
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "cli/main")
+	snapshot := func() string {
+		var b strings.Builder
+		for _, s := range []string{"cli/dup", "cli/main", "cli/other"} {
+			data, _ := os.ReadFile(loadLeadIssue(t, proj, s).FilePath)
+			b.Write(data)
+		}
+		return b.String()
+	}
+	before := snapshot()
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"cli/other", "--fixed-on-main", onMain}, "close cli/other changed nothing: " + tracker.CloseRule},
+		{[]string{"cli/main", "--fixed-on-main", onSide}, "is not on main yet: close with it once it lands"},
+		{[]string{"cli/main", "--fixed-on-main", "deadbeefdead"}, "deadbeefdead is not a commit in"},
+		{[]string{"cli/main", "--fixed-on-main", onMain, "--fixed-by", "cli/other"}, "close takes one of --duplicate-of, --fixed-by or --fixed-on-main"},
+	}
+	for _, c := range cases {
+		ctx, _, _ := newTestContext(proj, false)
+		if err := runClose(ctx, c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: err = %v, want %q", c.args, err, c.want)
+		}
+	}
+	if snapshot() != before {
+		t.Fatal("a refused close changed an issue")
+	}
+
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "")
+	t.Setenv("ISSUE_VIEWER_LEAD_SCOPE", "project")
+	ctx, _, _ := newTestContext(proj, false)
+	if err := runClose(ctx, []string{"cli/other", "--fixed-on-main", "main"}); err != nil {
+		t.Fatalf("lead close: %v", err)
+	}
+	if other := loadLeadIssue(t, proj, "cli/other"); other.Status != "parked" {
+		t.Errorf("lead close: status = %q", other.Status)
 	}
 }

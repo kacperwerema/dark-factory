@@ -41,6 +41,9 @@ trap() {
 	local args=("$@") action s sig=() rest=() own=0
 	[ "${args[0]:-}" = -- ] && args=("${args[@]:1}")
 	if [ ${#args[@]} = 0 ] || [[ ${args[0]} == -* && ${args[0]} != - ]]; then
+		# The caller's own arguments, passed on as they came: their quoting
+		# decides when anything in them expands, not this line.
+		# shellcheck disable=SC2064
 		builtin trap "$@"
 		return
 	fi
@@ -195,7 +198,7 @@ _ck_close() {
 	skip) echo "  ${_ck_y}${_ck_b}$id skipped${_ck_0}: $note" ;;
 	eyes) echo "  ${_ck_y}${_ck_b}$id machine checks passed${_ck_0}; the rest needs your eyes" ;;
 	esac
-	_ck_cur= _ck_skipping=0
+	_ck_cur='' _ck_skipping=0
 	pause
 }
 
@@ -341,39 +344,6 @@ _ck_cond() {
 	)
 }
 
-# _ck_lint <cond> prints why <cond> can pass without checking anything, or
-# nothing: an unquoted $out or $code in a [ ] test word-splits ([ -n $out ]
-# with an empty $out is [ -n ], true), and ! is_worker is true when issue-cli
-# couldn't answer. Quoted text and [[ ]] tests are left out first; $code
-# before a comparison ([ $code = 0 ]) fails loudly when empty, so it stays.
-_ck_lint() {
-	local s=$1 pre rest inner bad=''
-	while [[ $s =~ ^(.*)\'[^\']*\'(.*)$ ]]; do s="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; done
-	while [[ $s =~ ^(.*)\"[^\"]*\"(.*)$ ]]; do s="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; done
-	while [[ $s == *'[['*']]'* ]]; do
-		pre=${s%%'[['*}
-		rest=${s#*'[['}
-		s="$pre ${rest#*']]'}"
-	done
-	if [[ $s =~ (^|[^[:alnum:]_])![[:space:]]+is_worker([^[:alnum:]_]|$) ]]; then
-		echo "write is_not_worker, not ! is_worker (true when issue-cli couldn't answer)"
-		return
-	fi
-	rest=$s
-	while [[ $rest == *'[ '*' ]'* ]]; do
-		rest=${rest#*'[ '}
-		inner=" ${rest%%' ]'*} "
-		rest=${rest#*' ]'}
-		# $code then a comparison operator is fine; any other bare use is not.
-		inner=$(sed -E 's/\$\{?code\}?[[:space:]]+(=|==|!=|-eq|-ne|-lt|-le|-gt|-ge)[[:space:]]/ /g' <<< "$inner")
-		if [[ $inner =~ \$\{?(out|code)\}?([^[:alnum:]_]|$) ]]; then
-			bad=1
-			break
-		fi
-	done
-	[ -z "$bad" ] || echo 'quote $out and $code inside [ ]: [ -n "$out" ], or use [[ ]]'
-}
-
 expect() {
 	local _ck_last=$? _ck_why
 	_ck_in_sub expect
@@ -461,7 +431,7 @@ keep() {
 		echo "  ${_ck_y}keep: can't keep $src${_ck_0}"
 		return 1
 	fi
-	kept="$dir/$(date -u +%Y%m%dT%H%M%SZ)-${2:-$(basename "$src")}"
+	kept="$dir/$(_ck_free_stamp "$dir")-${2:-$(basename "$src")}"
 	cp -- "$src" "$kept" || return 1
 	echo "  Kept $kept"
 }

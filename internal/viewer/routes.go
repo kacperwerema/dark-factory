@@ -43,6 +43,8 @@ type Server struct {
 	stats *statsCache
 	// lint keeps the Health page's Lint panel per project (lint_view.go).
 	lint *lintCache
+	// statusCache keeps status.md and status.json's model 15 s (status_cache.go).
+	statusCache *statusCache
 	// engine is the engine project's slug (where report-bug files), whose
 	// Status page shows a release candidate's soak; "" for none.
 	engine string
@@ -114,6 +116,7 @@ func NewServer(projects []tracker.Project) (*Server, error) {
 		bg:          newBackground(context.Background()),
 		stats:       newStatsCache(),
 		lint:        newLintCache(),
+		statusCache: newStatusCache(),
 		engine:      engineSlug(&tracker.ProjectsConfig{Projects: projects}),
 		owner:       newOwnerAuth(),
 		push:        newPushService(push.Dir(), "", false, ""),

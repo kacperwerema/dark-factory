@@ -149,8 +149,8 @@ func TestBuildAgentPrompt_AppendsWorktreeBlockWhenSet(t *testing.T) {
 		"your working directory, on branch work/fix-foo.",
 		"Leave the worktree in place",
 		"primary checkout (master)",
-		"refuses issue-cli dispatch, department add and lead spawn from your shell, even with --config on a sandbox",
-		"TestNewcomerWalkthrough (newcomer_test.go)",
+		"refuses issue-cli dispatch, department add and lead spawn from your shell and scripts, even on a sandbox",
+		"TestNewcomerWalkthrough in newcomer_test.go",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("expected prompt to contain %q\n%s", want, prompt)

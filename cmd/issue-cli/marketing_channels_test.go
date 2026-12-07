@@ -48,7 +48,8 @@ func TestCreateSeoPassStartsAtItsBrief(t *testing.T) {
 func seoIssueAt(t *testing.T, proj *tracker.Project, typ, status string) string {
 	t.Helper()
 	path := filepath.Join(proj.IssueDir, "SEO", "pass.md")
-	writeDeptFile(t, path, "---\ntitle: \"pass\"\nstatus: \""+status+"\"\nsystem: \"SEO\"\ntype: \""+typ+"\"\n---\n\nA pass.\n\n## Published\n- [x] Published: https://client-a.example/faq\n")
+	// A brief written under ## Brief, which brief → draft needs.
+	writeDeptFile(t, path, "---\ntitle: \"pass\"\nstatus: \""+status+"\"\nsystem: \"SEO\"\ntype: \""+typ+"\"\n---\n\nA pass.\n\n## Brief\nThe roster's client sites, their FAQ pages refreshed for the season.\n\n## Published\n- [x] Published: https://client-a.example/faq\n")
 	return path
 }
 

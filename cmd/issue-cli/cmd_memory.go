@@ -74,7 +74,7 @@ the issue under == Memories ==.
       answer:, risk: and decision: comments, its decisions and its retro,
       each with the closest memories. Writes nothing and reads no
       transcript; you turn the ones worth keeping into memory add.
-  memory consolidate [--scope S]
+  memory consolidate [--scope S] [--section S,S] [--summary]
       The consolidation pack: near-duplicates to merge (add --supersedes
       id,id), stale memories (old and unused), expired ones, and proven
       ones to propose for CLAUDE.md as an issue. Writes nothing. The

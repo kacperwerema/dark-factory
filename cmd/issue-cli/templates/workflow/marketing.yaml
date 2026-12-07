@@ -2,7 +2,7 @@
 # issue-cli release that last changed it. `issue-cli workflow upgrade` compares
 # it with the template bundled in the binary and proposes newer features.
 # Set it to `custom` if this workflow is no longer based on a template.
-template: marketing@v0.66.0
+template: marketing@v0.67.0
 
 # Feature record: catalog features this file has (<id>@<version>) and the
 # ones the human declined. Written by `issue-cli workflow scan`, read by
@@ -15,6 +15,7 @@ features:
     - keyword-research@v0.61.0
     - measure-after-publish@v0.58.0
     - page-rules@v0.65.0
+    - publish-queue@v0.67.0
     - report-type@v0.66.0
     - seo-baseline@v0.61.0
     - social-channel@v0.66.0
@@ -22,6 +23,7 @@ features:
     - types-of-work@v0.36.0
     - workflow-evals@v0.61.0
     - body-structure-gates@v0.36.0
+    - brief-gate@v0.67.0
     - checklist-gates@v0.36.0
     - comment-evidence-gates@v0.36.0
     - failure-hints@v0.36.0
@@ -132,7 +134,7 @@ statuses:
     description: "What to make, for whom, where it goes"
     prompt: |
       Read the department's brand and ICP first (departments/<department>/brand.md and icp.md, next to its role.md); the brief can't move to draft without them. Read keywords.md there too, where it exists, and name the cluster the piece targets.
-      Write the brief: what this piece is, who it is for (which ICP segment), where it will be published (site, account, list) and what counts as done.
+      Write the brief under ## Brief (issue-cli append <slug> --section Brief --body "..."): what this piece is, who it is for (which ICP segment), where it will be published (site, account, list) and what counts as done.
       Ask the owner about anything the brief can't say on its own, then move to draft.
   - name: "draft"
     description: "Making the piece"
@@ -151,6 +153,7 @@ statuses:
     prompt: |
       Publish exactly what the owner approved, where the brief says. Do not change it on the way out.
       Mark it published on the shelf with the link to what went out (`issue-cli output publish <id> --url <link>`; `issue-cli outputs --issue <slug>` lists the ids), record the link under ## Published, then move to the next status.
+      When the department paces its posts (`issue-cli department show <department>` prints a `Release:` line, and `issue-cli output publish` on a post refuses and says so), a new post doesn't go out now: `issue-cli output queue <id> --url <its link once live>` gives it the next free date and prints it. A site built from git: give the post that date (its `publishAt`, docs/patterns/site-publish-queue.md) and merge it; the site hides it until then. Ghost: add `--at <that time>` to the publish call. Record the planned date with the link under ## Published, then move on: the lead's check-in marks it published on the day (`issue-cli output release`).
   - name: "measure"
     description: "What the change did: goal values and notes"
     prompt: |
@@ -236,6 +239,13 @@ transitions:
         rule: "file_exists"
         path: "departments/{{department}}/icp.md"
         hint: "the brand foundation comes first: issue-cli create --department {{department}} --type foundation --title \"Brand foundation: <topic>\""
+      # The brief is written under ## Brief before the move, so the Brief
+      # boxes below merge into it instead of arriving as an empty ## Brief.
+      - type: "validate"
+        rule: "section_min_length"
+        section: "Brief"
+        min: 40
+        hint: "write the brief under ## Brief first (audience, channel, what counts as done): issue-cli append {{slug}} --section Brief --body \"...\""
       - type: "append_section"
         title: "Brief"
         body: |
@@ -252,6 +262,8 @@ transitions:
     actions:
       - type: "validate"
         rule: "section_checkboxes_checked: Draft"
+      - type: "validate"
+        rule: "section_checkboxes_checked: Brief"
   - from: "owner review"
     to: "draft"
     actions:
@@ -711,7 +723,7 @@ types:
       - name: "brief"
         prompt: |
           Read the department's brand and ICP first (departments/<department>/brand.md and icp.md, next to its role.md); the brief can't move to draft without them. Read keywords.md there too, where it exists, and name the cluster the piece targets.
-          Write the brief: what this piece is, who it is for (which ICP segment), where it will be published and what counts as done.
+          Write the brief under ## Brief (issue-cli append <slug> --section Brief --body "..."): what this piece is, who it is for (which ICP segment), where it will be published and what counts as done.
           Where: when the department has the `cms` connector (`issue-cli connectors` lists it), the site is `site (cms)`: say post or page, and the slug if the piece needs one. Otherwise name the site, account or list it goes to.
           Make no `cms` call: nothing goes to the site before the owner's yes.
           Ask the owner about anything the brief can't say on its own, then move to draft.
@@ -730,6 +742,7 @@ types:
           Another place the brief names (a social account, a list): use that place's connector instead; `cms` is for the site.
           No `cms` connector (`issue-cli connectors` doesn't list it), or no connector for the place: publish nothing yourself. Say in chat which approved file goes out (its path) and where, ask the owner to put it out and leave an `answer:` comment with the link, then end your turn. Once the answer is there, that link is the URL.
           Mark it published on the shelf: `issue-cli output publish <id> --url <url>`, record the link under ## Published, then move to done.
+          When the department paces its posts (`issue-cli department show <department>` prints a `Release:` line, and `issue-cli output publish` on a post refuses and says so), a new post doesn't go out now: `issue-cli output queue <id> --url <its link once live>` gives it the next free date and prints it. A site built from git: give the post that date (its `publishAt`, docs/patterns/site-publish-queue.md) and merge it; the site hides it until then. Ghost: add `--at <that time>` to the publish call. Record the planned date with the link under ## Published, then move on: the lead's check-in marks it published on the day (`issue-cli output release`).
     transitions:
       - from: "publish"
         to: "done"
@@ -748,7 +761,7 @@ types:
         prompt: |
           Read the department's brand and ICP first (departments/<department>/brand.md and icp.md); the brief can't move to draft without them. Read keywords.md there too, where it exists: a page targets a cluster marked own or contest, never one marked leave.
           Read competitors.md there too, where it exists: take the ## Queries the pass's pages target, re-run a few through web search, and say in the brief which ## Direct competitor ranks for them now and whether the project appears (against ## Baseline). A new name goes in the brief as a proposal for the owner, never into competitors.md. Where it doesn't exist, say so in the brief ("No competitors.md yet: issue-cli create --department <department> --type competitor-scan --system SEO --title \"Competitor scan: <topic>\"") and go on: it gates nothing.
-          Write the pass's brief: which sites and pages it covers (the department's role file has the roster), why each one (changed, lost traffic, out of date, due a post) and what counts as done.
+          Write the pass's brief under ## Brief (issue-cli append <slug> --section Brief --body "..."): which sites and pages it covers (the department's role file has the roster), why each one (changed, lost traffic, out of date, due a post) and what counts as done.
           Ask the owner about anything the roster can't tell you, then move to draft.
           A site too big for one pass gets its own issue: `issue-cli create --department <department> --type seo-pass --system SEO --title "<site>: SEO pass"`.
       - name: "draft"
@@ -767,6 +780,7 @@ types:
           An error (exit 1, nothing on stdout): post Ghost's message as a `question:` comment and say it in chat, then end your turn; never retry with a changed file.
           No `cms` connector (`issue-cli connectors` doesn't list it), or a site it doesn't serve: publish nothing yourself. Say in chat which approved files go out (their paths) and where, ask the owner to put them out and leave an `answer:` comment with each link, then end your turn. Once the answer is there, those links are the URLs.
           One `issue-cli output publish <id> --url <url>` per output, every link under ## Published, then move to measure.
+          A new post on a department that paces its posts (`issue-cli department show <department>` prints a `Release:` line): `issue-cli output queue <id> --url <its link once live>` instead of publish, with the date it prints in the post (`publishAt` on a site built from git, `--at <that time>` for Ghost); the lead's check-in marks it published on the day. A refreshed page goes out at once.
       - name: "measure"
         prompt: |
           Record the pass's numbers: `issue-cli goal set <department>/pages <pages refreshed>` and `<department>/posts` once posts are out (`issue-cli goals <department>` lists the goals).

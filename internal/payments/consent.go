@@ -39,6 +39,10 @@ type ConsentConfig struct {
 	Lang string `yaml:"lang"`
 	// WithdrawalDays is the withdrawal period; 14 by default, never less.
 	WithdrawalDays int `yaml:"withdrawal_days"`
+	// Timezone is where the buyer's times are shown (an IANA name such as
+	// Europe/Warsaw); empty means by lang: Europe/Warsaw for pl, else UTC.
+	// Records stay in UTC.
+	Timezone string `yaml:"timezone"`
 }
 
 // ConsentTexts is a text pack: every label, page line and message the flow
@@ -64,8 +68,20 @@ var TextKeys = []string{
 	"field_name", "field_email", "field_contract",
 }
 
+// OptionalTextKeys are keys added after packs were first reviewed: a pack
+// without them still loads, and the message they build takes the built-in
+// wording for that language, marked placeholder (MissingKeys names them).
+var OptionalTextKeys = []string{"refund_receipt_subject", "refund_receipt_body"}
+
+// langZones is the time zone a language's buyers get when consent:
+// timezone: is empty.
+var langZones = map[string]string{"pl": "Europe/Warsaw"}
+
 //go:embed consent_texts.yaml
 var builtinTexts []byte
+
+// BuiltinTextsYAML is the built-in pack as a file, for a project to copy.
+func BuiltinTextsYAML() []byte { return slices.Clone(builtinTexts) }
 
 // BuiltinTexts is the kit's own pack: placeholder wording, pending the
 // owner's lawyer's review.
@@ -101,12 +117,25 @@ func ParseConsentTexts(data []byte) (ConsentTexts, error) {
 			}
 		}
 		for k := range t.Langs[l] {
-			if !slices.Contains(TextKeys, k) {
+			if !slices.Contains(TextKeys, k) && !slices.Contains(OptionalTextKeys, k) {
 				return t, fmt.Errorf("langs.%s.%s: unknown key", l, k)
 			}
 		}
 	}
 	return t, nil
+}
+
+// MissingKeys lists the optional keys the pack lacks, as <lang>.<key>.
+func (t ConsentTexts) MissingKeys() []string {
+	var out []string
+	for _, l := range sortedLangs(t.Langs) {
+		for _, k := range OptionalTextKeys {
+			if strings.TrimSpace(t.Langs[l][k]) == "" {
+				out = append(out, l+"."+k)
+			}
+		}
+	}
+	return out
 }
 
 func sortedLangs(m map[string]map[string]string) []string {
@@ -169,7 +198,7 @@ type ConsentRecord struct {
 // Message is a mail the app sends the buyer: the kit builds it, the app's
 // mailer sends it.
 type Message struct {
-	Kind    string `json:"kind"` // order_confirmation | withdrawal_receipt | cancellation_receipt
+	Kind    string `json:"kind"` // order_confirmation | withdrawal_receipt | cancellation_receipt | refund_receipt
 	To      string `json:"to,omitempty"`
 	Subject string `json:"subject"`
 	Text    string `json:"text"`
@@ -209,6 +238,8 @@ type ConsentFlow struct {
 	// PublicURL is where buyers reach the kit's pages.
 	PublicURL string
 
+	loc *time.Location // where times are shown; UTC when nil
+
 	mu sync.Mutex
 }
 
@@ -222,7 +253,34 @@ func NewConsentFlow(cc ConsentConfig, dir, stateDir, publicURL string, key []byt
 	if _, ok := t.Langs[cc.Lang]; !ok {
 		return nil, fmt.Errorf("consent.lang: %q is not in the texts' langs (%s)", cc.Lang, strings.Join(sortedLangs(t.Langs), ", "))
 	}
-	return &ConsentFlow{Texts: t, Lang: cc.Lang, Days: cc.WithdrawalDays, Required: cc.Required, Dir: stateDir, Key: key, PublicURL: strings.TrimRight(publicURL, "/")}, nil
+	loc, err := cc.location()
+	if err != nil {
+		return nil, err
+	}
+	return &ConsentFlow{Texts: t, Lang: cc.Lang, Days: cc.WithdrawalDays, Required: cc.Required, Dir: stateDir, Key: key, PublicURL: strings.TrimRight(publicURL, "/"), loc: loc}, nil
+}
+
+// Zone is the time zone buyers see times in: timezone:, or the default
+// lang's (Europe/Warsaw for pl), or UTC.
+func (cc ConsentConfig) Zone() string {
+	if cc.Timezone != "" {
+		return cc.Timezone
+	}
+	cc.defaults()
+	if z := langZones[cc.Lang]; z != "" {
+		return z
+	}
+	return "UTC"
+}
+
+// location is Zone, loaded.
+func (cc ConsentConfig) location() (*time.Location, error) {
+	name := cc.Zone()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, fmt.Errorf("consent.timezone: %q is not a time zone (an IANA name such as Europe/Warsaw): %v", name, err)
+	}
+	return loc, nil
 }
 
 func (cc *ConsentConfig) defaults() {
@@ -241,6 +299,9 @@ func (cc ConsentConfig) problems(dir string, live bool) []Problem {
 	cc.defaults()
 	if cc.WithdrawalDays < 14 {
 		add("consent.withdrawal_days", "wants 14 or more (the EU minimum), got %d", cc.WithdrawalDays)
+	}
+	if _, err := cc.location(); err != nil {
+		add("consent.timezone", "%s", strings.TrimPrefix(err.Error(), "consent.timezone: "))
 	}
 	t, err := cc.LoadTexts(dir)
 	if err != nil {
@@ -401,17 +462,30 @@ func formatMoney(m Money) string {
 	return fmt.Sprintf("%d.%02d %s", m.Amount/100, m.Amount%100, m.Currency)
 }
 
-func day(t *time.Time) string {
+func (f *ConsentFlow) zone() *time.Location {
+	if f.loc == nil {
+		return time.UTC
+	}
+	return f.loc
+}
+
+// day is t's day where the buyer is.
+func (f *ConsentFlow) day(t *time.Time) string {
 	if t == nil {
 		return ""
 	}
-	return t.UTC().Format("2006-01-02")
+	return t.In(f.zone()).Format("2006-01-02")
+}
+
+// stamp is a time as the buyer reads it, with its zone: "2026-12-05 14:54 CET".
+func (f *ConsentFlow) stamp(t time.Time) string {
+	return t.In(f.zone()).Format("2006-01-02 15:04 MST")
 }
 
 func (f *ConsentFlow) vals(rec ConsentRecord) map[string]string {
 	v := map[string]string{
-		"reference": rec.Reference, "amount": formatMoney(rec.Amount), "date": day(rec.PaidAt),
-		"deadline": day(rec.Deadline), "days": fmt.Sprint(f.Days), "withdraw_url": f.WithdrawURL(rec.PaymentID),
+		"reference": rec.Reference, "amount": formatMoney(rec.Amount), "date": f.day(rec.PaidAt),
+		"deadline": f.day(rec.Deadline), "days": fmt.Sprint(f.Days), "withdraw_url": f.WithdrawURL(rec.PaymentID),
 		"email": rec.Email,
 	}
 	if rec.SubscriptionID != "" {
@@ -440,15 +514,36 @@ func (f *ConsentFlow) Confirmation(rec ConsentRecord) *Message {
 func (f *ConsentFlow) withdrawalReceipt(rec ConsentRecord, w Withdrawal) *Message {
 	s := f.Texts.Langs[f.lang(rec.Lang)]
 	v := f.vals(rec)
-	v["name"], v["email"], v["requested_at"] = w.Name, w.Email, w.RequestedAt.UTC().Format("2006-01-02 15:04 MST")
+	v["name"], v["email"], v["requested_at"] = w.Name, w.Email, f.stamp(w.RequestedAt)
 	return &Message{Kind: "withdrawal_receipt", To: w.Email, Subject: fill(s["withdraw_receipt_subject"], v), Text: fill(s["withdraw_receipt_body"], v), Lang: f.lang(rec.Lang), Placeholder: f.Texts.Placeholder}
 }
 
 func (f *ConsentFlow) cancelReceipt(rec ConsentRecord, at time.Time) *Message {
 	s := f.Texts.Langs[f.lang(rec.Lang)]
 	v := f.vals(rec)
-	v["requested_at"] = at.UTC().Format("2006-01-02 15:04 MST")
+	v["requested_at"] = f.stamp(at)
 	return &Message{Kind: "cancellation_receipt", To: rec.Email, Subject: fill(s["cancel_receipt_subject"], v), Text: fill(s["cancel_receipt_body"], v), Lang: f.lang(rec.Lang), Placeholder: f.Texts.Placeholder}
+}
+
+// refundReceipt tells the buyer a refund was made and that the money goes
+// back the way they paid. A pack without the refund keys (OptionalTextKeys)
+// gets the built-in wording for the language, marked placeholder.
+func (f *ConsentFlow) refundReceipt(rec ConsentRecord, ref Refund, at time.Time) *Message {
+	lang := f.lang(rec.Lang)
+	s := f.Texts.Langs[lang]
+	placeholder := f.Texts.Placeholder
+	subject, body := s["refund_receipt_subject"], s["refund_receipt_body"]
+	if strings.TrimSpace(subject) == "" || strings.TrimSpace(body) == "" {
+		b := BuiltinTexts().Langs
+		bl := lang
+		if _, ok := b[bl]; !ok {
+			bl = "en"
+		}
+		subject, body, placeholder = b[bl]["refund_receipt_subject"], b[bl]["refund_receipt_body"], true
+	}
+	v := f.vals(rec)
+	v["refund_amount"], v["refunded_at"] = formatMoney(ref.Amount), f.stamp(at)
+	return &Message{Kind: "refund_receipt", To: rec.Email, Subject: fill(subject, v), Text: fill(body, v), Lang: lang, Placeholder: placeholder}
 }
 
 // keepMessage writes a copy of each message the kit hands the app.

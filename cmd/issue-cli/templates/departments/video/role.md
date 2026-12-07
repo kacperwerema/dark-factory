@@ -68,6 +68,10 @@ Voice
   scene, no jump between scenes. Regenerate a scene that is off, or record
   neighbouring scenes in one take; never time-stretch the voice by more
   than 10%. reel qa: `voice-pace`.
+- Where the owner wants every reel to speak, `"narration_required": true`
+  in `reels/qa.json`, locked there with `"lock"`: a reel with no narrated
+  scene or no speech fails. reel qa: `voice`. A storyboard's `qa:` never
+  loosens a locked bound (the template locks `lufs`): fix the sound.
 
 Shots
 - No shot twice, a hook shot coming back later included. reel qa:

@@ -66,13 +66,20 @@ func LeadAllowed(slug string) string {
 	return fmt.Sprintf("issue-cli check-script %s [--yes] [--cli <path in the worktree>], or issue-cli prove %s --run, after optional NAME=value words", slug, slug)
 }
 
+// AfterShipHint names the proof form for a check only the lead can make
+// once the change has shipped, for refusals a worker meets when it looks
+// for one.
+func AfterShipHint(slug string) string {
+	return fmt.Sprintf("A check only the lead can make after ship (a release pick, a check after a real clean): issue-cli prove %s <AC-id> --value \"after ship: <what the lead checks>\" (the box ticks on the lead's comment \"tests: after ship: <AC-id> pass\"; no --na)", slug)
+}
+
 // ParseLeadCommand splits a lead link's command into env and issue-cli
 // arguments, refusing anything outside the allowed forms or naming another
 // issue than slug. Quotes ('…' and "…") group words; shell syntax is
 // refused, never interpreted.
 func ParseLeadCommand(slug, cmd string) (LeadCommand, error) {
 	refuse := func(why string) (LeadCommand, error) {
-		return LeadCommand{}, fmt.Errorf("lead command %q refused: %s. A lead link takes %s", cmd, why, LeadAllowed(slug))
+		return LeadCommand{}, fmt.Errorf("lead command %q refused: %s. A lead link takes %s.\n%s", cmd, why, LeadAllowed(slug), AfterShipHint(slug))
 	}
 	words, err := splitWords(cmd)
 	if err != nil {

@@ -51,7 +51,9 @@ type WbShelfRow struct {
 	Issue, IssueURL   string
 	Job, By, When     string
 	State             string
-	Review            bool
+	// Planned is a queued output's planned release, as shown.
+	Planned string
+	Review  bool
 	// Raw is the sandboxed file when Link is the reader; Version the newest
 	// version (shown from 2); Open the comments not resolved.
 	Raw           string
@@ -65,6 +67,10 @@ type WbShelfRow struct {
 type WbShelfLink struct {
 	ToReview, Week int
 	URL            string
+	// Queued is how many wait in the publishing queue, Next the soonest's
+	// day ("Tue 8 Dec"), QueueURL the shelf's Queued tab.
+	Queued         int
+	Next, QueueURL string
 }
 
 // WbHQShelf is the shelf in HQ: in review across departments, the newest.
@@ -111,6 +117,9 @@ func shelfRow(p *tracker.Project, prefix string, o *outputs.Output, colors map[s
 		ID: o.ID, Short: o.ID[strings.LastIndex(o.ID, "-")+1:], Icon: o.Icon(), Kind: o.Kind, Title: o.Title,
 		Missing: o.Missing, Dept: o.Name, Color: colors[o.Department], Job: o.Job, By: o.By,
 		When: o.Added.Local().Format("2006-01-02 15:04"), State: o.State, Review: o.State == outputs.StateReview,
+	}
+	if o.State == outputs.StateQueued {
+		row.Planned = o.Planned.Local().Format("Mon 2 Jan 15:04")
 	}
 	if row.Color == "" {
 		row.Color = "#8A93A6"
@@ -173,7 +182,11 @@ func (s *Server) buildShelf(p *tracker.Project, prefix, dept, state string, now 
 	for _, st := range outputs.States {
 		d.States = append(d.States, WbShelfTab{Label: st, URL: shelfURL(prefix, dept, st), Count: len(outputs.Select(inDept, outputs.Filter{State: st})), Current: state == st})
 	}
-	for _, o := range outputs.Select(inDept, outputs.Filter{State: state}) {
+	rows := outputs.Select(inDept, outputs.Filter{State: state})
+	if state == outputs.StateQueued {
+		rows = outputs.Queued(rows, "") // soonest first: the plan
+	}
+	for _, o := range rows {
 		d.Rows = append(d.Rows, shelfRow(p, prefix, o, colors, talk))
 	}
 	return d
@@ -241,7 +254,9 @@ func (s *Server) handleShelfFile(w http.ResponseWriter, r *http.Request, proj *t
 }
 
 // companyShelf is the shelf on the company page: each department's link
-// (by key) and HQ's block; both empty without outputs.
+// (by key) and HQ's block; both empty without outputs. The waits and HQ's
+// ToReview and the links' ToReview are what waits on the owner: a
+// department with output_approval: lead counts none.
 func companyShelf(p *tracker.Project, prefix string, now time.Time) (map[string]*WbShelfLink, *WbHQShelf, []WbShelfWait) {
 	all, _ := outputs.Load(p)
 	if len(all) == 0 {
@@ -258,7 +273,17 @@ func companyShelf(p *tracker.Project, prefix string, now time.Time) (map[string]
 		if c.Total == 0 {
 			continue
 		}
+		// output_approval: lead: the lead reviews these, they don't wait
+		// on the owner: the room, HQ's count and Needs you leave them out
+		// (the shelf page's In review tab still lists them).
+		if outputs.LeadApproves(p, key) {
+			c.ToReview = 0
+		}
 		links[key] = &WbShelfLink{ToReview: c.ToReview, Week: c.Week, URL: shelfURL(prefix, key, "")}
+		if q := outputs.Queued(all, key); len(q) > 0 {
+			links[key].Queued, links[key].Next = len(q), q[0].Planned.Local().Format("Mon 2 Jan")
+			links[key].QueueURL = shelfURL(prefix, key, outputs.StateQueued)
+		}
 		hq.ToReview += c.ToReview
 		if c.ToReview > 0 {
 			waits = append(waits, WbShelfWait{Name: outputs.DepartmentName(p, key), Color: colors[key], Count: c.ToReview, URL: shelfURL(prefix, key, outputs.StateReview)})

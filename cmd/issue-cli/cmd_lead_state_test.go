@@ -141,7 +141,7 @@ func TestLeadRotateWritesNoteDigestAndStartsFinisher(t *testing.T) {
 	agentrun.HasSession = func(target string) bool { return target == agentrun.Target(proj, lead) }
 	var started []string
 	orig := leadRotateStartFinisher
-	leadRotateStartFinisher = func(_ *tracker.Project, l string) error { started = append(started, l); return nil }
+	leadRotateStartFinisher = func(_ *tracker.Project, l, _ string) error { started = append(started, l); return nil }
 	t.Cleanup(func() { leadRotateStartFinisher = orig })
 	origAlive := pidAlive
 	pidAlive = func(int) bool { return true }
@@ -219,7 +219,7 @@ func TestLeadRotateFinishWaitsThenRestarts(t *testing.T) {
 		live = false
 		return nil
 	}
-	leadRotateSpawn = func(_ *Context, args []string) error { order = append(order, "spawn"); return nil }
+	leadRotateSpawn = func(_ *Context, _ string) error { order = append(order, "spawn"); return nil }
 	t.Cleanup(func() {
 		leadRotateBusy, leadRotateSleep, leadRotateSpawn, closeLeadSession = origBusy, origSleep, origSpawn, origKill
 	})

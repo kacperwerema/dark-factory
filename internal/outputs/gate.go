@@ -75,7 +75,7 @@ func ApprovedError(list []*Output, slug, kind string) error {
 		switch o.State {
 		case StateReview:
 			inReview = append(inReview, fmt.Sprintf("%s v%d", o.ID, o.Version()))
-		case StateApproved, StatePublished:
+		case StateApproved, StateQueued, StatePublished:
 			approved = true
 		}
 	}

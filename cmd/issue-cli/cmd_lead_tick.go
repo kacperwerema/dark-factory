@@ -385,6 +385,7 @@ func leadTickOnce(ctx *Context, watch bool) (tickCount, error) {
 	leadTickAttention(ctx, t, issues)
 	leadTickReports(ctx, t, issues)
 	leadTickQuestions(ctx, t, issues)
+	leadTickRelease(ctx, t)
 	leadTickStart(ctx, t, issues)
 	if fresh, err := tracker.LoadIssues(proj.IssueDir); err == nil {
 		issues = fresh
@@ -833,13 +834,18 @@ func leadTickCI(ctx *Context, t *leadTicker) {
 }
 
 // leadTickAttention says what queue next prints before its verdict, once
-// each: criteria only the lead can prove, stalled agents, idle workers
+// each: criteria only the lead can prove (before landing, and after ship), stalled agents, idle workers
 // (re-sent their briefing once per spell: held, not news), takeovers.
 func leadTickAttention(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 	proj := ctx.Project
 	for _, lw := range leadWaits(proj, whoAmI(proj, issues), issues) {
 		t.say("wait:"+lw.Slug+":"+lw.ID, fmt.Sprintf("⚠ waits on you: %s %s: %s → %s", lw.Slug, lw.ID, lw.Command,
 			tracker.InjectProject(proj, "issue-cli prove "+lw.Slug+" --lead-run")))
+	}
+	for _, aw := range afterShipWaits(proj, whoAmI(proj, issues), issues) {
+		t.say("after-ship:"+aw.Slug+":"+aw.ID, fmt.Sprintf("⚠ after ship: %s %s: %s → %s, then %s", aw.Slug, aw.ID, aw.Command,
+			tracker.InjectProject(proj, fmt.Sprintf("issue-cli comment %s --text \"tests: after ship: %s pass|fail: <what you saw>\"", aw.Slug, aw.ID)),
+			tracker.InjectProject(proj, "issue-cli prove "+aw.Slug)))
 	}
 	for _, s := range scanStalls(proj, projectRoot(proj), t.now) {
 		t.say("stall:"+s.Session+":"+tickKey(s.Words()), fmt.Sprintf("⚠ %s %s: %s", s.Session, s.Words(), s.Ask()))

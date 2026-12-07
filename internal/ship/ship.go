@@ -307,12 +307,16 @@ func (r *runner) fastForward(head string) error {
 // else why not. It waits while a deploy holds that checkout's .ci/lock, then
 // looks again at the branch it has checked out: the preflight looked before
 // the check, and a deploy run meanwhile can leave it on a detached HEAD, where
-// merge --ff-only would move the working tree and leave main where it was.
+// merge --ff-only would move the working tree and leave main where it was. A
+// detached HEAD at main's tip is checked out as main, which moves no file.
 func (r *runner) readyToFastForward() string {
 	if reason := r.waitForDeploy(); reason != "" {
 		return reason
 	}
-	return r.mainCheckedOut()
+	if reason := r.mainCheckedOut(); reason != "" {
+		return reason
+	}
+	return r.reattachMain()
 }
 
 // waitForDeploy waits while .ci/lock in the main checkout holds a live pid
@@ -343,15 +347,49 @@ func (r *runner) waitForDeploy() string {
 	}
 }
 
-// mainCheckedOut is "" when the main checkout is on o.Main, else why not.
+// mainCheckedOut is "" when the main checkout is on o.Main, or on a detached
+// HEAD at o.Main's tip (a deploy of main's own SHA leaves that: the same
+// tree, re-attached by reattachMain before the fast-forward), else why not.
+// It changes nothing.
 func (r *runner) mainCheckedOut() string {
 	o := r.o
-	if b, _ := r.git(o.MainDir, "symbolic-ref", "--quiet", "--short", "HEAD"); b != o.Main {
-		if b == "" {
-			b = "a detached HEAD"
-		}
-		return fmt.Sprintf("the main checkout %s has %s checked out, not %s: stop and ask the lead which branch this issue ships into", o.MainDir, b, o.Main)
+	b, _ := r.git(o.MainDir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if b == o.Main {
+		return ""
 	}
+	if b == "" {
+		if r.mainDetachedAtTip() {
+			return ""
+		}
+		b = "a detached HEAD at " + gitdir.ShortSHA(r.revIn(o.MainDir, "HEAD"))
+	}
+	return fmt.Sprintf("the main checkout %s has %s checked out, not %s: stop and ask the lead which branch this issue ships into", o.MainDir, b, o.Main)
+}
+
+// mainDetachedAtTip reports whether the main checkout is on a detached HEAD
+// at o.Main's tip.
+func (r *runner) mainDetachedAtTip() bool {
+	o := r.o
+	if b, _ := r.git(o.MainDir, "symbolic-ref", "--quiet", "--short", "HEAD"); b != "" {
+		return false
+	}
+	at := r.revIn(o.MainDir, "HEAD")
+	return at != "" && at == r.rev("refs/heads/"+o.Main)
+}
+
+// reattachMain checks o.Main out in the main checkout when mainCheckedOut let
+// a detached HEAD at its tip through, so the fast-forward moves main; "" when
+// the checkout is on o.Main now, else why not.
+func (r *runner) reattachMain() string {
+	o := r.o
+	if !r.mainDetachedAtTip() {
+		return ""
+	}
+	at := r.revIn(o.MainDir, "HEAD")
+	if _, err := r.git(o.MainDir, "checkout", "-q", o.Main); err != nil {
+		return fmt.Sprintf("the main checkout %s is on a detached HEAD at %s's tip and git checkout %s failed: %s", o.MainDir, o.Main, o.Main, firstLine(err.Error()))
+	}
+	r.say("the main checkout %s was on a detached HEAD at %s's tip (%s, a deploy of that commit leaves one): checked out %s there, no file changed", o.MainDir, o.Main, gitdir.ShortSHA(at), o.Main)
 	return ""
 }
 
@@ -381,7 +419,10 @@ func Plan(o Options) []string {
 	} else {
 		lines = append(lines, "check: "+strings.Join(o.Check, " && "))
 	}
-	lines = append(lines, fmt.Sprintf("before the fast-forward: wait up to %s while a deploy holds %s, then refuse unless %s has %s checked out", deployWait, ci.LockPath(o.MainDir), o.MainDir, o.Main))
+	if r.mainDetachedAtTip() {
+		lines = append(lines, fmt.Sprintf("the main checkout %s is on a detached HEAD at %s's tip: checked out as %s before the fast-forward (no file changes)", o.MainDir, o.Main, o.Main))
+	}
+	lines = append(lines, fmt.Sprintf("before the fast-forward: wait up to %s while a deploy holds %s, then refuse unless %s has %s checked out (a detached HEAD at its tip is checked out as %s)", deployWait, ci.LockPath(o.MainDir), o.MainDir, o.Main, o.Main))
 	lines = append(lines, fmt.Sprintf("fast-forward: git -C %s merge --ff-only %s", o.MainDir, o.Branch))
 	re := o.Recheck
 	if re == nil {
@@ -507,7 +548,7 @@ cmds:
 }
 
 // runOne runs one command, writing its output to logf and echoing the
-// `validate: ` lines; verdict is "PASS", "FAIL" or "" (no verdict line).
+// `validate: ` lines but the verdict; verdict is "PASS", "FAIL" or "" (no verdict line).
 func (r *runner) runOne(command string, logf *os.File) (verdict, steps string, code int) {
 	if r.o.Prepare != nil {
 		skip, note, err := r.o.Prepare(r.o.Worktree, command)
@@ -551,6 +592,9 @@ func (r *runner) runOne(command string, logf *os.File) (verdict, steps string, c
 				if strings.HasPrefix(m[1], "FAIL") {
 					verdict, steps = "FAIL", m[2]
 				}
+				// Not echoed: ship's own last line is its one verdict, so a
+				// watcher waiting on PASS or FAIL can't stop at a round's.
+				continue
 			}
 			if progressLine.MatchString(line) {
 				fmt.Fprintln(r.out, "  "+line)
@@ -722,6 +766,13 @@ func (r *runner) head() string { return r.rev("HEAD") }
 
 func (r *runner) rev(ref string) string {
 	s, _ := r.git(r.o.Worktree, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	return s
+}
+
+// revIn is ref's commit as dir's git reads it ("" when it has none): HEAD
+// is per checkout.
+func (r *runner) revIn(dir, ref string) string {
+	s, _ := r.git(dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	return s
 }
 

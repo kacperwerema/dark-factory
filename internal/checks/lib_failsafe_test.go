@@ -265,14 +265,17 @@ func TestLibStepOptionMissingItsValueExits2(t *testing.T) {
 
 // F13: an unquoted $out or $code in a [ ] test word-splits ([ -n $out ] with
 // an empty $out is [ -n ], true); expect fails such a condition and names
-// the fix. [[ ]], quoted uses and $code before a comparison stay allowed.
+// the fix. [[ ]], quoted uses and $code before a comparison stay allowed,
+// and so does $out quoted inside a quoted $( ): [ "$(grep -c x <<< "$out")" = 1 ]
+// (another project's sweep, cli/check-script-lint-rejects).
 func TestLibExpectRefusesUnquotedOutInATest(t *testing.T) {
 	for name, cond := range map[string]string{
-		"F13":       `[ -n $out ]`,
-		"braced":    `[ -z ${out} ] || true`,
-		"code -n":   `[ -n $code ]`,
-		"lone code": `[ $code ]`,
-		"after and": `[[ $out == x ]] || [ "$out" = y ] || [ $out = z ]`,
+		"F13":                  `[ -n $out ]`,
+		"braced":               `[ -z ${out} ] || true`,
+		"code -n":              `[ -n $code ]`,
+		"lone code":            `[ $code ]`,
+		"after and":            `[[ $out == x ]] || [ "$out" = y ] || [ $out = z ]`,
+		"after a nested quote": `[ "$(echo "$out")" = x ] || [ $out = z ]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := runMachine(t, "step A t\nrun printf ''\nexpect '"+cond+"' x\nsummary\n")
@@ -288,6 +291,8 @@ step A t
 run printf 'a b'
 expect '[ $code = 0 ] && [ $code -eq 0 ] && [ "$out" = "a b" ] && [ -n "${out}" ] && [[ -n $out ]]' x
 expect '[[ $out == "a b" ]] && [ "$(echo $out)" = "a b" ]' y
+expect '[ "$(grep -c b <<< "$out")" = 1 ]' here-string
+expect '[ "$(printf %s "$out" | wc -w | tr -d " ")" = 2 ] && [ "$(echo "$(echo "$out")")" = "a b" ]' nested
 summary
 `)
 		if r.code != 0 {

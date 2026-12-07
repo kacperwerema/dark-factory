@@ -7,7 +7,9 @@
 #
 # Placeholders a text may use: {reference} {amount} {date} {deadline} {days}
 # {waiver_part} (confirmation_body only: confirmation_waived or _kept),
-# {withdraw_url} {cancel_url} {requested_at} {name} {email}.
+# {withdraw_url} {cancel_url} {requested_at} {name} {email}, and in the
+# refund receipt {refund_amount} {refunded_at}. Times are in consent:
+# timezone: (Europe/Warsaw for pl by default).
 version: placeholder-2026-11-21
 placeholder: true
 reviewed_by: ""
@@ -37,6 +39,8 @@ langs:
     cancel_done: "Subskrypcja {reference} została anulowana dnia {requested_at}."
     cancel_receipt_subject: "Potwierdzenie anulowania subskrypcji {reference}"
     cancel_receipt_body: "Potwierdzamy anulowanie subskrypcji {reference} dnia {requested_at}. Kolejne płatności nie zostaną pobrane."
+    refund_receipt_subject: "Potwierdzenie zwrotu płatności {reference}"
+    refund_receipt_body: "Dzień dobry,\n\npotwierdzamy zwrot {refund_amount} za zamówienie {reference} (z dnia {date}, {amount}), zlecony {refunded_at}. Pieniądze wrócą tą samą metodą, którą Pan/Pani zapłacił(a) (na kartę, konto lub BLIK), zwykle w ciągu kilku dni roboczych."
     field_name: "Imię i nazwisko"
     field_email: "Adres e-mail"
     field_contract: "Umowa (numer zamówienia)"
@@ -64,6 +68,8 @@ langs:
     cancel_done: "Subscription {reference} was cancelled on {requested_at}."
     cancel_receipt_subject: "Your subscription {reference} is cancelled"
     cancel_receipt_body: "We confirm that subscription {reference} was cancelled on {requested_at}. No further payments will be taken."
+    refund_receipt_subject: "Refund of your payment {reference}"
+    refund_receipt_body: "Hello,\n\nwe confirm a refund of {refund_amount} for order {reference} (of {date}, {amount}), made on {refunded_at}. The money goes back the way you paid (to your card, account or BLIK), usually within a few business days."
     field_name: "Full name"
     field_email: "Email address"
     field_contract: "Contract (order number)"

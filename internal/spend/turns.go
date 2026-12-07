@@ -105,6 +105,26 @@ type IssueTurns struct {
 	// turns one message of parallel calls or one command would have saved.
 	FollowOnReadOnly        int   `json:"follow_on_read_only"`
 	FollowOnReadOnlyContext int64 `json:"follow_on_read_only_context_tokens"`
+	// FollowOnRuns is how long the chains of those turns ran: each
+	// maximal run of one-call read-only turns in a row in a session, two
+	// or more long, counted by its length (RunBuckets: "2", "3", "4",
+	// "5+"). A run of 2 is one follow-on turn; the read nudge fires on it,
+	// so runs of 3 and more are the turns it did not stop.
+	FollowOnRuns map[string]int `json:"follow_on_runs"`
+}
+
+// RunBuckets are FollowOnRuns' keys, shortest run first.
+var RunBuckets = []string{"2", "3", "4", "5+"}
+
+// runBucket is the FollowOnRuns key of a run n turns long, "" under 2.
+func runBucket(n int) string {
+	switch {
+	case n < 2:
+		return ""
+	case n >= 5:
+		return "5+"
+	}
+	return strconv.Itoa(n)
 }
 
 // TurnsReport is spend --turns.
@@ -121,7 +141,7 @@ func LoadTurns(p *tracker.Project, issues []*tracker.Issue, slug string, since, 
 	if opt.ProjectsDir == "" {
 		opt.ProjectsDir = DefaultProjectsDir()
 	}
-	rep := &TurnsReport{Since: since, Until: until, Project: p.Slug, Total: IssueTurns{Slug: "all", By: map[string]CauseCount{}}}
+	rep := &TurnsReport{Since: since, Until: until, Project: p.Slug, Total: IssueTurns{Slug: "all", By: map[string]CauseCount{}, FollowOnRuns: map[string]int{}}}
 	pk := newProjKinds(p, issues)
 	// The project folder's sessions named for an issue's worker are its too.
 	named := map[string][]string{}
@@ -179,6 +199,9 @@ func LoadTurns(p *tracker.Project, issues []*tracker.Issue, slug string, since, 
 		rep.Total.FollowOnExploreContext += it.FollowOnExploreContext
 		rep.Total.FollowOnReadOnly += it.FollowOnReadOnly
 		rep.Total.FollowOnReadOnlyContext += it.FollowOnReadOnlyContext
+		for b, n := range it.FollowOnRuns {
+			rep.Total.FollowOnRuns[b] += n
+		}
 		for c, n := range it.By {
 			t := rep.Total.By[c]
 			t.Turns += n.Turns
@@ -255,7 +278,7 @@ func inRed(ws []window, t time.Time) bool {
 }
 
 func issueTurns(is *tracker.Issue, files []string, since, until time.Time) IssueTurns {
-	it := IssueTurns{Slug: is.Slug, Type: is.Type, By: map[string]CauseCount{}}
+	it := IssueTurns{Slug: is.Slug, Type: is.Type, By: map[string]CauseCount{}, FollowOnRuns: map[string]int{}}
 	var ws []window
 	if st, err := tracker.LoadStats(is.FilePath); err == nil {
 		ws, _ = redWindows(st.Rounds)
@@ -284,6 +307,13 @@ func issueTurns(is *tracker.Issue, files []string, since, until time.Time) Issue
 		}
 		fileWs := append(append([]window(nil), ws...), vws...)
 		prevRead, prevReadOnly, prevLook := false, false, false
+		run := 0 // one-call read-only turns in a row so far
+		endRun := func() {
+			if b := runBucket(run); b != "" {
+				it.FollowOnRuns[b]++
+			}
+			run = 0
+		}
 		for _, tn := range tr.turns {
 			if tn.id != "" && seen[tn.id] {
 				continue
@@ -308,6 +338,11 @@ func issueTurns(is *tracker.Issue, files []string, since, until time.Time) Issue
 				it.FollowOnReadOnly++
 				it.FollowOnReadOnlyContext += tn.context
 			}
+			if look {
+				run++
+			} else {
+				endRun()
+			}
 			prevLook = look
 			it.DryRuns += tn.dryRuns
 			cause := tn.cause
@@ -324,6 +359,7 @@ func issueTurns(is *tracker.Issue, files []string, since, until time.Time) Issue
 				it.Refused++
 			}
 		}
+		endRun()
 		if counted {
 			it.Sessions++
 		}

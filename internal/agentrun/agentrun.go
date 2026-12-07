@@ -40,7 +40,10 @@ type Response struct {
 	SwitchCmd string `json:"switch_cmd,omitempty"`
 	// Gate is the status awaiting the owner's approval when Status is
 	// "waiting-on-gate" (see DispatchSpec).
-	Gate  string `json:"gate,omitempty"`
+	Gate string `json:"gate,omitempty"`
+	// Hold says why the issue can't start when Status is "held" (see
+	// StartHold).
+	Hold  string `json:"hold,omitempty"`
 	Steps []Step `json:"steps"`
 }
 

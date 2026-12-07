@@ -104,6 +104,11 @@ The rules:
 
 #### How a step id maps to a box
 
+A step id must be a checkbox id of the session's issue: `make playtest-check`
+(in `make validate`) fails a session whose step id the issue has no box for.
+Add the box first (`issue-cli check-add`), or, in design, use the `TP` ids the
+Test Plan will get (below).
+
 A box id is its `## ` section's abbreviation followed by the box's
 position in that section, counting ticked boxes, unticked boxes and
 removed-box slots (`<!-- removed … -->`). `issue-cli checklist <slug>`

@@ -160,3 +160,59 @@ func TestAffectedTakesOwnSlug(t *testing.T) {
 	}
 	assertContains(t, out.String(), "Changed:")
 }
+
+// Run from another worktree of the project's repository (a worker's),
+// codemap and affected read that worktree, as --root . does: an import the
+// branch drops is gone from the map. From the project's own checkout they
+// read it, and --root still wins.
+func TestCodemapAndAffectedReadTheWorktreeTheyRunIn(t *testing.T) {
+	p := codemapProject(t)
+	dir := p.WorkDir
+	catalogRepoGit(t, dir, "init", "-q", "-b", "main")
+	catalogRepoGit(t, dir, "add", "-A")
+	catalogRepoGit(t, dir, "commit", "-q", "-m", "init")
+	wt := filepath.Join(realTempDir(t), "wt")
+	catalogRepoGit(t, dir, "worktree", "add", "-q", "-b", "work/x", wt)
+	mustWrite(t, filepath.Join(wt, "kernel/util/util.go"), "package util\n")
+	if err := os.MkdirAll(filepath.Join(wt, "app/fresh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(wt, "app/fresh/fresh.go"), "package fresh\n")
+	chdir(t, wt)
+
+	ctx, out, _ := testContext(p)
+	if err := runCodemap(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"(worktree " + wt + ")", "Upward imports: 0", "Unmapped packages: 2", "app/fresh", "Stale leak: kernel/util -> app/feature"} {
+		assertContains(t, got, want)
+	}
+
+	ctx, out, _ = testContext(p)
+	if err := runAffected(ctx, []string{"--files", "kernel/util/util.go"}); err != nil {
+		t.Fatal(err)
+	}
+	got = out.String()
+	assertContains(t, got, "Map from the worktree "+wt)
+	if strings.Contains(got, "Watch:") || strings.Contains(got, "Map from main") {
+		t.Errorf("affected read main's map in a worktree:\n%s", got)
+	}
+
+	ctx, out, _ = testContext(p)
+	if err := runCodemap(ctx, []string{"--root", dir}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(), "Upward imports: 1")
+
+	chdir(t, dir)
+	ctx, out, _ = testContext(p)
+	if err := runCodemap(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	got = out.String()
+	assertContains(t, got, "Upward imports: 1")
+	if strings.Contains(got, "(worktree ") {
+		t.Errorf("the project's own checkout read as a worktree:\n%s", got)
+	}
+}

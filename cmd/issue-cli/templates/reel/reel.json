@@ -10,6 +10,7 @@
     "pace_min_wps": 1.8, "pace_max_wps": 2.5, "pace_step_wps": 0.3,
     "still_seconds": 0.4, "still_noise": 0.003,
     "end_tail_seconds": 1.5, "end_text": true,
-    "ai_label": true
+    "ai_label": true,
+    "lock": ["lufs", "lufs_slack"]
   }
 }

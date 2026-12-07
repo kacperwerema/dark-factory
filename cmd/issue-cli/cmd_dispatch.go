@@ -19,6 +19,11 @@ import (
 // owner's approval and nothing was started.
 const exitWaitingOnGate = 3
 
+// exitHeld is dispatch's exit code when the issue can't start (closed, an
+// open depends_on, a missing prerequisite file: agentrun.StartHold) and
+// nothing was started.
+const exitHeld = 4
+
 var dispatchCommand = &Command{
 	Name:      "dispatch",
 	ShortHelp: "Start (or re-attach to) the issue's worker, exactly like ▶ on the board",
@@ -29,7 +34,11 @@ never started twice.
 
 When everything the issue's next transition needs is done except the
 owner's approval, dispatch refuses and names the gate: a new worker would
-only stop there. --force dispatches anyway.
+only stop there. It refuses too, saying why, when the issue can't start:
+it is closed (done, parked, a side exit), its depends_on names an issue
+that isn't closed, or a gate still on its way checks a file other work
+writes that isn't written yet (a competitor scan before the brand
+foundation's brand.md). --force dispatches anyway.
 
 A human starts the work: --quote is required and carries the human's words
 that ask for this worker (from the lead's chat, or your own). Without it
@@ -67,7 +76,8 @@ Flags:
   --how "<how>"          how the words reached you (default: "CEO chat" for
                          the lead, "owner's shell" otherwise)
   --agent claude|codex   agent to run (default claude)
-  --force                dispatch even though the issue waits on a gate
+  --force                dispatch even though the issue waits on a gate or
+                         is held (closed, depends_on, a prerequisite file)
   --reprompt             re-send the current briefing into the live worker
                          instead of starting one (the Re-send prompt button)
   --autostart            start on the owner's stored auto-start words, in
@@ -85,6 +95,8 @@ Exit codes:
      --takeover or --fresh held
   2  usage error (also: no --quote)
   3  waiting on the owner's approval; nothing was started
+  4  held: closed, an open depends_on or a missing prerequisite file;
+     nothing was started
 
 Examples:
   issue-cli dispatch api/my-issue --quote "start the api one"
@@ -191,11 +203,21 @@ func runDispatch(ctx *Context, args []string) error {
 
 	spec, refused := agentrun.DispatchSpec(proj, issue, *agentFlag, projectRoot(proj), *force)
 	if refused != nil {
+		code := exitWaitingOnGate
+		if refused.Status == agentrun.StatusHeld {
+			code = exitHeld
+		}
 		if ctx.JSONOutput {
 			if err := writeJSON(ctx.Stdout, refused); err != nil {
 				return err
 			}
-			return &exitCodeError{Code: exitWaitingOnGate}
+			return &exitCodeError{Code: code}
+		}
+		if code == exitHeld {
+			return &exitCodeError{Code: exitHeld, Msg: fmt.Sprintf(
+				"✗ Not dispatched: %s is held: %s.\nA new worker would only stop there; nothing was started.\n\nDispatch anyway: %s",
+				issue.Slug, refused.Hold,
+				tracker.InjectProject(proj, fmt.Sprintf("issue-cli dispatch %s --force --quote %s", issue.Slug, shell.Quote(quote))))}
 		}
 		return &exitCodeError{Code: exitWaitingOnGate, Msg: fmt.Sprintf(
 			"✗ Not dispatched: %s waits on the owner's approval for %q.\nEverything else %s → %s needs is done, so a new worker would only stop at the gate.\n\nA human approves at: %s\nSeveral waiting?     %s\nDispatch anyway:     %s",
@@ -208,6 +230,15 @@ func runDispatch(ctx *Context, args []string) error {
 		resp.AttachCmd, resp.SwitchCmd = agentrun.AttachCmd(proj, spec.Session), agentrun.SwitchCmd(proj, spec.Session)
 	}
 	return reportDispatch(ctx, issue, resp, comment)
+}
+
+// refusedStart is the error of a start path (auto-start, queue next) that
+// passes force for YOLO yet got refused: held, or waiting on a gate.
+func refusedStart(what string, issue *tracker.Issue, refused *agentrun.Response) error {
+	if refused.Status == agentrun.StatusHeld {
+		return &exitCodeError{Code: exitHeld, Hold: true, Msg: fmt.Sprintf("%s: %s is held: %s. Nothing was started.", what, issue.Slug, refused.Hold)}
+	}
+	return &exitCodeError{Code: exitWaitingOnGate, Msg: fmt.Sprintf("%s: %s waits on the owner's approval for %q. Nothing was started.", what, issue.Slug, refused.Gate)}
 }
 
 // repromptWorker re-sends the issue's briefing into its live worker. A var
@@ -302,7 +333,7 @@ func dispatchAutostart(ctx *Context, issue *tracker.Issue, issues []*tracker.Iss
 		_, yoloOn, _ := yolo.Active(yoloRoot(proj), proj.Slug, now)
 		spec, refused := agentrun.DispatchSpec(proj, issue, agentType, projectRoot(proj), yoloOn)
 		if refused != nil {
-			return nil, &exitCodeError{Code: exitWaitingOnGate, Msg: fmt.Sprintf("✗ Not auto-started: %s waits on the owner's approval for %q. Nothing was started.", issue.Slug, refused.Gate)}
+			return nil, refusedStart("✗ Not auto-started", issue, refused)
 		}
 		if spec.Route != nil && spec.Route.Hold != "" {
 			return nil, &exitCodeError{Code: 1, Hold: true, Msg: fmt.Sprintf("✗ Not auto-started: hold: %s. Nothing was started.\nA wrong rest: %s", spec.Route.Hold, tracker.InjectProject(proj, "issue-cli agents clear <agent>"))}

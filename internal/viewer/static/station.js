@@ -288,7 +288,8 @@
   }
 
   // Dispatch to Claude or Codex, or run a custom action: the steps show
-  // under the buttons. A refusal at a gate says so and offers Dispatch anyway.
+  // under the buttons. A refusal at a gate, or a held issue (closed, an open
+  // depends_on, a missing prerequisite file), says so and offers Dispatch anyway.
   document.querySelectorAll('[data-st-dispatch]').forEach(function (box) {
     var steps = box.querySelector('[data-st-steps]');
     function show(res, label, again) {
@@ -305,6 +306,16 @@
         force.addEventListener('click', function () { again(true); });
         line.append(a, ' or ', force);
         steps.append(line);
+        return;
+      }
+      if (d.status === 'held') {
+        var held = el('div', 'wb-st-step--err', 'Held: ' + d.hold + '. A new agent would only stop there. Nothing was started. ');
+        var anyway = el('button', 'wb-btn wb-btn--link wb-btn--sm', 'Dispatch anyway');
+        anyway.type = 'button';
+        anyway.setAttribute('data-testid', 'station.dispatch.force');
+        anyway.addEventListener('click', function () { again(true); });
+        held.append(anyway);
+        steps.append(held);
         return;
       }
       if (!res.ok && !(d.steps || []).length) { steps.append(el('div', 'wb-st-step--err', label + ' failed: ' + (d.error || d.message || res.status))); return; }

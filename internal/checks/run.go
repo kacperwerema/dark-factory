@@ -248,21 +248,83 @@ func MachineRunPassed(root, name string) (ok, ran bool) {
 	if !ran {
 		return false, false
 	}
+	return recordPassed(rec), true
+}
+
+// recordPassed says whether a run record passed, as MachineRunPassed reads it.
+func recordPassed(rec string) bool {
 	steps := recordSteps(rec)
 	if len(steps) == 0 {
-		return false, true
+		return false
 	}
 	for _, st := range steps {
 		if st.Verdict == "fail" {
-			return false, true
+			return false
 		}
 	}
 	for _, line := range strings.Split(rec, "\n") {
 		if v, found := strings.CutPrefix(line, "result:"); found && strings.TrimSpace(v) != "pass" {
-			return false, true
+			return false
 		}
 	}
-	return true, true
+	return true
+}
+
+// MachineRuns is the machine run records of the script name under root, by
+// path, with their text and modification time: what a repro run compares
+// against (MarkRepro) to find the records it wrote, and to put back one it
+// wrote over.
+func MachineRuns(root, name string) map[string]Record {
+	runs, _ := filepath.Glob(filepath.Join(root, RecordDir, name, "*-machine.txt"))
+	out := make(map[string]Record, len(runs))
+	for _, r := range runs {
+		fi, err := os.Stat(r)
+		if err != nil {
+			continue
+		}
+		if data, err := os.ReadFile(r); err == nil {
+			out[r] = Record{Text: string(data), Mod: fi.ModTime()}
+		}
+	}
+	return out
+}
+
+// Record is one run record as MachineRuns read it.
+type Record struct {
+	Text string
+	Mod  time.Time
+}
+
+// MarkRepro renames the machine run records of the script name under root
+// that a repro run wrote (new since before, or rewritten) to *-repro.txt,
+// which nothing that gates reads: MachineRunPassed and the owner-left
+// readers keep reading the newest real machine run. A record the repro
+// wrote over (a run in the same second has the same name) gets its old text
+// back. It returns the newest repro record's path and whether it passed;
+// path is "" when the run wrote none.
+func MarkRepro(root, name string, before map[string]Record) (path string, passed bool) {
+	now := MachineRuns(root, name)
+	var wrote []string
+	for p, rec := range now {
+		if was, ok := before[p]; !ok || was.Text != rec.Text || !was.Mod.Equal(rec.Mod) {
+			wrote = append(wrote, p)
+		}
+	}
+	sort.Strings(wrote)
+	for _, p := range wrote {
+		repro := strings.TrimSuffix(p, "-machine.txt") + "-repro.txt"
+		if err := os.WriteFile(repro, []byte(now[p].Text), 0o644); err != nil {
+			continue
+		}
+		if was, ok := before[p]; ok {
+			_ = os.WriteFile(p, []byte(was.Text), 0o644)
+			_ = os.Chtimes(p, was.Mod, was.Mod)
+		} else {
+			_ = os.Remove(p)
+		}
+		path, passed = repro, recordPassed(now[p].Text)
+	}
+	return path, passed
 }
 
 // RunStep is one step line of a run record.
@@ -370,8 +432,24 @@ func SettleMachineRun(root, name string, start time.Time, code int) (why string)
 		return why
 	}
 	rec := fmt.Sprintf("script: %s\nmode: machine\nwritten by: issue-cli check-script\nresult: fail\nnote: %s\n", name, why)
-	_ = os.WriteFile(filepath.Join(dir, time.Now().UTC().Format("20060102T150405Z")+"-machine.txt"), []byte(rec), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, freeStamp(dir, time.Now())+"-machine.txt"), []byte(rec), 0o644)
 	return why
+}
+
+// freeStamp is the name stamp of a run record written into dir at at: the
+// UTC second, and when dir already holds a file of that second, the second
+// with .01, .02 … after it, as the lib's _ck_free_stamp names them. A run in
+// the same second so never writes over another's record, and the later one
+// sorts last ('.' sorts after '-'), where MachineRunPassed reads the newest.
+func freeStamp(dir string, at time.Time) string {
+	stamp := at.UTC().Format("20060102T150405Z")
+	s := stamp
+	for n := 1; ; n++ {
+		if taken, _ := filepath.Glob(filepath.Join(dir, s+"-*")); len(taken) == 0 {
+			return s
+		}
+		s = fmt.Sprintf("%s.%02d", stamp, n)
+	}
 }
 
 // execLimit bounds one git or bash call: the viewer's checks page reads

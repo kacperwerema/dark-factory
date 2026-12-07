@@ -178,8 +178,8 @@ func runOutputReply(ctx *Context, args []string) error {
 	return nil
 }
 
-const outputReviseUsage = `usage: issue-cli output revise <id> --file <new version> [--note "..."]
-       issue-cli output revise <id> --append-section "<heading>" (--body "..." | --body-file <file|->) [--note "..."]`
+const outputReviseUsage = `usage: issue-cli output revise <id> --file <new version> [--note "..."] [--keep-approval --quote "<approver's words>"]
+       issue-cli output revise <id> --append-section "<heading>" (--body "..." | --body-file <file|->) [--note "..."] [--keep-approval --quote "<approver's words>"]`
 
 func runOutputRevise(ctx *Context, args []string) error {
 	fs := newFlagSet("output revise", ctx)
@@ -188,6 +188,8 @@ func runOutputRevise(ctx *Context, args []string) error {
 	body := fs.String("body", "", "the new section's text")
 	bodyFile := fs.String("body-file", "", "read the new section's text from a file (or - for stdin); avoids shell mangling")
 	note := fs.String("note", "", "what changed")
+	keep := fs.Bool("keep-approval", false, "an approved (or queued) output stays so: the approver asked for this change (needs --quote)")
+	quote := fs.String("quote", "", "with --keep-approval: the approver's words asking for this change")
 	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: outputReviseUsage})); err != nil {
 		return err
 	}
@@ -196,6 +198,9 @@ func runOutputRevise(ctx *Context, args []string) error {
 	if appending == (strings.TrimSpace(*file) != "") || appending != (bodySet || bodyFileSet) {
 		return &usageError{msg: outputReviseUsage}
 	}
+	if *quote != "" && !*keep {
+		return &usageError{msg: "--quote goes with --keep-approval\n" + outputReviseUsage}
+	}
 	text, err := resolveBodyInput(ctx, normalizeEscapedText(*body), bodySet, *bodyFile, bodyFileSet)
 	if err != nil {
 		return err
@@ -203,11 +208,18 @@ func runOutputRevise(ctx *Context, args []string) error {
 	p := ctx.Project
 	issues, _ := tracker.LoadIssues(p.IssueDir)
 	by, what := whoAmI(p, issues).sender(), normalizeEscapedText(*note)
+	opts := outputs.ReviseOptions{KeepApproval: *keep, Quote: normalizeEscapedText(*quote)}
+	before := ""
+	if list, _ := outputs.Load(p); list != nil {
+		if prev, err := outputs.Find(list, fs.Arg(0)); err == nil {
+			before = prev.State
+		}
+	}
 	var o *outputs.Output
 	if appending {
-		o, err = outputs.AppendSection(p, fs.Arg(0), *section, text, what, by, ctx.now())
+		o, err = outputs.AppendSection(p, fs.Arg(0), *section, text, what, by, ctx.now(), opts)
 	} else {
-		o, err = outputs.Revise(p, fs.Arg(0), *file, what, by, ctx.now())
+		o, err = outputs.ReviseWith(p, fs.Arg(0), *file, what, by, ctx.now(), opts)
 	}
 	if err != nil {
 		return err
@@ -215,8 +227,15 @@ func runOutputRevise(ctx *Context, args []string) error {
 	if ctx.JSONOutput {
 		return writeJSON(ctx.Stdout, o)
 	}
-	fmt.Fprintf(ctx.Stdout, "✓ %s is at v%d, back in review: %s\n", shortID(o.ID), o.Version(), o.Title)
+	if o.State == outputs.StateReview {
+		fmt.Fprintf(ctx.Stdout, "✓ %s is at v%d, back in review: %s\n", shortID(o.ID), o.Version(), o.Title)
+	} else {
+		fmt.Fprintf(ctx.Stdout, "✓ %s is at v%d, still %s (approval kept, the approver's words on v%d): %s\n", shortID(o.ID), o.Version(), o.State, o.Version(), o.Title)
+	}
 	printOutput(ctx.Stdout, o, "  ")
+	if o.State == outputs.StateReview && (before == outputs.StateApproved || before == outputs.StateQueued) {
+		fmt.Fprintf(ctx.Stdout, "⚠ It was %s: this revise dropped the approval, so output publish waits for a new one. If the approver asked for this change, keep it next time: issue-cli output revise %s --file <new version> --keep-approval --quote \"<their words>\"\n", before, shortID(o.ID))
+	}
 	if o.OpenComments > 0 {
 		fmt.Fprintf(ctx.Stdout, "💬 %d open %s: answer each with issue-cli output reply %s <thread> --text \"...\" (issue-cli output comments %s lists them)\n", o.OpenComments, pluralWord(o.OpenComments, "comment", "comments"), shortID(o.ID), shortID(o.ID))
 	}

@@ -14,13 +14,20 @@ import (
 // the issue only waits on the owner's approval.
 const StatusWaitingOnGate = "waiting-on-gate"
 
+// StatusHeld is the Response status of a dispatch refused because the issue
+// can't start: it is closed, waits on an open depends_on, or a gate on its
+// way needs a file other work writes (StartHold); Response.Hold says which.
+const StatusHeld = "held"
+
 // DispatchSpec builds the launch spec for issue's worker: what ▶ on the board
 // and `issue-cli dispatch` both start, from the same prompt
 // (briefing.BuildDispatchPrompt), session and worktree. workDir is the project
 // checkout the worktree is resolved against. The caller starts the spec with
 // Start.
 //
-// refused is non-nil when no worker session is live, the issue waits on the
+// refused is non-nil when no worker session is live and force is off, and
+// the issue can't start (StartHold: closed, an open depends_on, a missing
+// prerequisite file; Status held), or it waits on the
 // owner's approval and nothing else (tracker.WaitingOnGate), and force is off:
 // a worker started there would only stop at the same gate. Start nothing and
 // return refused as the response. A live session is never refused: Start
@@ -37,6 +44,18 @@ func DispatchSpec(proj *tracker.Project, issue *tracker.Issue, agentType, workDi
 	wf := proj.LoadWorkflowForIssue(issue)
 	session := tracker.AgentSessionName(issue.Slug)
 	if !force && !IsLive(proj, session) {
+		if hold := StartHold(proj, issue, nil); hold != "" {
+			return Spec{}, &Response{
+				Status:  StatusHeld,
+				Session: tracker.AgentDisplayName(proj, session),
+				Hold:    hold,
+				Steps: []Step{{
+					Name:   "Held: " + hold,
+					Status: "error",
+					Detail: "a new worker would only stop there; nothing was started. Dispatch anyway: " + tracker.InjectProject(proj, "issue-cli dispatch "+issue.Slug+" --force"+QuoteHint),
+				}},
+			}
+		}
 		comments, _ := tracker.LoadComments(issue.FilePath)
 		if gate := tracker.WaitingOnGate(wf, issue, comments); gate != "" {
 			return Spec{}, &Response{

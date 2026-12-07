@@ -489,3 +489,54 @@ func TestProveAfterInstallValueLeavesTheBoxOpen(t *testing.T) {
 	assertContains(t, stdout.String(), "✓ Ticked AC1 (proven)")
 	assertContains(t, readFile(t, issuePath), "- [x] The count shows on the card")
 }
+
+// prove --list only reads: a proven box stays open in the file and in the
+// listing, which names it; bare prove ticks it.
+func TestProveListNeverTicks(t *testing.T) {
+	proj, issuePath, _ := makeProofFixture(t, "2026-10-23")
+	store, err := tracker.LoadData(issuePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Proofs = map[string][]tracker.ProofLink{"AC1": {{Kind: tracker.ProofValue, Ref: "690 vs 380", Criterion: "The count shows on the card"}}}
+	if err := tracker.SaveData(issuePath, store); err != nil {
+		t.Fatal(err)
+	}
+	before := readFile(t, issuePath)
+
+	ctx, stdout, _ := newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample", "--list"}); err != nil {
+		t.Fatalf("prove --list: %v", err)
+	}
+	out := stdout.String()
+	if got := readFile(t, issuePath); got != before {
+		t.Fatalf("prove --list changed the issue:\n%s", got)
+	}
+	assertContains(t, out, "AC1 [ ] proven  The count shows on the card")
+	assertContains(t, out, "Proven, not ticked (--list only reads): AC1. issue-cli prove cli/sample ticks them")
+	if strings.Contains(out, "✓ Ticked") {
+		t.Fatalf("prove --list says it ticked:\n%s", out)
+	}
+
+	ctx, stdout, _ = newTestContext(proj, true)
+	if err := runProve(ctx, []string{"cli/sample", "--list"}); err != nil {
+		t.Fatalf("prove --list --json: %v", err)
+	}
+	var js proveOutput
+	if err := json.Unmarshal(stdout.Bytes(), &js); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout.String())
+	}
+	if len(js.Ticked) != 0 || len(js.Unticked) != 1 || js.Unticked[0] != "AC1" || js.Proven != 1 {
+		t.Fatalf("json = ticked %v unticked %v proven %d", js.Ticked, js.Unticked, js.Proven)
+	}
+	if got := readFile(t, issuePath); got != before {
+		t.Fatalf("prove --list --json changed the issue:\n%s", got)
+	}
+
+	ctx, stdout, _ = newTestContext(proj, false)
+	if err := runProve(ctx, []string{"cli/sample"}); err != nil {
+		t.Fatalf("prove: %v", err)
+	}
+	assertContains(t, stdout.String(), "✓ Ticked AC1 (proven)")
+	assertContains(t, readFile(t, issuePath), "- [x] The count shows on the card")
+}

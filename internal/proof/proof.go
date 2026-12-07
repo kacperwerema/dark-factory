@@ -142,6 +142,9 @@ type Report struct {
 	// judgement maps each playtest judgement step id (upper case) to its
 	// session, for JudgementHint.
 	judgement map[string]string
+	// guided maps each box a guided check left to the owner (upper case)
+	// to its step, for OwnerHint.
+	guided map[string]guidedLeft
 }
 
 // Unproven returns the criteria with no passing link.
@@ -169,6 +172,20 @@ func Collect(root string, issue *tracker.Issue, comments []tracker.Comment) Repo
 // comments, sidecars, playtest runs and other issues' stats that no head
 // or mtime of the issue's own would show changing.
 func CollectWith(cache *timeline.Cache, root string, issue *tracker.Issue, comments []tracker.Comment) Report {
+	return collect(cache, root, issue, comments, false)
+}
+
+// CollectOwners is Collect for the owner-box test alone (OwnerBoxWhy,
+// OwnerTicks, JudgementHint): each criterion's Owner and the other owner
+// boxes, which rest on the issue's playtest runs, guided checks, prove links
+// and box text. It skips what only proof reads, the branch's commit walk
+// (merge-base, log), the test file search and each link's check, so a box
+// listing runs no git command of the proof's own. Links carry no Check.
+func CollectOwners(root string, issue *tracker.Issue, comments []tracker.Comment) Report {
+	return collect(nil, root, issue, comments, true)
+}
+
+func collect(cache *timeline.Cache, root string, issue *tracker.Issue, comments []tracker.Comment, ownersOnly bool) Report {
 	if root == "" {
 		root, _ = os.Getwd()
 	}
@@ -203,7 +220,11 @@ func CollectWith(cache *timeline.Cache, root string, issue *tracker.Issue, comme
 	}
 
 	// Trailers on the branch's own commits.
-	commits, err := c.branchCommits(stats)
+	var commits []commit
+	var err error
+	if !ownersOnly {
+		commits, err = c.branchCommits(stats)
+	}
 	if err != nil {
 		r.Missing = append(r.Missing, "git log on "+r.RefName+": "+err.Error())
 	}
@@ -273,6 +294,11 @@ func CollectWith(cache *timeline.Cache, root string, issue *tracker.Issue, comme
 			}
 			add(id, l)
 		}
+	}
+
+	if ownersOnly {
+		r.markOwner(issue, judgementSteps(runs, current), ownerPassedSteps(runs), guidedOwnerBoxes(root, worktree, issue.Slug))
+		return r
 	}
 
 	var tests []string

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/kacperwerema/dark-factory/internal/proof"
@@ -55,6 +57,11 @@ owner's" line and the rest are ticked; the call fails only when it ticked
 nothing. Leave it for the owner; they tick it on the Owner checks page or
 in their own shell.
 
+check writes no text: a note handed to it is refused with the calls to run
+instead. Put a note in with
+  issue-cli append <slug> --section "<name>" --body "..."
+then tick. A section the issue doesn't have is refused too: append creates it.
+
 To change a box's text instead of ticking it: issue-cli check-edit <slug> <id> --text "..."
 To untick a box: issue-cli uncheck <slug> <id>
 To drop a box (the other boxes keep their ids): issue-cli check-remove <slug> <id>`,
@@ -75,6 +82,9 @@ func runCheck(ctx *Context, args []string) error {
 	indexFlag := fs.Int("index", 0, "1-based stable index of the checkbox within the section (or whole body)")
 	allFlag := fs.Bool("all", false, "check every open box in --section")
 	naFlag := fs.String("na", "", "tick boxes by id as not applicable, with the one reason in a named form")
+	if err := refuseCheckNote(ctx, slug, fs, rest); err != nil {
+		return err
+	}
 	if err := parseFlagsArgs(ctx, fs, rest); err != nil {
 		return err
 	}
@@ -103,6 +113,9 @@ func runCheck(ctx *Context, args []string) error {
 	issue, _, err := findIssueOrErr(ctx, slug)
 	if err != nil {
 		return err
+	}
+	if section != "" && !tracker.HasSection(issue.BodyRaw, section) {
+		return missingSectionError(ctx, issue, section)
 	}
 
 	refs := section == "" && *naFlag == "" && !*allFlag && *indexFlag == 0 && looksLikeRefs(issue.BodyRaw, positional)
@@ -404,7 +417,7 @@ func refuseNABox(ctx *Context, issue *tracker.Issue, report boxReport, b naBox, 
 	it := b.item
 	if why := report.OwnerBoxWhy(it); why != "" {
 		hint := ""
-		if h := report.JudgementHint(it.ID); h != "" {
+		if h := report.OwnerHint(it.ID); h != "" {
 			hint = "\n\n" + h + "."
 		}
 		return naRefusal("%s is the owner's box (%s): an N/A can't skip it, and nothing changed. Leave it for the owner; under YOLO it waits in the review queue.%s\n\nAsk on your issue trail if it really doesn't apply:\n  %s",
@@ -612,5 +625,88 @@ func refuseCriteria(ctx *Context, issue *tracker.Issue, section string, index in
 	if len(hit) == 0 {
 		return nil
 	}
-	return fmt.Errorf("acceptance criteria are ticked by their proof, not by hand: %s\n\nSee what proves each one and what is missing:\n  issue-cli prove %s --list\nA criterion is ticked as soon as one of its links passes.", strings.Join(hit, ", "), issue.Slug)
+	return fmt.Errorf("acceptance criteria are ticked by their proof, not by hand: %s\n\nSee what proves each one and what is missing:\n  issue-cli prove %s --list\nA criterion is ticked as soon as one of its links passes.\n%s", strings.Join(hit, ", "), issue.Slug, proof.AfterShipHint(issue.Slug))
+}
+
+// noteFlags are append's flags for a note, which check is often handed by
+// mistake: check ticks boxes and writes nothing.
+var noteFlags = []string{"body", "body-file"}
+
+// refuseCheckNote refuses a check call that carries a note (--body or
+// --body-file) before the flag parse can call it an unknown flag: the
+// refusal prints the append call that writes the note and the check call
+// that ticks the boxes, both filled in from the call. A probe flag set with
+// check's flags plus the note flags reads the call; one that doesn't parse
+// is left to the real parse.
+func refuseCheckNote(ctx *Context, slug string, fs *flag.FlagSet, args []string) error {
+	probe := flag.NewFlagSet(fs.Name(), flag.ContinueOnError)
+	probe.SetOutput(io.Discard)
+	fs.VisitAll(func(f *flag.Flag) { probe.Var(f.Value, f.Name, f.Usage) })
+	// The probe writes into check's own flag values; the real parse sets
+	// them again from the same args.
+	notes := map[string]*string{}
+	for _, name := range noteFlags {
+		notes[name] = probe.String(name, "", "")
+	}
+	if err := probe.Parse(flagsFirst(probe, args)); err != nil {
+		return nil
+	}
+	used := ""
+	for _, name := range noteFlags {
+		if flagWasSet(probe, name) {
+			used = name
+			break
+		}
+	}
+	if used == "" {
+		return nil
+	}
+	section := `"<section>"`
+	if f := probe.Lookup("section"); f != nil && strings.TrimSpace(f.Value.String()) != "" {
+		section = shell.Quote(strings.TrimSpace(f.Value.String()))
+	}
+	appendCall := fmt.Sprintf("issue-cli append %s --section %s --%s %s", shell.Quote(slug), section, used, shell.Quote(normalizeEscapedText(*notes[used])))
+	checkCall := "issue-cli check " + shell.Quote(slug)
+	for _, a := range withoutNoteFlags(probe, args) {
+		checkCall += " " + shell.Quote(a)
+	}
+	return &usageError{msg: tracker.InjectProject(ctx.Project, fmt.Sprintf(
+		"✗ check takes no note (--%s), and nothing was ticked: check ticks boxes, append writes text.\n\nWrite the note with append, then tick:\n  %s\n  %s\nappend --section creates the section when the issue has none.",
+		used, appendCall, checkCall))}
+}
+
+// withoutNoteFlags is args without the note flags and their values: the
+// check call as it would run without the note.
+func withoutNoteFlags(probe *flag.FlagSet, args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return append(out, args[i:]...)
+		}
+		if isFlagToken(a) {
+			name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+			if slices.Contains(noteFlags, name) {
+				if !hasValue && i+1 < len(args) && !namesFlag(probe, args[i+1]) {
+					i++
+				}
+				continue
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// missingSectionError answers check --section on an issue with no heading of
+// that name: check ticks boxes already written, and append --section creates
+// the section with its boxes.
+func missingSectionError(ctx *Context, issue *tracker.Issue, section string) error {
+	have := "none"
+	if names := tracker.BoxSections(issue.BodyRaw); len(names) > 0 {
+		have = strings.Join(names, ", ")
+	}
+	return fmt.Errorf("%s", tracker.InjectProject(ctx.Project, fmt.Sprintf(
+		"✗ %s has no \"## %s\" section, and nothing was ticked: check ticks boxes already in the issue, append creates it.\n\nWrite the section with its boxes, then tick them:\n  issue-cli append %s --section %s --body %s\n  issue-cli checklist %s\nSections: %s",
+		issue.Slug, section, shell.Quote(issue.Slug), shell.Quote(section), shell.Quote("- [ ] ..."), shell.Quote(issue.Slug), have)))
 }

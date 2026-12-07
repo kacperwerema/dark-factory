@@ -33,18 +33,26 @@ var commentRefRe = regexp.MustCompile(`D-(\d+)\b`)
 // MissingCommentRefs is each ref in text, a comment on issue slug, that x
 // has no decision for, in order of appearance and once each. A bare D-n or
 // #D-n is slug's own; <other>#D-n counts only when other resolves to a known
-// issue (another project's ref, a path, is not ours to judge). A D-n inside
-// a word (AD-5, x-D-3) is none, and lines in fenced code blocks are skipped:
-// a pasted log quotes other issues. A replaced decision still has its line,
-// so citing it is no miss.
+// issue (another project's ref, a path, is not ours to judge), and a slug
+// shortened with an ellipsis (brand-found…#D-3) only when it starts exactly
+// one known slug. A bare D-n whose number the comment also cites as
+// <other>#D-n is shorthand for that ref, not a claim about slug's own. A D-n
+// inside a word (AD-5, x-D-3) is none, and lines in fenced code blocks are
+// skipped: a pasted log quotes other issues. A replaced decision still has
+// its line, so citing it is no miss.
 func MissingCommentRefs(text, slug string, x *DecisionIndex) []MissingRef {
 	if x == nil || !strings.Contains(text, "D-") {
 		return nil
 	}
+	type cite struct {
+		target string
+		own    bool
+		n      int
+	}
 	lines := strings.Split(text, "\n")
 	fence := computeFenceFlags(lines)
-	seen := map[string]bool{}
-	var out []MissingRef
+	var cites []cite
+	otherNums := map[int]bool{} // numbers the comment cites on another issue
 	for i, line := range lines {
 		if fence[i] || !strings.Contains(line, "D-") {
 			continue
@@ -58,24 +66,33 @@ func MissingCommentRefs(text, slug string, x *DecisionIndex) []MissingRef {
 			if err != nil {
 				continue
 			}
-			id := fmt.Sprintf("D-%d", n)
-			ref := target + "#" + id
-			if seen[ref] {
-				continue
+			if !own {
+				otherNums[n] = true
 			}
-			seen[ref] = true
-			if x.Lookup(ref) != nil {
-				continue
-			}
-			out = append(out, MissingRef{Ref: ref, Slug: target, ID: id, Own: own, Have: x.decisionIDs(target)})
+			cites = append(cites, cite{target, own, n})
 		}
+	}
+	seen := map[string]bool{}
+	var out []MissingRef
+	for _, c := range cites {
+		id := fmt.Sprintf("D-%d", c.n)
+		ref := c.target + "#" + id
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		if x.Lookup(ref) != nil || c.own && otherNums[c.n] {
+			continue
+		}
+		out = append(out, MissingRef{Ref: ref, Slug: c.target, ID: id, Own: c.own, Have: x.decisionIDs(c.target)})
 	}
 	return out
 }
 
 // commentRefTarget reads what stands left of the D-n at start: nothing, a
 // space or punctuation is the comment's own issue; "#" after a slug is that
-// slug's (when known); "#" alone is own; a word or path part is no ref.
+// slug's (when known); "#" after a slug shortened with "…" or "..." is the
+// one known slug it starts; "#" alone is own; a word or path part is no ref.
 func commentRefTarget(line string, start int, slug string, known map[string]bool) (target string, own, ok bool) {
 	if start == 0 {
 		return slug, true, true
@@ -88,19 +105,63 @@ func commentRefTarget(line string, start int, slug string, known map[string]bool
 		return slug, true, true
 	}
 	end := start - 1
+	shortened := false
+	for _, dots := range []string{"…", "..."} {
+		if strings.HasSuffix(line[:end], dots) {
+			end -= len(dots)
+			shortened = true
+			break
+		}
+	}
 	begin := end
 	for begin > 0 && (isWordByte(line[begin-1]) || line[begin-1] == '/') {
 		begin--
 	}
 	if begin == end {
+		if shortened {
+			return "", false, false
+		}
 		return slug, true, true
 	}
 	cand := strings.Trim(strings.ToLower(line[begin:end]), "/")
-	s := resolveRefSlug(cand, known)
+	var s string
+	if shortened {
+		s = resolveRefPrefix(strings.TrimLeft(strings.ToLower(line[begin:end]), "/"), known)
+	} else {
+		s = resolveRefSlug(cand, known)
+	}
 	if s == "" {
 		return "", false, false
 	}
 	return s, s == slug, true
+}
+
+// resolveRefPrefix is the one known slug that starts with prefix, trying
+// prefix without its leading path parts (a URL's) in turn, as resolveRefSlug
+// does; "" when none or more than one match at the first level any match.
+func resolveRefPrefix(prefix string, known map[string]bool) string {
+	for prefix != "" {
+		var hit string
+		n := 0
+		for s := range known {
+			if strings.HasPrefix(s, prefix) {
+				hit = s
+				n++
+			}
+		}
+		if n == 1 {
+			return hit
+		}
+		if n > 1 {
+			return ""
+		}
+		_, rest, ok := strings.Cut(prefix, "/")
+		if !ok {
+			return ""
+		}
+		prefix = rest
+	}
+	return ""
 }
 
 // decisionIDs is the issue's D-ids in number order, "" slugs none.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -42,6 +43,9 @@ Usage:
                                               (agents: pass this before handing over)
   issue-cli check-script <slug> --yes --cli <path>
                                               run them with $ISSUE_CLI=<path> (a branch build)
+  issue-cli check-script <slug> --repro --cli <build without the fix>
+                                              a machine run marked as a repro: passes when the
+                                              scripts fail; the human-testing gate never reads it
   issue-cli check-script <slug> --list        list the issue's scripts (exit 1 when none)
   issue-cli check-script <slug> --new <name>  write a starting script, one step per unticked
                                               Manual box, in the issue's worktree
@@ -61,7 +65,19 @@ use it): --cli <path>, else the branch's own build at <worktree>/issue-cli
 (go build -o ./issue-cli ./cmd/issue-cli) when there is one, else this
 issue-cli. Boxes are still ticked by this issue-cli. A machine run refuses a
 ./issue-cli older than the newest commit or file under cmd/ and internal/,
-and prints the build command.`,
+and prints the build command.
+
+--repro proves a script catches the bug: a machine run on --cli, the build
+without the fix (the installed issue-cli, or one built from main). Its record
+is written as <time>-repro.txt, so the newest --yes run still decides the
+human-testing gate, whatever order the runs came in. It exits 0 when a script
+fails (the repro is shown) and 1 when one passes (it doesn't catch the bug)
+or never reaches summary. No stale-build refusal: an old build is the point.
+
+A machine run whose --cli names another build older than the checkout's code
+(a deliberate run on the build without the fix) is not refused either: its
+records are kept as repros too, so the gate keeps reading the branch build's
+run; its exit codes are a normal run's.`,
 	Run: runCheckScript,
 }
 
@@ -76,10 +92,13 @@ func runCheckScript(ctx *Context, args []string) error {
 	listFlag := fs.Bool("list", false, "list the issue's scripts")
 	newFlag := fs.String("new", "", "write a starting script with this name")
 	cliFlag := fs.String("cli", "", "the issue-cli the scripts check ($ISSUE_CLI), e.g. a branch build")
+	reproFlag := fs.Bool("repro", false, "a machine run marked as a repro: needs --cli <build without the fix>; the gate doesn't read it")
 	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
 		switch {
 		case *libFlag:
 			return maxArgs(0)(fs)
+		case *reproFlag && *cliFlag == "":
+			return &usageError{msg: "check-script --repro needs --cli <build without the fix>: without it the scripts check the branch build, the fixed one\n\nExample:\n  issue-cli check-script <slug> --repro --cli ~/.local/bin/issue-cli"}
 		case fs.NArg() == 0 && ownSlugEnv() == "":
 			return &usageError{msg: "check-script requires <slug>\n\nExample:\n  issue-cli check-script <slug>\n  issue-cli check-script --lib"}
 		}
@@ -184,12 +203,40 @@ func runCheckScript(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *reproFlag {
+		// An old build is the point of a repro: no stale-build refusal.
+		return runReproScripts(ctx, issue, found, cli)
+	}
+	asRepro := ""
 	if *yesFlag || !stdinIsTerminal() {
-		if err := refuseStaleBuild(root, cli); err != nil {
+		if err := refuseStaleBuild(root, cli, found); err != nil {
 			return err
 		}
+		asRepro = olderCLIBuild(root, cli, found)
 	}
-	return runCheckScripts(ctx, issue, found, *yesFlag, cli)
+	if asRepro != "" {
+		fmt.Fprintf(ctx.Stdout, "%s is older than the code it checks (%s): its run records are kept as repros, which the human-testing gate doesn't read (--repro for a repro's exit codes)\n\n", cli, asRepro)
+	}
+	return runCheckScripts(ctx, issue, found, *yesFlag, cli, asRepro != "")
+}
+
+// olderCLIBuild says why a named build other than the checkout's own
+// ./issue-cli doesn't hold the checkout's code (checks.BuildStale), or "":
+// a machine run on it is a deliberate run on the build without the fix,
+// and its record must not become the one the human-testing gate reads.
+func olderCLIBuild(root, cli string, scripts []checks.Script) string {
+	if cli == "" || root == "" {
+		return ""
+	}
+	var except []string
+	if !scriptsReadChangelog(scripts) {
+		except = []string{staleBuildChangelog}
+	}
+	stale, err := checks.BuildStale(root, cli, except...)
+	if err != nil || stale == nil {
+		return ""
+	}
+	return stale.What + " changed after it was built"
 }
 
 // scriptIssueCLI is the issue-cli a run's scripts check ($ISSUE_CLI): the
@@ -221,8 +268,10 @@ func scriptIssueCLI(ctx *Context, root, flag string) (string, error) {
 // refuseStaleBuild stops a machine run whose scripts would check the checkout's
 // ./issue-cli when that build is older than the checkout's code: its result
 // would be about the old code, and a pass would open the human-testing gate. A
-// --cli path elsewhere is the caller's choice and is not compared.
-func refuseStaleBuild(root, cli string) error {
+// --cli path elsewhere is the caller's choice and is not compared. The
+// changelog counts only when a script names it (scriptsReadChangelog): a
+// changelog line committed after the build changes no code a script checks.
+func refuseStaleBuild(root, cli string, scripts []checks.Script) error {
 	if cli == "" || root == "" {
 		return nil
 	}
@@ -234,7 +283,11 @@ func refuseStaleBuild(root, cli string) error {
 	if own, err := os.Stat(build); err != nil || !os.SameFile(named, own) {
 		return nil
 	}
-	stale, err := checks.BuildStale(root, build)
+	var except []string
+	if !scriptsReadChangelog(scripts) {
+		except = []string{staleBuildChangelog}
+	}
+	stale, err := checks.BuildStale(root, build, except...)
 	if err != nil {
 		return err
 	}
@@ -244,6 +297,19 @@ func refuseStaleBuild(root, cli string) error {
 	const when = "2006-01-02 15:04:05"
 	return &exitCodeError{Code: 1, Msg: fmt.Sprintf("%s is older than the code it would check: built %s, %s changed %s\n\nRebuild it, then run this again:\n  (cd %s && go build -o ./%s ./cmd/issue-cli)",
 		build, stale.Built.Format(when), stale.What, stale.Changed.Format(when), shell.Quote(root), tracker.BranchBuild)}
+}
+
+// scriptsReadChangelog says whether a script names the changelog (any case):
+// it may read the build's embedded copy, which a build
+// made before the newest changelog line lacks. A script it can't read counts.
+func scriptsReadChangelog(scripts []checks.Script) bool {
+	for _, s := range scripts {
+		body, err := os.ReadFile(s.Path)
+		if err != nil || bytes.Contains(bytes.ToLower(body), []byte("changelog")) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkScriptRoot is where the issue's scripts live and run: its checkout
@@ -421,10 +487,19 @@ func listCheckScripts(ctx *Context, issue *tracker.Issue, root string, found []c
 	return nil
 }
 
-func runCheckScripts(ctx *Context, issue *tracker.Issue, found []checks.Script, yes bool, cli string) error {
+// scriptRunner builds the command that runs one guided check script: the
+// bash, library and environment every run (machine, owner, repro) shares.
+type scriptRunner struct {
+	ctx                           *Context
+	slug, lib, self, cli, project string
+	bash, path                    string
+	yes                           bool
+}
+
+func newScriptRunner(ctx *Context, slug string, yes bool, cli string) (*scriptRunner, error) {
 	lib, err := checks.LibPath()
 	if err != nil {
-		return fmt.Errorf("writing the check library: %w", err)
+		return nil, fmt.Errorf("writing the check library: %w", err)
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -439,36 +514,98 @@ func runCheckScripts(ctx *Context, issue *tracker.Issue, found []checks.Script, 
 	}
 	bash, err := checks.FindBash()
 	if err != nil {
-		return &exitCodeError{Code: 2, Msg: err.Error()}
+		return nil, &exitCodeError{Code: 2, Msg: err.Error()}
 	}
 	// The scripts and lib.sh call bash by name too (clean_shell, stand-ins):
 	// the same one comes first on PATH.
 	path := filepath.Dir(bash) + string(os.PathListSeparator) + os.Getenv("PATH")
+	return &scriptRunner{ctx: ctx, slug: slug, lib: lib, self: self, cli: cli, project: project, bash: bash, path: path, yes: yes}, nil
+}
+
+func (r *scriptRunner) command(s checks.Script) *exec.Cmd {
+	cmd := exec.Command(r.bash, s.Path)
+	cmd.Dir = s.Root
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = r.ctx.Stdin, r.ctx.Stdout, r.ctx.Stderr
+	cmd.Env = append(os.Environ(),
+		"PATH="+r.path,
+		"CHECKS_LIB="+r.lib,
+		"CHECKS_SLUG="+r.slug,
+		"CHECKS_PROJECT="+r.project,
+		"CHECKS_ROOT="+s.Root,
+		"CHECKS_NAME="+s.Name,
+		"CHECKS_SCRIPT="+s.Path,
+		"CHECKS_DIR="+filepath.Dir(s.Path),
+		"CHECKS_ISSUE_CLI="+r.self,
+		"ISSUE_CLI="+r.cli,
+	)
+	if r.ctx.Config.Path != "" {
+		cmd.Env = append(cmd.Env, "ISSUE_VIEWER_CONFIG="+r.ctx.Config.Path)
+	}
+	if r.yes {
+		cmd.Env = append(cmd.Env, "CHECKS_YES=1")
+	}
+	return cmd
+}
+
+// runReproScripts is check-script --repro: a machine run of each script on
+// cli, the build without the fix, marked as a repro. Its records are renamed
+// *-repro.txt, which the human-testing gate never reads (D-2), and its
+// verdict is inverted: a script that fails shows the bug; one that passes,
+// or wrote no record, shows nothing and fails the call.
+func runReproScripts(ctx *Context, issue *tracker.Issue, found []checks.Script, cli string) error {
+	r, err := newScriptRunner(ctx, issue.Slug, true, cli)
+	if err != nil {
+		return err
+	}
+	var notShown []string
+	for i, s := range found {
+		if i > 0 {
+			fmt.Fprintln(ctx.Stdout)
+		}
+		before := checks.MachineRuns(s.Root, s.Name)
+		err := r.command(s).Run()
+		var exitErr *exec.ExitError
+		switch {
+		case err == nil:
+		case errors.As(err, &exitErr) && exitErr.ExitCode() == 130:
+			checks.MarkRepro(s.Root, s.Name, before)
+			return &exitCodeError{Code: 130, Msg: "stopped in " + s.Name}
+		case errors.As(err, &exitErr):
+		default:
+			return fmt.Errorf("running %s: %w", s.Path, err)
+		}
+		rec, passed := checks.MarkRepro(s.Root, s.Name, before)
+		switch {
+		case rec == "":
+			notShown = append(notShown, s.Name+" wrote no run record: it never reached summary, so it shows nothing")
+		case passed && exitErr == nil:
+			notShown = append(notShown, s.Name+" passed on "+cli+": it doesn't catch the bug")
+		default:
+			fmt.Fprintf(ctx.Stdout, "\n✓ %s: repro shown: the script fails on %s (record %s; the human-testing gate doesn't read it)\n", s.Name, cli, rec)
+		}
+	}
+	if len(notShown) > 0 {
+		return &exitCodeError{Code: 1, Msg: "repro not shown: " + strings.Join(notShown, "; ")}
+	}
+	return nil
+}
+
+// runCheckScripts runs the scripts; asRepro keeps the machine run records
+// they write as repros (checks.MarkRepro), out of the gate's reach.
+func runCheckScripts(ctx *Context, issue *tracker.Issue, found []checks.Script, yes bool, cli string, asRepro bool) error {
+	r, err := newScriptRunner(ctx, issue.Slug, yes, cli)
+	if err != nil {
+		return err
+	}
 	var failed []string
 	for i, s := range found {
 		if i > 0 {
 			fmt.Fprintln(ctx.Stdout)
 		}
-		cmd := exec.Command(bash, s.Path)
-		cmd.Dir = s.Root
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = ctx.Stdin, ctx.Stdout, ctx.Stderr
-		cmd.Env = append(os.Environ(),
-			"PATH="+path,
-			"CHECKS_LIB="+lib,
-			"CHECKS_SLUG="+issue.Slug,
-			"CHECKS_PROJECT="+project,
-			"CHECKS_ROOT="+s.Root,
-			"CHECKS_NAME="+s.Name,
-			"CHECKS_SCRIPT="+s.Path,
-			"CHECKS_DIR="+filepath.Dir(s.Path),
-			"CHECKS_ISSUE_CLI="+self,
-			"ISSUE_CLI="+cli,
-		)
-		if ctx.Config.Path != "" {
-			cmd.Env = append(cmd.Env, "ISSUE_VIEWER_CONFIG="+ctx.Config.Path)
-		}
-		if yes {
-			cmd.Env = append(cmd.Env, "CHECKS_YES=1")
+		cmd := r.command(s)
+		var before map[string]checks.Record
+		if asRepro {
+			before = checks.MachineRuns(s.Root, s.Name)
 		}
 		start := time.Now()
 		err := cmd.Run()
@@ -476,11 +613,20 @@ func runCheckScripts(ctx *Context, issue *tracker.Issue, found []checks.Script, 
 		switch {
 		case err == nil:
 		case errors.As(err, &exitErr) && exitErr.ExitCode() == 130:
+			if asRepro {
+				checks.MarkRepro(s.Root, s.Name, before)
+			}
 			return &exitCodeError{Code: 130, Msg: "stopped in " + s.Name}
 		case errors.As(err, &exitErr):
 			failed = append(failed, s.Name)
 		default:
 			return fmt.Errorf("running %s: %w", s.Path, err)
+		}
+		if asRepro {
+			if rec, _ := checks.MarkRepro(s.Root, s.Name, before); rec != "" {
+				fmt.Fprintf(ctx.Stdout, "\n%s: record %s kept as a repro: the human-testing gate doesn't read it\n", s.Name, rec)
+			}
+			continue
 		}
 		// The gate reads the newest machine record: make it this run's.
 		if yes {
@@ -499,17 +645,19 @@ func runCheckScripts(ctx *Context, issue *tracker.Issue, found []checks.Script, 
 	if len(failed) > 0 {
 		return &exitCodeError{Code: 1, Msg: "check script failed: " + strings.Join(failed, ", ")}
 	}
-	if yes {
+	if yes && !asRepro {
 		printOwnerBoxesLeft(ctx, issue)
 	}
 	return nil
 }
 
 // printOwnerBoxesLeft names, after a passing machine run, the issue's
-// unticked boxes only the owner can check: the run ticked none of them.
+// unticked boxes only the owner can check: the run ticked none of them. A
+// box an ask or skip left to the owner says how to hand it back.
 func printOwnerBoxesLeft(ctx *Context, issue *tracker.Issue) {
 	comments, _ := tracker.LoadComments(issue.FilePath)
-	left := proof.Collect(projectRoot(ctx.Project), issue, comments).OwnerWaiting()
+	report := proof.Collect(projectRoot(ctx.Project), issue, comments)
+	left := report.OwnerWaiting()
 	fmt.Fprintln(ctx.Stdout)
 	if len(left) == 0 {
 		fmt.Fprintf(ctx.Stdout, "Machine run passed. No box on %s is left to the owner.\n", issue.Slug)
@@ -518,6 +666,9 @@ func printOwnerBoxesLeft(ctx *Context, issue *tracker.Issue) {
 	fmt.Fprintf(ctx.Stdout, "Machine run passed. Left to the owner on %s (never tick these yourself):\n", issue.Slug)
 	for _, it := range left {
 		fmt.Fprintf(ctx.Stdout, "  %s  %q  (%s)\n", it.ID, it.Text, it.Why)
+		if hint := report.OwnerHint(it.ID); hint != "" {
+			fmt.Fprintf(ctx.Stdout, "    %s\n", hint)
+		}
 	}
 }
 

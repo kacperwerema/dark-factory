@@ -29,7 +29,7 @@ func TestMakeValidateEndsWithOnePassOrFailLine(t *testing.T) {
 	}
 	stubs := "\nstub-ok:\n\t@echo ok ran\n\nstub-red:\n\t@echo red ran; exit 3\n\nstub-red-too:\n\t@echo also red ran; exit 4\n\nstub-after:\n\t@echo after ran\n"
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "Makefile"), append(makefile, stubs...), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), stubMakefile(t, makefile, stubs), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	run := func(steps string) (stdout, combined string, err error) {
@@ -130,7 +130,7 @@ func TestValidateStepsDontInheritItsStdoutOnFd3(t *testing.T) {
 	}
 	stub := "\nstub-fd3:\n\t@if { true >&3; } 2>/dev/null; then echo fd3 open; else echo fd3 closed; fi\n"
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "Makefile"), append(makefile, stub...), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), stubMakefile(t, makefile, stub), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, log := range []string{"", filepath.Join(root, "validate.log")} {
@@ -217,7 +217,7 @@ func TestValidateRunsItsCheapStepsFirst(t *testing.T) {
 		"\ntest:\n\t@touch " + marks + "/suite; " + wait("cheap") + "; " + wait("red-seen") + "; echo suite ran with $(GUARD_SKIP)/$(COVER_FROM_TEST); exit 5\n" +
 		"\nstub-after:\n\t@echo after ran\n" +
 		"\nguard-check:\n\t@echo guard stub ran\n"
-	if err := os.WriteFile(filepath.Join(root, "Makefile"), append(makefile, stubs...), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), stubMakefile(t, makefile, stubs), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var env []string
@@ -405,7 +405,7 @@ func TestValidateWritesItsLogIntoTheWorktreesGitDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	git(main, "init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(main, "Makefile"), append(makefile, stubs...), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(main, "Makefile"), stubMakefile(t, makefile, stubs), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	git(main, "add", "Makefile")
@@ -690,7 +690,7 @@ func TestValidateCoverageFloorReadsTheTestRun(t *testing.T) {
 	// validate tells cover-cli to read the profile only when test is a step.
 	root := t.TempDir()
 	stubs := "\ntest:\n\t@echo stub test\n\nstub-from:\n\t@echo from-test=$(COVER_FROM_TEST).\n"
-	if err := os.WriteFile(filepath.Join(root, "Makefile"), append(makefile, stubs...), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), stubMakefile(t, makefile, stubs), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for steps, want := range map[string]string{"test stub-from": "from-test=1.", "stub-from": "from-test=."} {
@@ -762,7 +762,7 @@ func TestValidateHandsARedSuitesOutputToTheMainFixHint(t *testing.T) {
 	standin.Write(t, hint, "#!/bin/sh\ngrep -q 'FAIL: TestA' \"$1\" && echo 'validate: main has abc1234 fix: TestA touching a_test.go: merge main and re-run'\n")
 	stubs := "\nstub-ok:\n\t@echo ok ran\n" +
 		"\ntest:\n\t@echo '--- FAIL: TestA (0.00s)'; [ -z \"$(SUITE_GREEN)\" ] || exit 0; exit 1\n"
-	if err := os.WriteFile(filepath.Join(root, "Makefile"), append(makefile, stubs...), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), stubMakefile(t, makefile, stubs), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var env []string
@@ -820,9 +820,12 @@ func TestValidateShortOutputKeepsTheVerdictAndTheRedLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	stubs := "\nstub-ok:\n\t@echo ok ran; echo ok to stderr >&2\n" +
-		"\nstub-red:\n\t@printf 'ok  \\tgithub.com/x/quiet\\t0.1s\\n'; i=1; while [ $$i -le 40 ]; do echo \"red line $$i\"; i=$$((i+1)); done; exit 3\n" +
+		"\nstub-red:\n\t@printf 'ok  \\tgithub.com/x/quiet\\t0.1s\\n'; " +
+		// make's own warnings in GNU make 4.x's wording (3.81 says "commands"):
+		// noise, however a step's log comes by them.
+		"echo \"Makefile:9: warning: overriding recipe for target 'stub-x'\"; echo \"Makefile:5: warning: ignoring old recipe for target 'stub-x'\"; i=1; while [ $$i -le 40 ]; do echo \"red line $$i\"; i=$$((i+1)); done; exit 3\n" +
 		"\ntest:\n\t@printf 'ok  \\tgithub.com/x/a\\t0.1s\\nlog from a passing package\\n--- FAIL: TestB (0.00s)\\n    b_test.go:3: boom\\nFAIL\\nFAIL\\tgithub.com/x/b\\t0.2s\\n'; exit 1\n"
-	if err := os.WriteFile(filepath.Join(root, "Makefile"), append(makefile, stubs...), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), stubMakefile(t, makefile, stubs), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	tmp := filepath.Join(root, "tmp")
@@ -908,10 +911,32 @@ func TestValidateShortOutputKeepsTheVerdictAndTheRedLines(t *testing.T) {
 	if log := read(full); !strings.Contains(log, "[stub-red] red line 40") || !strings.Contains(log, "ok  \tgithub.com/x/a") {
 		t.Errorf("the full log must hold every step's whole output:\n%s", log)
 	}
+	if log := read(full); regexp.MustCompile(`warning: overriding (recipe|commands) for target .test`).MatchString(log) {
+		t.Errorf("the stub Makefile defines test twice (stubMakefile):\n%s", log)
+	}
 
 	// CI set (local CI's runner, GitHub Actions): the whole output on stdout.
 	out, err = run([]string{"CI=true"}, "VALIDATE_STEPS=stub-ok", "VALIDATE_FULL_LOG="+full)
 	if err != nil || !strings.Contains(out, "ok ran") || strings.Contains(out, "validate: full log") || !strings.HasSuffix(strings.TrimRight(out, "\n"), "validate: PASS") {
 		t.Errorf("CI=true: want the whole output and no full log line (%v):\n%s", err, out)
 	}
+}
+
+// stubMakefile is the repo's Makefile with stubs appended, each rule the
+// stubs define taken out of it first. A target defined twice makes make warn
+// on every run ("overriding recipe" on GNU make 4.x, "overriding commands"
+// on 3.81), on stderr, which validate's step logs keep: the warning would
+// open a red step's excerpt. Target-specific variables (`test: export X = y`)
+// stay.
+func stubMakefile(t *testing.T, makefile []byte, stubs string) []byte {
+	t.Helper()
+	out := string(makefile)
+	for _, m := range regexp.MustCompile(`(?m)^([A-Za-z0-9_.-]+):[^=\n]*$`).FindAllStringSubmatch(stubs, -1) {
+		rule := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(m[1]) + `:[^=\n]*\n(\t.*\n)*`)
+		out = rule.ReplaceAllString(out, "")
+		if rule.MatchString(out) {
+			t.Fatalf("stubMakefile: %s still has a rule after taking it out", m[1])
+		}
+	}
+	return append([]byte(out), stubs...)
 }

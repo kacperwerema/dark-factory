@@ -169,3 +169,49 @@ func TestOutputRevisePathOutput(t *testing.T) {
 	}
 	assertAll(t, s, "✓ "+id+" is at v3")
 }
+
+// output revise --keep-approval --quote keeps an approved output approved, so
+// publish works without a second approval; a plain revise of an approved
+// output says it dropped the approval and how to keep it (reported
+// 2026-12-05 from another project).
+func TestOutputReviseKeepApproval(t *testing.T) {
+	asLead(t)
+	proj := outputsProject(t)
+	src := filepath.Join(t.TempDir(), "post.md")
+	mustWrite(t, src, "# Post\n\nv1\n")
+	o := addOutput(t, proj, "--issue", "seo-pass", "--title", "Post", "--kind", "report", "--file", src)
+	id := shortID(o.ID)
+	run := func(args ...string) (string, error) {
+		ctx, out := goalsCtx(t, proj, false)
+		err := runOutput(ctx, append([]string{"revise", id}, args...))
+		return out.String(), err
+	}
+	if _, err := outputs.Review(proj, o.ID, outputs.StateApproved, "ok", "on the shelf", tracker.OwnerAuthor, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, src, "# Post\n\nv2\n")
+	if _, err := run("--file", src, "--quote", "x"); err == nil || !strings.Contains(err.Error(), "--quote goes with --keep-approval") {
+		t.Errorf("--quote alone: %v", err)
+	}
+	if _, err := run("--file", src, "--keep-approval"); err == nil || !strings.Contains(err.Error(), "needs --quote") {
+		t.Errorf("--keep-approval alone: %v", err)
+	}
+	s, err := run("--file", src, "--keep-approval", "--quote", "match main, then publish")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAll(t, s, "✓ "+id+" is at v2, still approved (approval kept", " v2 [approved] report · Post")
+	s, err = run("--append-section", "Sources", "--body", "- one", "--keep-approval", "--quote", "add the sources")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAll(t, s, "is at v3, still approved")
+	s, err = run("--append-section", "More", "--body", "- two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAll(t, s, "is at v4, back in review", "⚠ It was approved: this revise dropped the approval", "--keep-approval --quote")
+	if _, err := run("--append-section", "Again", "--body", "x", "--keep-approval", "--quote", "y"); err == nil || !strings.Contains(err.Error(), "not approved") {
+		t.Errorf("keep on an output in review: %v", err)
+	}
+}

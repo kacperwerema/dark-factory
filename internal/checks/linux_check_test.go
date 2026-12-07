@@ -162,6 +162,11 @@ func TestLinuxCheckImageAndRun(t *testing.T) {
 		regexp.MustCompile(`(?m)^FROM ubuntu:24\.04$`),
 		regexp.MustCompile(`apt-get install .*\bshellcheck\b`),
 		regexp.MustCompile(`apt-get install .*\btmux\b`),
+		// A C compiler and libc headers, as ubuntu-latest has: without
+		// them Go turns cgo off and go test -race refuses
+		// (TestRaceTargetFailsOnARace).
+		regexp.MustCompile(`apt-get install .*\bgcc\b`),
+		regexp.MustCompile(`apt-get install .*\blibc6-dev\b`),
 		regexp.MustCompile(`(?m)^USER ci$`),
 		regexp.MustCompile(`(?m)^ENV .*GOTOOLCHAIN=go\d+\.\d+\.\d+`),
 	}
@@ -221,6 +226,31 @@ exit 0`)
 	out, code := runLinuxCheck(t, root, bin)
 	if code != 2 || !strings.Contains(out, "without a verdict") {
 		t.Fatalf("docker failed: exit %d:\n%s", code, out)
+	}
+}
+
+// Two image builds at once make BuildKit drop a lease; the run says so and
+// to rerun it alone, and an ordinary build failure doesn't say that.
+func TestLinuxCheckSaysRerunAloneOnALostBuildKitLease(t *testing.T) {
+	root := linuxRepo(t)
+	bin := linuxBin(t, linuxTools...)
+	log := standInLog(bin)
+	standIn(t, bin, "docker", dockerStandIn+`
+[ "$1" = build ] && { echo 'ERROR: failed to solve: lease "abc": not found: lease does not exist' >&2; exit 1; }
+exit 0`)
+	out, code := runLinuxCheck(t, root, bin)
+	if code != 2 || !strings.Contains(out, "lease does not exist") || !strings.Contains(out, "rerun make linux-check alone") {
+		t.Fatalf("a lost lease: exit %d:\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(log, "run-args")); err == nil {
+		t.Fatal("docker run ran after a failed build")
+	}
+	standIn(t, bin, "docker", dockerStandIn+`
+[ "$1" = build ] && { echo 'ERROR: apt-get failed' >&2; exit 1; }
+exit 0`)
+	out, code = runLinuxCheck(t, root, bin)
+	if code != 2 || !strings.Contains(out, "apt-get failed") || !strings.Contains(out, "could not build") || strings.Contains(out, "rerun") {
+		t.Fatalf("an ordinary build failure: exit %d:\n%s", code, out)
 	}
 }
 

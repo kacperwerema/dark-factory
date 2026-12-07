@@ -263,3 +263,29 @@ func TestValueWords(t *testing.T) {
 		t.Error("an ordinary value reads as a word")
 	}
 }
+
+// TestCheckAnswerWithNote: a yes/no/none answer may carry a note in
+// trailing brackets, and consent: none with a real face is no consent, not a
+// missing file (another project's reel had "face: none (person only from behind)").
+func TestCheckAnswerWithNote(t *testing.T) {
+	r := rules(t)
+	real := "- music: none\n- ai_content: no\n- face: real\n- persona: presenter\n"
+	for _, tc := range []struct{ decl, want, says string }{
+		{"- music: none\n- ai_content: no\n- face: none (person only from behind)\n- consent: none\n", "", ""},
+		{"- music: None (silence)\n- ai_content: No (all filmed)\n- face: none\n", "", ""},
+		{"- music: none\n- ai_content: yes (AI voice)\n- ai_label: yes (in the caption)\n- face: none\n", "", ""},
+		// Only a bracketed note: a title that starts with "No," is a track.
+		{"- music: No, Woman, No Cry\n- ai_content: no\n- face: none\n", "music", "has no licence"},
+		{real + "- consent: none\n", "consent", "a face with no consent"},
+		{real + "- consent: no (not asked yet)\n", "consent", "a face with no consent"},
+	} {
+		fs := Check(Input{Decl: ParseDeclarations(tc.decl), Rules: r})
+		if got := rulesOf(fs); got != tc.want {
+			t.Errorf("%q: findings %s, want %s (%v)", tc.decl, got, tc.want, fs)
+			continue
+		}
+		if tc.says != "" && !strings.Contains(fs[0].Problem, tc.says) {
+			t.Errorf("%q: problem %q, want %q", tc.decl, fs[0].Problem, tc.says)
+		}
+	}
+}

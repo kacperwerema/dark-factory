@@ -21,7 +21,8 @@ and branch names stay valid: the old slug is pinned with a slug: field. Pass
 --rename to let the slug follow the new title instead; the file is renamed to
 match and issues that still reference the old slug are listed.
 
---body replaces the whole body (frontmatter and comments are kept);
+--body replaces the whole body (frontmatter and comments are kept; so is
+a ## Lead rules section the new body leaves out, carried to its end);
 --body-file <path> (or - for stdin) reads it raw, as create and append do,
 so backticks and $ survive the shell.
 
@@ -104,8 +105,10 @@ func runUpdate(ctx *Context, args []string) error {
 	if parentSet {
 		update.ExtraFields = map[string]string{"parent": parent}
 	}
+	var keptLeadRules bool
 	if bodySet {
 		b := body
+		b, keptLeadRules = keepLeadRules(issue.BodyRaw, b)
 		if err := ownerTickGuard(ctx, issue)(issue.BodyRaw, b); err != nil {
 			return writeErr("failed to update", err)
 		}
@@ -138,6 +141,9 @@ func runUpdate(ctx *Context, args []string) error {
 	default:
 		fmt.Fprintf(ctx.Stdout, "✓ Updated: %s\n", issue.Slug)
 	}
+	if keptLeadRules {
+		fmt.Fprintf(ctx.Stdout, "  kept ## %s: the new body had none (edit it: issue-cli replace %s --section %s --body \"...\")\n", leadRulesSection, issue.Slug, shell.Quote(leadRulesSection))
+	}
 	if len(labels) > 0 {
 		fmt.Fprintf(ctx.Stdout, "  labels: %s\n", strings.Join(update.Labels, ", "))
 	}
@@ -149,6 +155,25 @@ func runUpdate(ctx *Context, args []string) error {
 	}
 	fmt.Fprintf(ctx.Stdout, "file: %s\n", newPath)
 	return nil
+}
+
+// leadRulesSection is the section a lead appends to a worker's issue
+// before dispatch (lead brief); the worker reads it at start.
+const leadRulesSection = "Lead rules"
+
+// keepLeadRules carries the old body's ## Lead rules over to the end of the
+// new body when the new body has none, so update --body rewrites the brief
+// without dropping the lead's rules (D-1). kept reports a carry-over.
+func keepLeadRules(before, after string) (body string, kept bool) {
+	rules, ok := tracker.SectionText(before, leadRulesSection)
+	if !ok || rules == "" || tracker.HasSection(after, leadRulesSection) {
+		return after, false
+	}
+	body = strings.TrimRight(after, "\n")
+	if body != "" {
+		body += "\n\n"
+	}
+	return body + "## " + leadRulesSection + "\n" + rules + "\n", true
 }
 
 // printStaleReferences lists the issues whose parent: or depends_on: still

@@ -16,7 +16,7 @@ func lineMatch(t *testing.T, arg, file, line string) match {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !anyKey([]Name{n}, line) {
+	if !newKeySet([]Name{n}).any(line) {
 		return none
 	}
 	if n.Kind == Route {
@@ -260,6 +260,106 @@ func TestScanListsSecurityCheck(t *testing.T) {
 	for _, arg := range []string{"/issues/create", "/lead.json", "/retros/review", "/owner/pair", "/issue/*/yolo-review"} {
 		if len(shellLines(t, arg, string(src))) == 0 {
 			t.Errorf("uses %s lists no line of scripts/security-check.sh", arg)
+		}
+	}
+}
+
+// TestScanReadsEachFileOnce counts the reads of a sweep (many names, a file
+// listed twice): one Lstat and one ReadFile per file, however many names.
+func TestScanReadsEachFileOnce(t *testing.T) {
+	root := t.TempDir()
+	var files []string
+	for i, src := range []string{
+		"session: a\nsteps:\n  - id: TP1\n    act:\n      - open: /p/{project}/status\n",
+		"package v\n\nfunc TestA(t *testing.T) {\n\tget(\"/api/issues\")\n}\n",
+		"<b data-testid=\"page.area.element\">\n",
+		"curl \"$base/p/x/status\"\n",
+	} {
+		f := []string{"playtest/sessions/a.yaml", "internal/v/a_test.go", "internal/v/a.html", "scripts/a.sh"}[i]
+		full := filepath.Join(root, f)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, f, f)
+	}
+	var names []Name
+	for i := range 60 {
+		for _, a := range []string{fmt.Sprintf("/page%d", i), fmt.Sprintf("page.area%d.element", i)} {
+			n, err := Parse(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, n)
+		}
+	}
+	stats, reads := map[string]int{}, map[string]int{}
+	oldLstat, oldRead := lstat, readFile
+	t.Cleanup(func() { lstat, readFile = oldLstat, oldRead })
+	lstat = func(p string) (os.FileInfo, error) { stats[p]++; return oldLstat(p) }
+	readFile = func(p string) ([]byte, error) { reads[p]++; return oldRead(p) }
+	if _, err := Scan(root, files, names); err != nil {
+		t.Fatal(err)
+	}
+	if len(reads) != 4 {
+		t.Errorf("read %d files, want 4: %v", len(reads), reads)
+	}
+	for _, count := range []map[string]int{stats, reads} {
+		for p, n := range count {
+			if n > 1 {
+				t.Errorf("%s read %d times for %d names, want once", p, n, len(names))
+			}
+		}
+	}
+}
+
+// TestKeySetIsAnyContains holds the one-pass key set to what it stands for:
+// a line passes when it contains any name's key, as strings.Contains says.
+func TestKeySetIsAnyContains(t *testing.T) {
+	lines := []string{"", "a", "b", "s", "st", "xst", "statu", "status", "zzapi", "api", "?classi", "classic", "pagearea", "page", "issues", "/p/x/st", "é st", "x.s"}
+	for _, set := range [][]string{
+		{"/status", "/st", "/api/issues", "?classic=1", "page.area.element", "issues.count", "/status"},
+		{"/a", "s.x", "/api"},
+		// More than fewKeys: the one-pass index.
+		{"/status", "/st", "/api/issues", "?classic=1", "page.area.element", "issues.count", "/k1", "/k2", "/k3", "/k4"},
+		{"/a", "s.x", "/api", "/k1", "/k2", "/k3", "/k4", "/k5", "/k6", "/k7"},
+	} {
+		var names []Name
+		var keys []string
+		for _, a := range set {
+			n, err := Parse(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, n)
+			keys = append(keys, n.key())
+		}
+		ks := newKeySet(names)
+		if ks.indexed != (len(set) > fewKeys+1) {
+			t.Errorf("%v: indexed = %v with %d names", set, ks.indexed, len(set))
+		}
+		passed := 0
+		for _, l := range lines {
+			want := false
+			for _, k := range keys {
+				want = want || strings.Contains(l, k)
+			}
+			if got := ks.any(l); got != want {
+				t.Errorf("%v: any(%q) = %v, want %v", set, l, got, want)
+			}
+			if want {
+				passed++
+			}
+		}
+		if passed == 0 || passed == len(lines) {
+			t.Errorf("%v: %d of %d lines pass: the set tells nothing", set, passed, len(lines))
+		}
+	}
+	for _, l := range lines {
+		if !newKeySet([]Name{{segs: []string{"*", "x"}}}).any(l) {
+			t.Errorf("a wildcard's key set skips %q", l)
 		}
 	}
 }

@@ -72,7 +72,7 @@ func runProveLead(ctx *Context, issue *tracker.Issue, criteria []tracker.Checkbo
 	}
 	if len(todo) == 0 {
 		fmt.Fprintf(ctx.Stdout, "Nothing waits on the lead in %s: every lead link has a passing run for the last change.\n", issue.Slug)
-		return printProof(ctx, issue, nil)
+		return printProof(ctx, issue, nil, "")
 	}
 	if mem := autostart.ReadMemory(); mem.Found && !mem.CanStart {
 		return fmt.Errorf("mem-guard says no run now (%s); try again when memory is lower", mem.Note)
@@ -123,7 +123,7 @@ func runProveLead(ctx *Context, issue *tracker.Issue, criteria []tracker.Checkbo
 			fmt.Fprintf(ctx.Stdout, "    %s\n", l)
 		}
 	}
-	if err := printProof(ctx, issue, nil); err != nil {
+	if err := printProof(ctx, issue, nil, ""); err != nil {
 		return err
 	}
 	if failed > 0 {

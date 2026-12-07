@@ -177,20 +177,18 @@ func branchShas(repo, slug, toStatus string) (head, merge string) {
 	if repo == "" || slug == "" {
 		return "", ""
 	}
-	out, err := runGit(repo, "rev-parse", "--verify", "--quiet", "refs/heads/work/"+slug+"^{commit}")
-	if err != nil {
-		return "", ""
-	}
-	head = strings.TrimSpace(out)
+	// From the ref snapshot (gitRefs): the rules and the lines after the
+	// move read the same refs, so this costs no git run of its own.
+	head = BranchHead(repo, "work/"+slug)
 	if toStatus != "done" || head == "" {
 		return head, ""
 	}
-	out, err = runGit(repo, "rev-parse", "--verify", "HEAD^{commit}")
+	out, err := runGit(repo, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return head, ""
 	}
 	tip := strings.TrimSpace(out)
-	if _, err := runGit(repo, "merge-base", "--is-ancestor", head, tip); err != nil {
+	if _, err := gitCached(repo, "merge-base", "--is-ancestor", head, tip); err != nil {
 		return head, ""
 	}
 	return head, tip

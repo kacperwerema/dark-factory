@@ -92,7 +92,8 @@ var earlierTexts = map[string]earlier{
 			// Before the shared heavy-tools line (departments/_shared).
 			"role.md":           {"a9eb1385eac394fa006675f46f7703d9c6ed0f4ba0d06e7927d9b87e260a3615"},
 			"jobs/law-watch.md": {"aa50b600c6271e95dac81154893b1979e0601e1a5dabe4001deb0315a55fb591"},
-			"workflow":          {"c11a25f9516f4a83e89c62c210d5cd2ae614904422153d66fb6b38c86f674b2a"},
+			// No workflow text: v0.67's brief gate (catalog brief-gate) is
+			// more than wording, so workflow upgrade offers it.
 		},
 	},
 	"video": {
@@ -104,15 +105,12 @@ var earlierTexts = map[string]earlier{
 				"5781a3e0041459174ee88e6c0b1981aeca99931d555502a4c5628dec0e7929b2",
 				// Before the reel rules.
 				"0e79caef8c29205a9bad5fcef124b34aef16e6612d433e3f29fb51171d5bef2c",
+				// Before narration_required and the locked loudness bound.
+				"a16a487914aaebca3987cb66945df7729d6b72c5681410eb4ff52334dee9e3a5",
 			},
-			// No workflow from before the reel type: it (a status, types:) is
-			// more than wording, so workflow upgrade offers it (catalog
-			// reel-type).
-			"workflow": {
-				// Before render named voice.pronunciation in brand.yaml
-				// instead of reels/pronunciation.md.
-				"86093c0390ec4b383c5e8946dd3fa85d15431eebbb2eeac02ed9ceec10da5d15",
-			},
+			// No workflow text: the reel type (a status, types:) and v0.67's
+			// brief gate are more than wording, so workflow upgrade offers
+			// them (catalog reel-type, brief-gate).
 		},
 	},
 	"gtm": {

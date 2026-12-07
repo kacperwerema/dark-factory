@@ -19,6 +19,7 @@ func init() {
 		"shelf.empty",
 		"shelf.version",
 		"shelf.talk",
+		"shelf.planned",
 		"shelf.raw",
 		"shelf.video",
 		// The output reader (templates/shelf_read.html, _workshop_shelf_read.html,

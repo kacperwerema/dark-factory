@@ -130,6 +130,7 @@ func runTelemetryReport(ctx *Context, args []string) error {
 	report.Enabled = disabled == ""
 	report.Disabled = disabled
 	report.RefusingRules = refusingRules(ctx, *globalFlag, *topFlag)
+	report.TransitionsByStatus = transitionsByStatus(ctx, *globalFlag, since)
 
 	if ctx.JSONOutput {
 		return writeJSON(ctx.Stdout, report)
@@ -141,22 +142,42 @@ func runTelemetryReport(ctx *Context, args []string) error {
 	fmt.Fprintln(ctx.Stdout)
 	telemetry.RenderRefusingRules(ctx.Stdout, report.RefusingRules)
 	fmt.Fprintln(ctx.Stdout)
+	telemetry.RenderTransitions(ctx.Stdout, report.TransitionsByStatus)
+	fmt.Fprintln(ctx.Stdout)
 	fmt.Fprintln(ctx.Stdout, shareStatusLine())
 	return nil
+}
+
+// clilogFor is the clilog telemetry report reads beside the events, and
+// the project its records must name: the project's, or the machine one
+// with global. "" when there is none.
+func clilogFor(ctx *Context, global bool) (path, project string) {
+	if global || ctx.Project == nil {
+		return clilog.GlobalPath(), ""
+	}
+	root := ctx.Project.TelemetryRoot()
+	if root == "" {
+		return "", ""
+	}
+	return clilog.ProjectPath(root), ctx.Project.Slug
+}
+
+// transitionsByStatus is the window's transition calls split by
+// destination status, from the clilog: telemetry events' Commands line
+// has one p50 for every transition.
+func transitionsByStatus(ctx *Context, global bool, since time.Time) []telemetry.TransitionStat {
+	path, project := clilogFor(ctx, global)
+	if path == "" {
+		return nil
+	}
+	return clilog.TransitionsByStatus(path, project, since)
 }
 
 // refusingRules is the top refusing rules of the last
 // telemetry.RefusingRulesDays calendar days, from the project's clilog (the
 // machine one with global): the telemetry events carry no rule.
 func refusingRules(ctx *Context, global bool, top int) []telemetry.RuleCount {
-	path, project := clilog.GlobalPath(), ""
-	if !global && ctx.Project != nil {
-		root := ctx.Project.TelemetryRoot()
-		if root == "" {
-			return nil
-		}
-		path, project = clilog.ProjectPath(root), ctx.Project.Slug
-	}
+	path, project := clilogFor(ctx, global)
 	if path == "" {
 		return nil
 	}

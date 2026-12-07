@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kacperwerema/dark-factory/internal/checks"
 	"github.com/kacperwerema/dark-factory/internal/testbin"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
@@ -150,8 +151,10 @@ func TestAStaleBranchBuildWarnsAfterAnyCommand(t *testing.T) {
 }
 
 // A docs-only commit after the build prints nothing, the changelog's included
-// (it is embedded, so it sits under cmd/); a commit touching the code under
-// cmd/ or internal/ still prints the line.
+// (it is embedded, so it sits under cmd/), and check-script --yes runs; a
+// commit touching the code under cmd/ or internal/ still prints the line and
+// refuses the run. A script naming the changelog makes a changelog commit
+// refuse too: it may read the build's embedded copy.
 func TestStaleBuildWarningAfterACommit(t *testing.T) {
 	const changelog = "cmd/issue-cli/CHANGELOG.md"
 	tests := []struct {
@@ -220,10 +223,24 @@ func TestStaleBuildWarningAfterACommit(t *testing.T) {
 			if got := staleBuildWarning(build); (got != "") != tt.warns {
 				t.Errorf("after a commit of %v: warns = %v, want %v: %q", tt.files, got != "", tt.warns, got)
 			}
-			// check-script --yes counts the changelog too.
+			// check-script --yes refuses the same builds, and counts the
+			// changelog only when a script it runs names it.
+			dir := t.TempDir()
+			plain := filepath.Join(dir, "plain.sh")
+			reads := filepath.Join(dir, "reads.sh")
+			if err := os.WriteFile(plain, []byte("#!/bin/sh\n\"$ISSUE_CLI\" --help\n"), 0o644); err != nil { // read, never run
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(reads, []byte("#!/bin/sh\n\"$ISSUE_CLI\" process changes | grep -q 'ChangeLog line'\n"), 0o644); err != nil { // read, never run
+				t.Fatal(err)
+			}
+			if err := refuseStaleBuild(root, build, []checks.Script{{Name: "plain", Path: plain}}); (err != nil) != tt.warns {
+				t.Errorf("after a commit of %v, scripts not naming the changelog: refused = %v, want %v", tt.files, err, tt.warns)
+			}
 			refused := tt.warns || strings.Contains(strings.Join(tt.files, " "), changelog)
-			if err := refuseStaleBuild(root, build); (err != nil) != refused {
-				t.Errorf("after a commit of %v: refused = %v, want %v", tt.files, err, refused)
+			both := []checks.Script{{Name: "plain", Path: plain}, {Name: "reads", Path: reads}}
+			if err := refuseStaleBuild(root, build, both); (err != nil) != refused {
+				t.Errorf("after a commit of %v, a script naming the changelog: refused = %v, want %v", tt.files, err, refused)
 			}
 		})
 	}

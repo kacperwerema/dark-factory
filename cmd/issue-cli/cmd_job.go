@@ -370,6 +370,7 @@ func runJobDue(ctx *Context, args []string) error {
 	if me.Role == tracker.RoleWorker {
 		return fmt.Errorf("workers don't tick recurring jobs: your lead does. Ask it with a question: comment on your issue")
 	}
+	defer printReleaseDue(ctx)
 	in, err := jobInput(ctx, nil)
 	if err != nil {
 		return err

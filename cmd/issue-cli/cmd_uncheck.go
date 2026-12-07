@@ -156,10 +156,11 @@ func refuseOwnerBoxes(ctx *Context, issue *tracker.Issue, r boxReport, refs []st
 }
 
 // ownerHitLine is one box in an owner-box refusal; a box a playtest
-// judgement step makes the owner's adds how to make the step automated.
+// judgement step or a guided check's ask or skip makes the owner's adds how
+// to hand it back (proof.Report.OwnerHint).
 func ownerHitLine(r proof.Report, id, text, why string) string {
 	line := fmt.Sprintf("  %s %s (%s)", id, text, why)
-	if hint := r.JudgementHint(id); hint != "" {
+	if hint := r.OwnerHint(id); hint != "" {
 		line += "\n    " + hint
 	}
 	return line
@@ -234,14 +235,16 @@ func (o *ownerTicks) refusal(ticks []proof.OwnerItem) error {
 }
 
 // ownerReport is the report behind the owner-box test that every tick
-// path and every box listing reads (proof.Report.OwnerBoxWhy): always the
-// full report, since a playtest judgement step or a guided check's owner
-// step is the owner's even when the workflow doesn't link criteria to
-// proof. The listing's "(owner's)" marker and the guard's refusal read the
-// same report, so they can't disagree.
+// path and every box listing reads (proof.Report.OwnerBoxWhy): read
+// whether or not the workflow links criteria to proof, since a playtest
+// judgement step or a guided check's owner step is the owner's either way.
+// It is the owner part alone (proof.CollectOwners): the commit walk and the
+// link checks are the proof's, and a listing never reads them. The
+// listing's "(owner's)" marker and the guard's refusal read the same
+// report, so they can't disagree.
 func ownerReport(ctx *Context, issue *tracker.Issue) proof.Report {
 	comments, _ := tracker.LoadComments(issue.FilePath)
-	return proof.Collect(projectRoot(ctx.Project), issue, comments)
+	return proof.CollectOwners(projectRoot(ctx.Project), issue, comments)
 }
 
 // ownerTickRefusal is ownerTickGuard's refusal, passed through a body

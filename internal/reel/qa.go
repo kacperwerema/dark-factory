@@ -17,6 +17,7 @@ const (
 	CheckDuration = "duration"
 	CheckAspect   = "aspect"
 	CheckLoudness = "loudness"
+	CheckVoice    = "voice"
 	CheckBlack    = "black-frames"
 	CheckFrozen   = "frozen-frames"
 	CheckSafeZone = "safe-zone"
@@ -29,7 +30,7 @@ const (
 )
 
 // CheckNames are the checks in order.
-var CheckNames = []string{CheckDuration, CheckAspect, CheckLoudness, CheckBlack, CheckFrozen, CheckSafeZone, CheckSync, CheckInScene, CheckPace, CheckRepeat, CheckEnding, CheckAILabel}
+var CheckNames = []string{CheckDuration, CheckAspect, CheckLoudness, CheckVoice, CheckBlack, CheckFrozen, CheckSafeZone, CheckSync, CheckInScene, CheckPace, CheckRepeat, CheckEnding, CheckAILabel}
 
 // Check is one QA check's verdict.
 type Check struct {
@@ -224,7 +225,7 @@ func RunQA(ctx context.Context, t Tools, in QAInput, now time.Time) (*Report, er
 			speech = ParseSpeech(out, probe.Duration)
 		}
 	}
-	m := Measured{Probe: probe, Loudness: loud, LoudnessErr: loudErr, Momentary: momentary, Black: black, Frozen: frozen, Speech: speech, SpeechErr: speechErr}
+	m := Measured{Probe: probe, Loudness: loud, LoudnessErr: loudErr, Momentary: momentary, Black: black, Frozen: frozen, Speech: speech, SpeechErr: speechErr, SpeechOnMix: in.Narration == ""}
 	m.Shots, m.ClipSizes = measureClips(ctx, t, in.Fresh, in.Bounds)
 	r := &Report{File: in.File, Storyboard: in.Storyboard, Plan: in.PlanFile, Date: now, Bounds: in.Bounds}
 	r.Sampling = sampling(m, in.Fresh)
@@ -242,6 +243,9 @@ type Measured struct {
 	Frozen      []Span
 	Speech      []Span
 	SpeechErr   error
+	// SpeechOnMix: Speech was measured on the reel's own audio, not a
+	// narration stem, so music under the voice counts as speech.
+	SpeechOnMix bool
 	// Momentary is ebur128's momentary loudness every 0.1 s.
 	Momentary []Loud
 	// Shots is one sampled frame per clip; ClipSizes each AI clip's size
@@ -257,6 +261,7 @@ func Judge(m Measured, drawn, fresh *Plan, b Bounds) []Check {
 		judgeDuration(m, fresh, b),
 		judgeAspect(m, fresh.Frame()),
 		judgeLoudness(m, b),
+		judgeVoice(m, fresh, b),
 		judgeBlack(m, b),
 		judgeFrozen(m, fresh, b),
 		judgeSafeZone(drawn, b),
@@ -318,6 +323,45 @@ func judgeLoudness(m Measured, b Bounds) Check {
 	if !c.OK {
 		c.Details = append(c.Details, fmt.Sprintf("%+.1f LU off %g: render encodes to %g LUFS; a file encoded elsewhere needs loudnorm", m.Loudness-b.LUFS, b.LUFS, b.LUFS))
 	}
+	return c
+}
+
+// judgeVoice holds a reel to narration_required: a narrated scene in the
+// storyboard and speech in the audio (silencedetect on the narration stem,
+// else the reel's mix).
+func judgeVoice(m Measured, p *Plan, b Bounds) Check {
+	c := Check{Name: CheckVoice, Bound: "narration not required"}
+	if !b.NarrationRequired {
+		c.OK, c.Measured = true, "not judged"
+		return c
+	}
+	c.Bound = "narration required: a narrated scene and speech in the audio"
+	narrated := 0
+	for _, s := range p.Scenes {
+		if s.Narration != nil {
+			narrated++
+		}
+	}
+	var said float64
+	for _, s := range m.Speech {
+		said += s.End - s.Start
+	}
+	switch {
+	case m.SpeechErr != nil:
+		c.Measured = "speech not measured: " + m.SpeechErr.Error()
+	default:
+		c.Measured = fmt.Sprintf("%d narrated scene(s), %.2f s of speech", narrated, said)
+	}
+	if narrated == 0 {
+		c.Details = append(c.Details, "no scene has narration: give the storyboard a voice (narration: on its scenes)")
+	}
+	if m.SpeechErr == nil && said == 0 {
+		c.Details = append(c.Details, "no speech in the audio (silencedetect at -40 dB): the narration is silent or missing from the mix")
+	}
+	if !m.Probe.HasAudio {
+		c.Details = append(c.Details, "the reel has no audio stream")
+	}
+	c.OK = m.SpeechErr == nil && len(c.Details) == 0
 	return c
 }
 
@@ -606,6 +650,9 @@ func judgeSync(m Measured, drawn, fresh *Plan, b Bounds) Check {
 				c.Details = append(c.Details, fmt.Sprintf("scene %s: speech starts at %.2f s, the first word at %.2f s (%+.2f s): the audio is offset or the timings belong to another take", s.ID, on, fw, off))
 			}
 		}
+	}
+	if m.SpeechOnMix && m.SpeechErr == nil && worstSpeech > b.SpeechSlack {
+		c.Details = append(c.Details, "speech was measured on the reel's mix, not a narration stem (no <name>.narration.wav beside the MP4), so music under the voice reads as speech: keep reel render's stem beside the MP4 or pass --narration <stem>")
 	}
 	av := 0.0
 	if m.Probe.HasAudio && m.Probe.HasVideo {

@@ -129,8 +129,24 @@ func isUnknown(v string) bool {
 	return false
 }
 
+// answer is a declaration's value lower-cased, with a note in trailing
+// brackets dropped: "none (person only from behind)" answers "none". Only
+// brackets: a comma or a dash may be part of a track title ("No, Woman, No
+// Cry" is a track, not music: none).
+func answer(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if strings.HasSuffix(v, ")") {
+		if i := strings.LastIndex(v, "("); i > 0 {
+			if head := strings.TrimSpace(v[:i]); head != "" {
+				return head
+			}
+		}
+	}
+	return v
+}
+
 func yes(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
+	switch answer(v) {
 	case "yes", "y", "true", "tak":
 		return true
 	}
@@ -138,7 +154,7 @@ func yes(v string) bool {
 }
 
 func no(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
+	switch answer(v) {
 	case "no", "n", "false", "nie", "none":
 		return true
 	}
@@ -183,7 +199,7 @@ func Check(in Input) []Finding {
 	}
 
 	// AI label: an AI person, a cloned voice or AI footage is labelled.
-	face := strings.ToLower(d.Get("face"))
+	face := answer(d.Get("face"))
 	ai := d.Get("ai_content")
 	switch {
 	case ai == "":
@@ -205,7 +221,7 @@ func Check(in Input) []Finding {
 	switch face {
 	case "":
 		out = append(out, Finding{"persona", "no face: line",
-			"add `face: none` (nobody on screen), `face: avatar` or `face: real`"})
+			"add `face: none` (nobody on screen; a note may follow in brackets: `face: none (only from behind)`), `face: avatar` or `face: real`"})
 	case "none", "no":
 	default:
 		persona := d.Get("persona")
@@ -218,9 +234,13 @@ func Check(in Input) []Finding {
 				"use `persona: presenter`"})
 		}
 		consent := d.Get("consent")
-		if consent == "" {
-			out = append(out, Finding{"consent", "a face with no consent: line",
-				"add `consent: <path to the person's written consent for commercial use of their face and voice>`"})
+		if consent == "" || no(consent) {
+			problem := "a face with no consent: line"
+			if consent != "" {
+				problem = fmt.Sprintf("a face with no consent (consent: %s)", consent)
+			}
+			out = append(out, Finding{"consent", problem,
+				"add `consent: <path to the person's written consent for commercial use of their face and voice>`, or use `face: none` when no face is recognisable (a note may follow: `face: none (only from behind)`)"})
 		} else if in.FileOK == nil || !in.FileOK(consent) {
 			out = append(out, Finding{"consent", fmt.Sprintf("the consent %s is not a file in the project", consent),
 				"put the signed consent at that path (it stays private: the issues folder or the project's own files)"})

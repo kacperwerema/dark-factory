@@ -183,13 +183,16 @@ func gitCacheKey(args []string) string {
 }
 
 // gitPersistable reports whether a call's answer may go to disk: merge-base,
-// rev-list or diff whose every revision is a full sha (or a range of two).
+// rev-list, diff or a patchless log whose every revision is a full sha (or a
+// range of two), with any date limit in unix seconds. The proof's branch walk
+// is such a log: on disk, checklist, context and prove after the first call
+// on a commit read it without running git.
 func gitPersistable(args []string) bool {
 	if len(args) < 2 {
 		return false
 	}
 	switch args[0] {
-	case "merge-base", "rev-list", "diff":
+	case "merge-base", "rev-list", "diff", "log":
 	default:
 		return false
 	}
@@ -198,16 +201,37 @@ func gitPersistable(args []string) bool {
 		if a == "--" {
 			break
 		}
+		if args[0] == "log" && !logArgKept(a) {
+			return false
+		}
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
 		from, to, isRange := strings.Cut(a, "..")
+		to = strings.TrimPrefix(to, ".") // a...b: from their merge-base, fixed by the shas too
 		if !isFullSha(from) || (isRange && !isFullSha(to)) {
 			return false
 		}
 		revs++
 	}
 	return revs > 0
+}
+
+// logArgKept: a log argument whose answer is small and fixed by the shas:
+// no patch (too large to keep), and a date limit only as unix seconds (a
+// relative one moves with the clock).
+func logArgKept(a string) bool {
+	switch a {
+	case "-p", "-u", "--patch", "--stat", "--follow":
+		return false
+	}
+	for _, k := range []string{"--since=", "--until=", "--after=", "--before="} {
+		if v, ok := strings.CutPrefix(a, k); ok {
+			return v != "" && strings.Trim(v, "0123456789") == ""
+		}
+	}
+	return !strings.HasPrefix(a, "--since") && !strings.HasPrefix(a, "--until") &&
+		!strings.HasPrefix(a, "--after") && !strings.HasPrefix(a, "--before")
 }
 
 func isFullSha(s string) bool {
@@ -318,6 +342,32 @@ func resetGitCacheMemory() {
 var gitCalls struct {
 	sync.Mutex
 	n map[string]int
+}
+
+// CountGitCalls turns the git run counter on, for a test outside this
+// package that counts what a command runs, and returns its reader (the runs
+// whose arguments start with prefix) and the call that turns it off.
+func CountGitCalls() (count func(prefix string) int, stop func()) {
+	gitCalls.Lock()
+	gitCalls.n = map[string]int{}
+	gitCalls.Unlock()
+	count = func(prefix string) int {
+		gitCalls.Lock()
+		defer gitCalls.Unlock()
+		n := 0
+		for args, c := range gitCalls.n {
+			if strings.HasPrefix(args, prefix) {
+				n += c
+			}
+		}
+		return n
+	}
+	stop = func() {
+		gitCalls.Lock()
+		gitCalls.n = nil
+		gitCalls.Unlock()
+	}
+	return count, stop
 }
 
 func countGitCall(args []string) {

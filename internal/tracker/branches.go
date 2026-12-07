@@ -95,7 +95,7 @@ func OpenBranchesErr(root, mainBranch string, issues []*Issue) ([]OpenBranch, er
 			return nil, err
 		}
 	}
-	worktrees, err := listWorktrees(root)
+	worktrees, err := WorktreeList(root)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +116,10 @@ func OpenBranchesErr(root, mainBranch string, issues []*Issue) ([]OpenBranch, er
 		out = append(out, b)
 	}
 	for i, wt := range worktrees {
-		if i == 0 || wt.branch == "" || wt.prunable {
+		if i == 0 || wt.Branch == "" || wt.Prunable {
 			continue // the main checkout, a detached HEAD, a stale entry
 		}
-		add(wt.branch, wt.head, wt.path)
+		add(wt.Branch, wt.Head, wt.Path)
 	}
 
 	refs, err := runGit(root, "for-each-ref", "--no-merged="+mainBranch, "--format=%(refname:short)%09%(objectname)", "refs/heads/work/")
@@ -425,41 +425,6 @@ func MainBranch(root string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(head), nil
-}
-
-type worktreeEntry struct {
-	path, head, branch string
-	prunable           bool
-}
-
-func listWorktrees(root string) ([]worktreeEntry, error) {
-	text, err := runGit(root, "worktree", "list", "--porcelain")
-	if err != nil {
-		return nil, err
-	}
-	var out []worktreeEntry
-	var cur *worktreeEntry
-	for _, line := range strings.Split(text, "\n") {
-		key, val, _ := strings.Cut(strings.TrimSpace(line), " ")
-		switch key {
-		case "worktree":
-			out = append(out, worktreeEntry{path: val})
-			cur = &out[len(out)-1]
-		case "HEAD":
-			if cur != nil {
-				cur.head = val
-			}
-		case "branch":
-			if cur != nil {
-				cur.branch = strings.TrimPrefix(val, "refs/heads/")
-			}
-		case "prunable":
-			if cur != nil {
-				cur.prunable = true
-			}
-		}
-	}
-	return out, nil
 }
 
 // branchNumstat is the branch's change against its merge-base:

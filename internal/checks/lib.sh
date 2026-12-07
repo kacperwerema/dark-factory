@@ -49,8 +49,9 @@
 #                       So does a <cond> that passes without checking: an
 #                       unquoted $out or $code in a [ ] test ([ -n $out ] is
 #                       [ -n ], true, on an empty $out: write [ -n "$out" ] or
-#                       [[ -n $out ]]; [ $code = 0 ] stays fine) and
-#                       ! is_worker (write is_not_worker)
+#                       [[ -n $out ]]; [ $code = 0 ] and
+#                       [ "$(grep -c x <<< "$out")" = 1 ] stay fine) and a
+#                       negated is_worker, "! is_worker" (write is_not_worker)
 #   ask <question>      the owner's y/n (q stops); a n fails the step. In a
 #                       machine run the step is marked "needs your eyes".
 #   eventually <cond> <meaning> [seconds]
@@ -123,6 +124,15 @@
 #                       up the same way. Sets SANDBOX_ADDED_PROJECT and
 #                       SANDBOX_ADDED_DIR; sic still runs on the first
 #                       (pass --project $SANDBOX_ADDED_PROJECT to reach it).
+#   sandbox_issue <title> [create flags…]
+#                       an issue on the sandbox project (after sandbox_project),
+#                       made with sic create: SANDBOX_ISSUE is the slug create
+#                       prints (system/name with --system; never rebuild it from
+#                       the path) and SANDBOX_ISSUE_FILE its file. A failed
+#                       create exits 2 with its message; a second call
+#                       overwrites both. A criterion proven but left open, as a
+#                       check of prove --list needs: sic prove "$SANDBOX_ISSUE"
+#                       AC1 --value "…" --no-tick (never write .data.json)
 #   sandbox_git_repo [var] [name]
 #                       a git repo in the sandbox ($SANDBOX/<name>, default
 #                       repo; a sandbox_dir first when there is none) with
@@ -347,6 +357,9 @@ _ck_real() {
 
 # shellcheck source=lib/steps.sh
 . "$_ck_parts/steps.sh"
+
+# shellcheck source=lib/lint.sh
+. "$_ck_parts/lint.sh"
 
 # shellcheck source=lib/sandbox.sh
 . "$_ck_parts/sandbox.sh"

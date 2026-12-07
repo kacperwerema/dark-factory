@@ -67,8 +67,10 @@ close --duplicate-of for an open issue, close --fixed-by for a done one
 or a shipped line, queue link for a queue idea.
 
 create warns when a chore's body names a code file under cmd/,
-internal/, scripts/ or playtest/ (a chore commits no code), with the
-set-type line; it never refuses.
+internal/, scripts/ or playtest/, or any other file the project's folder
+has (workflow.yaml, a department's role.md; not issues/ or a dot folder):
+a chore commits nothing. The warning has the set-type line; it never
+refuses.
 
 When workflow.yaml defines types of work, --type picks the issue's path
 (default: default_type); the issue starts at that type's first status.
@@ -446,7 +448,7 @@ func printNewIssue(ctx *Context, spec newIssueSpec, base, wf *tracker.WorkflowCo
 		terms, matches := findKeyTermMatches(proj, issues, display, spec.Title, warned)
 		warnKeyTerms(ctx.Stdout, display, terms, matches)
 	}
-	warnChoreCode(ctx.Stdout, display, choreCodeFiles(typ, spec.Body))
+	warnChoreCode(ctx.Stdout, display, choreCodeFiles(proj.Root(), typ, spec.Body))
 }
 
 // newIssueFile is where create writes an issue titled title in system: its

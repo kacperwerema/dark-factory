@@ -68,7 +68,8 @@ words). docs/reels.md is the page.
   reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>] [--bounds <file>]
       Run QA; refuse a reel that fails it; else put it on the shelf as one
       video output in review, the QA summary as its note and the report
-      beside it (the shelf shows it under the player).
+      beside it (the shelf shows it under the player); the narration stem
+      goes beside the shelf copy, so reel qa on it measures the voice.
   reel routes [<slug>] [--department <name>]
       How each channel goes out: direct (a publish: connector, issue-cli
       calls the platform) or through a social tool (Postiz), with the
@@ -269,6 +270,17 @@ func runReelRender(ctx *Context, args []string) error {
 	return nil
 }
 
+// lockedBoundsError refuses a qa: layer that sets a bound an earlier
+// layer locked.
+func lockedBoundsError(ps []reel.Problem) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "QA not run: %d locked bound(s) set:", len(ps))
+	for _, p := range ps {
+		b.WriteString("\n  " + p.String())
+	}
+	return errors.New(b.String())
+}
+
 // reelQA runs QA on mp4 for the storyboard and writes the report beside it.
 func reelQA(ctx *Context, mp4, sbFile, tmpl, planFile, narration string, tmplSet bool, project string, projectSet bool) (*reel.Report, error) {
 	s, err := reel.Load(sbFile)
@@ -291,9 +303,16 @@ func reelQA(ctx *Context, mp4, sbFile, tmpl, planFile, narration string, tmplSet
 		return nil, err
 	}
 	if tc, err := reel.LoadTemplate(tmpl); err == nil {
-		b.Apply(tc.QA, filepath.Join(tmpl, reel.TemplateConfigFile))
+		src := filepath.Join(tmpl, reel.TemplateConfigFile)
+		if ps := b.LockProblems(tc.QA, src+" qa"); len(ps) > 0 {
+			return nil, lockedBoundsError(ps)
+		}
+		b.Apply(tc.QA, src)
 	} else if tmplSet {
 		return nil, err
+	}
+	if ps := b.LockProblems(s.QA, sbFile+": qa"); len(ps) > 0 {
+		return nil, lockedBoundsError(ps)
 	}
 	b.Apply(s.QA, "storyboard")
 	tools, err := reel.FindTools()

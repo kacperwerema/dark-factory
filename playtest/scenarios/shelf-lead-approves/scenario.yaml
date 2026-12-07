@@ -1,0 +1,17 @@
+# The outputs shelf with Marketing's lead approving its outputs
+# (output_approval: lead); Product keeps the owner's stamp. Nothing on the
+# shelf yet: sessions add outputs with `cli: [output, add, …]`.
+title: Marketing's lead approves its outputs, Product's wait on the owner
+project:
+  name: Acme
+  slug: acme
+  extra: |
+    departments:
+      - name: Marketing
+        color: "#E2559B"
+        role: SEO and content for the client roster
+        systems: [SEO]
+        output_approval: lead
+issues: tracker
+workflow: workflow.yaml
+root: files

@@ -64,7 +64,7 @@ func (s *Server) addEngineSoak(rw *ReleaseWait, proj *tracker.Project, issues []
 // handleStatusMD serves the Status model as markdown: the stand-up the lead
 // pastes, and what "Copy as markdown" copies.
 func (s *Server) handleStatusMD(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
-	m, err := s.loadStatus(proj, prefix)
+	m, err := s.loadStatusCached(proj, prefix)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

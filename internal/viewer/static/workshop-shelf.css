@@ -61,6 +61,8 @@ a.wb-week:hover { box-shadow: 2px 2px 0 var(--ink); }
 .wb-shelf-state { flex: none; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: #EEF0F4; color: var(--muted-2); }
 .wb-shelf-state--review { background: var(--you-bg); color: var(--you-fg); }
 .wb-shelf-state--approved { background: #DDF3E5; color: #136B3A; }
+.wb-shelf-state--queued { background: #FFF1D6; color: #8A5A00; }
+.wb-shelf-planned { flex: none; font-size: 12px; font-weight: 600; color: #8A5A00; white-space: nowrap; }
 .wb-shelf-state--published { background: #DCE8FE; color: #1F4FB8; }
 .wb-shelf-state--rejected { background: #FBE1E1; color: #A12C2C; text-decoration: line-through; }
 .wb-shelf-page { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }

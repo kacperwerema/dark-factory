@@ -93,7 +93,9 @@ shell call of grep/ls/sed -n/cat, read-only git or issue-cli, straight
 after another; the read nudge's strict trigger) and follow-on explore
 turns (an explore, git or issue-cli read turn of one
 call straight after another read-only turn of one call), with the
-context they read. Pass a slug for
+context they read, and a histogram of how long those follow-on
+read-only runs ran (2, 3, 4, 5+ turns in a row; follow_on_runs in
+--json). Pass a slug for
 one issue. Command text is read only to pick
 the cause; nothing of it is kept.
 

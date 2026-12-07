@@ -54,6 +54,20 @@ type Report struct {
 	// RefusingRulesDays days, from the clilog (clilog.TopRules): the
 	// telemetry events carry no rule.
 	RefusingRules []RuleCount `json:"refusing_rules"`
+	// TransitionsByStatus splits the transition calls in the window by
+	// destination status, from the clilog (clilog.TransitionsByStatus):
+	// the telemetry events' one transition p50 mixes every gate.
+	TransitionsByStatus []TransitionStat `json:"transitions_by_status"`
+}
+
+// TransitionStat is the transition calls into one status: how many, how
+// many were refused (a non-zero exit), and their p50 and max duration.
+type TransitionStat struct {
+	To      string `json:"to"`
+	Calls   int    `json:"calls"`
+	Refused int    `json:"refused"`
+	P50MS   int64  `json:"p50_ms"`
+	MaxMS   int64  `json:"max_ms"`
 }
 
 // RuleCount is how many calls one rule refused.
@@ -380,6 +394,9 @@ func (r *Report) fillEmpty() {
 	if r.RefusingRules == nil {
 		r.RefusingRules = []RuleCount{}
 	}
+	if r.TransitionsByStatus == nil {
+		r.TransitionsByStatus = []TransitionStat{}
+	}
 	for _, s := range []*[]string{&r.NeverUsed.Commands, &r.NeverUsed.Aliases, &r.NeverUsed.Subcommands, &r.NeverUsed.Topics, &r.NeverUsed.GlobalFlags} {
 		if *s == nil {
 			*s = []string{}
@@ -626,5 +643,23 @@ func RenderRefusingRules(w io.Writer, rules []RuleCount) {
 	}
 	for _, r := range rules {
 		fmt.Fprintf(w, "  %-*s  %5d refused\n", width, r.Rule, r.Count)
+	}
+}
+
+// RenderTransitions prints the "Transition by destination status" section:
+// each status with its calls, refusals and p50 and max duration, most calls
+// first; "(none)" for no transition in the window.
+func RenderTransitions(w io.Writer, stats []TransitionStat) {
+	fmt.Fprintln(w, "== Transition by destination status ==")
+	if len(stats) == 0 {
+		fmt.Fprintln(w, "  (none)")
+		return
+	}
+	width := 0
+	for _, s := range stats {
+		width = max(width, len(s.To))
+	}
+	for _, s := range stats {
+		fmt.Fprintf(w, "  %-*s  %5d calls  %4d refused  p50 %dms  max %dms\n", width, s.To, s.Calls, s.Refused, s.P50MS, s.MaxMS)
 	}
 }

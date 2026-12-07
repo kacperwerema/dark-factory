@@ -176,6 +176,11 @@ func buildTestBinaries(t *testing.T) *Binaries {
 	return testBins
 }
 
+// firstExecBudget is how long a test gives the first exec of a binary it
+// built in the same run: docs/testing.md#a-loaded-machine asks for at least
+// 60 s, and a loaded machine with a full first-exec queue takes more.
+const firstExecBudget = 2 * time.Minute
+
 // TestStartScenarioIsolated starts the basic scenario for real: the board
 // serves the fixtures, issue-cli reads the scenario's config, tmux runs on
 // the private socket, and Stop removes everything.
@@ -202,9 +207,13 @@ func TestStartScenarioIsolated(t *testing.T) {
 		t.Fatalf("board: %d, fixture missing", resp.StatusCode)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	out, code, err := sc.CLI(ctx, "list")
+	// This list is the first exec of the issue-cli built above: it waits in
+	// macOS's first-exec check, 10 s and more on a loaded machine (a 20 s
+	// context was red on main at c01ba07, load 26-30 on 14 cores, and under
+	// scripts/fresh-queue.sh on the first try).
+	cliCtx, cliCancel := context.WithTimeout(context.Background(), firstExecBudget)
+	defer cliCancel()
+	out, code, err := sc.CLI(cliCtx, "list")
 	if err != nil || code != 0 || !strings.Contains(out, "export-issues-as-csv") {
 		t.Fatalf("issue-cli list: exit %d err %v\n%s", code, err, out)
 	}
@@ -217,6 +226,8 @@ func TestStartScenarioIsolated(t *testing.T) {
 	}
 
 	if _, err := exec.LookPath("tmux"); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
 		if out, code, err := sc.Tmux(ctx, "new-session", "-d", "-s", "pt-probe"); err != nil || code != 0 {
 			t.Fatalf("tmux new-session: %v %d %s", err, code, out)
 		}

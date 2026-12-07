@@ -41,8 +41,8 @@ func leadTickReports(ctx *Context, t *leadTicker, issues []*tracker.Issue) {
 				continue
 			}
 			t.say(fmt.Sprintf("report:%s:%d", run.Issue.Slug, c.ID),
-				fmt.Sprintf("report: %s: %s: file its proposals (%s, or create them first) before the queue runs dry",
-					run.Issue.Slug, text, add))
+				fmt.Sprintf("report: %s: %s: file its proposals (%s, or create them first) before the queue runs dry%s",
+					run.Issue.Slug, text, add, filed.sourceLine(c.Text)))
 		}
 	}
 	leadTickWorkerReports(ctx, t, issues)
@@ -138,6 +138,31 @@ func (f *filedFollowUps) shelf() []*outputs.Output {
 		f.loaded = true
 	}
 	return f.list
+}
+
+// sourceLine is the tail of a sweep's report: line that tells the lead
+// what each filed proposal's body (create --body, or report-bug's text)
+// quotes: the report's file on this machine and a Source: line with its
+// output id, the cause's row and the retros that row names. "" when the
+// comment names no output id. 2026-12-06: eight retros said a sweep-filed
+// issue or report-bug had a one-line body, so its worker grepped
+// .outputs/files and retros/archive for the row behind it. The output id
+// in the line also marks the report filed (cited).
+func (f *filedFollowUps) sourceLine(comment string) string {
+	id := reportOutputID.FindString(comment)
+	if id == "" {
+		return ""
+	}
+	at := ""
+	for _, o := range f.shelf() {
+		if o.ID == id {
+			if path := outputs.LocalPath(f.proj, o); path != "" {
+				at = " (" + path + ")"
+			}
+			break
+		}
+	}
+	return fmt.Sprintf("; each one's body quotes its row: \"Source: %s cause <n>%s; retros: <the row's files>\"", id, at)
 }
 
 // cited is whether an issue other than the report's own names id.

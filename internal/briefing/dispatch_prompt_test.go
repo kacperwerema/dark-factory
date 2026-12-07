@@ -40,7 +40,7 @@ func TestBuildDispatchPrompt(t *testing.T) {
 		t.Fatalf("prompt missing the one-task rule: %q", dp.Prompt)
 	}
 	// The one exception: closing duplicates of its own issue, said as issue-cli close says it.
-	if !strings.Contains(dp.Prompt, tracker.CloseRule+" (issue-cli --project proj close <dup> --duplicate-of \"$ISSUE_VIEWER_ISSUE_SLUG\")") ||
+	if !strings.Contains(dp.Prompt, tracker.CloseRule) ||
 		!strings.Contains(dp.Prompt, "except a child issue your lead asks for") {
 		t.Fatalf("prompt missing the close rule: %q", dp.Prompt)
 	}

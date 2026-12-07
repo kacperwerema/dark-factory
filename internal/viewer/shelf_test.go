@@ -255,3 +255,36 @@ func TestShelfFileRefusesSymlinkOut(t *testing.T) {
 		t.Errorf("symlink inside the shelf: %d, want 200", code)
 	}
 }
+
+// TestShelfQueued: the shelf's queued tab lists the queue soonest first
+// with each planned date, and the department room says how many are
+// queued and the next day (AC3).
+func TestShelfQueued(t *testing.T) {
+	a, made := shelfProject(t)
+	now := time.Now()
+	later := now.Add(72 * time.Hour)
+	sooner := now.Add(24 * time.Hour)
+	// The approved banner goes later; the FAQ, approved now, sooner.
+	if _, err := outputs.Review(&a, made[0].ID, outputs.StateApproved, "ok", "", "owner", now); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []struct {
+		id string
+		at time.Time
+	}{{made[1].ID, later}, {made[0].ID, sooner}} {
+		if _, err := outputs.Queue(&a, q.id, q.at, "", "agent", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts := newTestServer(t, []tracker.Project{a})
+	defer ts.Close()
+	_, html := getBody(t, ts.URL+"/p/agents/shelf?state=queued")
+	assertContains(t, html, `queued <b>2</b>`, `wb-shelf-state--queued`,
+		`data-testid="shelf.planned">🗓 `+sooner.Local().Format("Mon 2 Jan 15:04")+`</span>`,
+		`🗓 `+later.Local().Format("Mon 2 Jan 15:04"))
+	if i, j := strings.Index(html, "Acme FAQ"), strings.Index(html, "Hero banner"); i < 0 || j < 0 || i > j {
+		t.Errorf("queued tab is soonest first: FAQ at %d, banner at %d", i, j)
+	}
+	_, html = getBody(t, ts.URL+"/p/agents/company")
+	assertContains(t, html, `data-testid="company.room.queued">🗓 2 queued · next `+sooner.Local().Format("Mon 2 Jan")+`</span>`)
+}

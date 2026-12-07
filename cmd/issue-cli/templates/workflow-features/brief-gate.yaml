@@ -1,0 +1,51 @@
+id: brief-gate
+version: v0.67.0
+category: gates
+propose: true
+templates: [content, marketing, video, legal]
+requires: [checklist-gates, body-structure-gates]
+sources: ["cmd/issue-cli/templates/workflow/content.yaml", "cmd/issue-cli/templates/workflow/marketing.yaml", "cmd/issue-cli/templates/workflow/video.yaml", "cmd/issue-cli/templates/workflow/legal.yaml"]
+title: "The brief is written under ## Brief before draft, and its boxes gate owner review"
+what: |
+  brief → draft needs a `## Brief` with at least 40 characters (its hint names
+  `issue-cli append <slug> --section Brief --body "..."`), so the move's Brief
+  boxes (audience and channel, what counts as done) merge into the brief that
+  was written instead of arriving as a `## Brief` that holds only them. draft →
+  owner review needs those boxes ticked. On marketing it covers the base edges
+  (piece, seo-pass); social and seo-baseline have their own brief → draft.
+  On video the first move is brief → proposal and the boxes gate the owner's
+  pick (proposal → script); on legal, brief → research and brief → draft, and
+  the boxes gate both moves to owner review.
+why: |
+  The base brief → draft passed with no brief and appended a `## Brief` holding
+  only its two boxes. Workers then wrote the brief elsewhere or under a second
+  `## Brief` (cleaned up with replace --drop-copies), and no rule ever read the
+  boxes, so they stayed unticked through owner review (a project's retro sweep
+  counted ~9 retros on it).
+where: "the base move out of brief (a validate before the Brief append_section) and the first move the owner reviews (draft → owner review; video: proposal → script)"
+snippet: |
+  transitions:
+    - from: "brief"
+      to: "draft"
+      actions:
+        - type: "validate"
+          rule: "section_min_length"
+          section: "Brief"
+          min: 40
+          hint: "write the brief under ## Brief first (audience, channel, what counts as done): issue-cli append {{slug}} --section Brief --body \"...\""
+        - type: "append_section"
+          title: "Brief"
+          body: |
+            - [ ] Audience and channel stated
+            - [ ] What counts as done stated
+    - from: "draft"
+      to: "owner review"
+      actions:
+        - type: "validate"
+          rule: "section_checkboxes_checked: Brief"
+  # Put the validate before your Brief append_section: a rule runs before the
+  # side effects, so it reads the brief as written.
+question: "Should a content brief be written under ## Brief before it moves to draft, with its Brief boxes ticked before owner review?"
+detect:
+  - path: transitions[].actions[].rule
+    equals: "section_checkboxes_checked: Brief"

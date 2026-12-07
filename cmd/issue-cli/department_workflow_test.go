@@ -34,7 +34,7 @@ transitions:
 	writeDeptFile(t, filepath.Join(dir, "workflows", "marketing.yaml"), string(content))
 	issues := filepath.Join(dir, "issues")
 	writeDeptFile(t, filepath.Join(issues, "CLI", "tool.md"), "---\ntitle: \"tool\"\nstatus: \"idea\"\nsystem: \"CLI\"\n---\n\nA tool.\n")
-	writeDeptFile(t, filepath.Join(issues, "SEO", "faq-page.md"), "---\ntitle: \"faq page\"\nstatus: \"brief\"\nsystem: \"SEO\"\n---\n\nAn FAQ page for the plumbing client.\n")
+	writeDeptFile(t, filepath.Join(issues, "SEO", "faq-page.md"), "---\ntitle: \"faq page\"\nstatus: \"brief\"\nsystem: \"SEO\"\n---\n\n## Brief\nAn FAQ page for the plumbing client, on their site; done when it is live.\n")
 	return &tracker.Project{
 		Name: "test", Slug: "test", IssueDir: issues, WorkDir: dir,
 		WorkflowFile: filepath.Join(dir, "workflow.yaml"),

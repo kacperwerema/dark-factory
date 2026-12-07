@@ -34,6 +34,7 @@ func TestCommentWarnsOnMissingDecisionRef(t *testing.T) {
 	out := stdout.String()
 	assertContains(t, out, "✓ Comment added to "+slug)
 	assertContains(t, out, "warning: this comment cites D-5, but ## Decisions of "+slug+" has no D-5 (it has D-1…D-4); correct it: issue-cli comment "+slug+" --amend")
+	assertContains(t, out, "--amend --text \"…\" (another issue's decision: name it, <issue>#D-5)")
 	comments, _ := tracker.LoadComments(issuePath)
 	if len(comments) != 1 || comments[0].Text != "progress: followed D-5" {
 		t.Fatalf("comment not written as given: %+v", comments)
@@ -45,6 +46,30 @@ func TestCommentWarnsOnMissingDecisionRef(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "warning:") {
 		t.Errorf("existing refs warned:\n%s", stdout.String())
+	}
+}
+
+// Another issue's decision, named once as <issue>#D-n or with its slug
+// shortened by an ellipsis, warns nowhere in the comment.
+func TestCommentCitingAnotherIssuesDecisionDoesNotWarn(t *testing.T) {
+	proj, slug, issuePath := makeSimpleProject(t, "in progress")
+	withDecisions(t, issuePath)
+	other := strings.TrimSuffix(issuePath, ".md") + "-brand-foundation-geo.md"
+	if err := os.WriteFile(other, []byte("---\ntitle: brand-foundation-geo\nstatus: \"in progress\"\nsystem: CLI\n---\n## Decisions\n- **D-1** · 2026-11-01 · chat: A.\n- **D-32** · 2026-11-01 · chat: B.\n- **D-40** · 2026-11-01 · chat: C.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	otherSlug := "cli/brand-foundation-geo"
+	for _, text := range []string{
+		"lead: ship day (" + otherSlug + "#D-40). Release day 7.12 (D-40: 1 post/day)",
+		"handoff: owner's ask (cli/brand…#D-32): no stamp",
+	} {
+		ctx, stdout, _ := newTestContext(proj, false)
+		if err := runComment(ctx, []string{slug, "--text", text}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(stdout.String(), "warning:") {
+			t.Errorf("%q warned:\n%s", text, stdout.String())
+		}
 	}
 }
 

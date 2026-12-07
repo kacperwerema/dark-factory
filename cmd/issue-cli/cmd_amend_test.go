@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -132,15 +133,18 @@ func TestAppendReplaceOneExactLine(t *testing.T) {
 	assertContains(t, issueBody(t, issuePath), "- uses `a.b` (y)\n")
 
 	before := readFile(t, issuePath)
+	risk, same := fileLine(t, issuePath, "- Risk: none"), fileLine(t, issuePath, "- same")
 	for _, c := range []struct {
 		name string
 		args []string
 		want []string
 	}{
 		{"two matches", []string{"--section", "Notes", "--replace", "- same", "--body", "x"},
-			[]string{"--replace '- same' matches 2 lines in section \"Notes\"", "    3 | - same\n    4 | - same", "--line <n>"}},
-		{"no match", []string{"--section", "Notes", "--replace", "- Risk", "--body", "x"},
-			[]string{"--replace '- Risk' matches no line", "1 | - Risk: none"}},
+			[]string{"--replace '- same' matches 2 lines in section \"Notes\"", fmt.Sprintf("  %3d | - same\n  %3d | - same", same, same+1), "--line <n>"}},
+		{"no match", []string{"--section", "Notes", "--replace", "- Nothing", "--body", "x"},
+			[]string{"--replace '- Nothing' matches no line", fmt.Sprintf("%d | - Risk: none", risk)}},
+		{"part of a line", []string{"--section", "Notes", "--replace", "- Risk", "--body", "x"},
+			[]string{fmt.Sprintf("--replace '- Risk' is only part of line %d", risk), fmt.Sprintf("%d | - Risk: none", risk), "--replace '- Risk: none' --body x"}},
 		{"no section", []string{"--replace", "- same", "--body", "x"}, []string{"needs --section"}},
 		{"with force", []string{"--section", "Notes", "--force", "--replace", "- same", "--body", "x"}, []string{"takes no --force"}},
 		{"two new lines", []string{"--section", "Notes", "--replace", "- Risk: none", "--body", "a\nb"}, []string{"single line"}},

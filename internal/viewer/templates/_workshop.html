@@ -199,7 +199,7 @@ their styles). Pages compose them; a new element is a new component here first.
 
 {{define "wb/room-goals"}}{{if .}}<div class="wb-room-goals" data-testid="company.room.goals">{{range .}}{{template "wb/goal" .}}{{end}}</div>{{end}}{{end}}
 
-{{define "wb/shelf-link"}}{{with .}}<a class="wb-shelf-link" href="{{.URL}}" data-testid="company.room.outputs">{{if .ToReview}}<span class="wb-chip wb-chip--you">📦 {{.ToReview}} to review</span>{{else}}<span aria-hidden="true">📦</span>{{end}}<span class="wb-shelf-week">{{.Week}} made this week</span><span aria-hidden="true" class="wb-qrow-go">›</span></a>{{end}}{{end}}
+{{define "wb/shelf-link"}}{{with .}}<a class="wb-shelf-link" href="{{.URL}}" data-testid="company.room.outputs">{{if .ToReview}}<span class="wb-chip wb-chip--you">📦 {{.ToReview}} to review</span>{{else}}<span aria-hidden="true">📦</span>{{end}}<span class="wb-shelf-week">{{.Week}} made this week</span>{{if .Queued}}<span class="wb-shelf-week" data-testid="company.room.queued">🗓 {{.Queued}} queued · next {{.Next}}</span>{{end}}<span aria-hidden="true" class="wb-qrow-go">›</span></a>{{end}}{{end}}
 
 {{define "wb/connectors"}}{{with .}}<details class="wb-connectors" id="dept-{{.Dept}}" data-testid="company.room.connectors"{{with .Since}} open data-checking="{{.}}" data-state="{{$.StateURL}}"{{end}}>
     <summary><span aria-hidden="true">🔌</span> {{if .Count}}{{.Count}} connector{{if ne .Count 1}}s{{end}}{{else}}no connectors yet{{end}}{{if .Failing}} · <span class="wb-chip wb-chip--red" data-testid="company.room.connectors.failing">{{.Failing}} failing</span>{{end}}{{if .Since}} · <span class="wb-muted" data-testid="company.room.connectors.checking">checking…</span>{{end}}</summary>

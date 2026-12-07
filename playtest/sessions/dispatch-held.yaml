@@ -1,0 +1,45 @@
+session: dispatch-held
+issue: cli/dispatch-does-not-check-state-it-started-an-on-hold-brief-a-competitor-scan
+title: Dispatch and ▶ refuse an issue that can't start (here an open depends_on), say why and start nothing
+scenario: leads
+
+# ui/child waits on the owner's approval too, but the hold is checked first:
+# once it depends on ui/epic (in progress), dispatch says held (exit 4, 409
+# held) instead of the gate. Dispatch anyway would start a real agent, so no
+# step presses it.
+
+session_checks:
+  viewports: [1440x900, 390x844]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+  layout_ignore: [station.stamp]
+  # The refused dispatch is under test: the browser logs its 409.
+  console_ignore:
+    - "issue/ui/child/dispatch"
+
+steps:
+  - id: TP3
+    title: Claude on an issue whose depends_on is open says Held with the reason, offers Dispatch anyway, and starts nothing; the CLI exits 4
+    setup:
+      - cli: [set-meta, ui/child, --key, depends_on, --value, "ui/epic"]
+      - open: /p/{project}/issue/ui/child
+    act:
+      - click: station.dispatch.claude
+      - wait_for: { text_contains: { target: station.dispatch.steps, text: "Held:" }, ms: 8000 }
+      - post: { path: "/p/{project}/issue/ui/child/dispatch", json: { agent: claude }, status: 409 }
+    targets:
+      - { id: station.dispatch.steps, note: "Why nothing started; don't press Dispatch anyway here, it starts a real agent" }
+    checks:
+      - text_contains: { target: station.dispatch.steps, text: "Held: depends on ui/epic (in progress)" }
+      - text_contains: { target: station.dispatch.steps, text: "Nothing was started" }
+      - visible: station.dispatch.force
+      - cli: { args: [--project, crew, dispatch, ui/child, --quote, "start child"], exit: 4, contains: "✗ Not dispatched: ui/child is held: depends on ui/epic (in progress)." }
+      - cli: { args: [--project, crew, --json, dispatch, ui/child, --quote, "start child"], exit: 4, contains: "\"status\": \"held\"" }
+      - tmux: { session: agent-ui-child, present: false }
+    do: |
+      1. Read the line under the dispatch buttons.
+         Don't press Dispatch anyway: it would start a real agent.
+    expect: |
+      The line says the issue is held because it depends on ui/epic, which is
+      still in progress, and that nothing was started.
+    why: ux-test checks the text; only you can say whether it reads as a reason rather than an error.

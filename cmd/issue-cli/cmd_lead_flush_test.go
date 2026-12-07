@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -508,9 +509,12 @@ func TestLeadFlushCloseRotatesOldDepartmentLeads(t *testing.T) {
 	origStarted, origRotate := leadSessionStarted, leadFlushRotate
 	leadSessionStarted = func(_ *tracker.Project, name string) (time.Time, bool) { at, ok := started[name]; return at, ok }
 	var rotated []string
-	leadFlushRotate = func(_ *Context, name string, _ []*tracker.Issue, noStart bool) error {
+	leadFlushRotate = func(_ *Context, name string, _ []*tracker.Issue, noStart bool, run string) error {
 		if noStart {
 			t.Errorf("%s rotated with --no-start: it must come back", name)
+		}
+		if run != flushRunSlug {
+			t.Errorf("%s rotated with run %q, want %s: its finisher needs the run past the worker guard", name, run, flushRunSlug)
 		}
 		rotated = append(rotated, name)
 		if name == gtm {
@@ -534,5 +538,176 @@ func TestLeadFlushCloseRotatesOldDepartmentLeads(t *testing.T) {
 	}
 	if !strings.Contains(out, "! "+gtm+" not rotated") || !strings.Contains(out, "lead rotate --lead "+gtm) {
 		t.Errorf("a failed rotate isn't said with its command:\n%s", out)
+	}
+}
+
+// The pack names the last flush's note, not a rotate note written since,
+// and warns about that one: its Next is the state file's Tomorrow notes
+// (product/lead-flush-2026-12-05's 09:55 rotate note held 11-18..11-29 items).
+func TestLeadFlushPackSkipsARotateNote(t *testing.T) {
+	proj, _ := makeFlushProject(t, "> ")
+	lead := tracker.LeadSessionName(proj)
+	dir := filepath.Join(proj.WorkDir, "sessions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 10, 28, 23, 0, 0, 0, time.Local)
+	for i, f := range []struct{ name, text string }{
+		{"2026-10-28-" + lead + ".md", "# Handoff: " + lead + ", 2026-10-28 (daily flush)\n\n## Next\n\n1. real\n"},
+		{"2026-10-29-" + lead + ".md", "# Handoff: " + lead + ", 2026-10-29 09:55 (rotate)\n\n## Next\n\n1. stale\n"},
+	} {
+		p := filepath.Join(dir, f.name)
+		if err := os.WriteFile(p, []byte(f.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at.Add(time.Duration(i)*11*time.Hour), at.Add(time.Duration(i)*11*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := runFlush(t, proj, "pack", "--run", flushRunSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Read " + filepath.Join(dir, "2026-10-28-"+lead+".md"),
+		"Newer: " + filepath.Join(dir, "2026-10-29-"+lead+".md") + ", a rotate note",
+		"can be days old",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+}
+
+// The flush's department-lead rotate end to end, its finisher run in this
+// process with the flush worker's environment (as the detached one
+// inherits it): the note and digest are written, the old session closed
+// and the lead started again. Before the fix the finisher hit lead rotate's
+// worker guard every night and the leads ran a week
+// (cli/auto-rotate-department-leads-…).
+func TestLeadFlushRotatesDepartmentLeads(t *testing.T) {
+	proj, killed := makeFlushProject(t, "idle prompt\n> ")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	proj.Departments = []tracker.Department{{Name: "Marketing"}, {Name: "Video"}}
+	lead := tracker.LeadSessionName(proj)
+	marketing := tracker.DepartmentLeadName(proj, "Marketing")
+	video := tracker.DepartmentLeadName(proj, "Video")
+	now := time.Date(2026, 10, 30, 0, 5, 0, 0, time.Local)
+	live := map[string]bool{marketing: true, video: true}
+	inner := agentrun.HasSession
+	agentrun.HasSession = func(target string) bool {
+		for name, on := range live {
+			if on && target == agentrun.Target(proj, name) {
+				return true
+			}
+		}
+		return inner(target)
+	}
+	origStarted, origStart, origBusy, origSleep, origSpawn, origKill := leadSessionStarted, leadRotateStartFinisher, leadRotateBusy, leadRotateSleep, leadRotateSpawn, closeLeadSession
+	leadSessionStarted = func(*tracker.Project, string) (time.Time, bool) { return now.AddDate(0, 0, -7), true }
+	busy := map[string]int{video: 2} // video ends its turn after two looks
+	leadRotateBusy = func(_ *tracker.Project, name string) bool { busy[name]--; return busy[name] >= 0 }
+	leadRotateSleep = func(time.Duration) {}
+	ceoKill := closeLeadSession
+	closeLeadSession = func(p *tracker.Project, name string) error {
+		if live[name] {
+			*killed = append(*killed, "close "+name)
+			live[name] = false
+			return nil
+		}
+		return ceoKill(p, name)
+	}
+	leadRotateSpawn = func(ctx *Context, dept string) error {
+		name := tracker.DepartmentLeadName(ctx.Project, dept)
+		*killed = append(*killed, "spawn "+name)
+		live[name] = true
+		return nil
+	}
+	var finishers []string
+	leadRotateStartFinisher = func(p *tracker.Project, name, run string) error {
+		args := rotateFinisherArgs(p, name, run)
+		finishers = append(finishers, strings.Join(args, " "))
+		ctx, stdout, _ := newTestContext(p, false)
+		ctx.Now = func() time.Time { return now }
+		if err := runLead(ctx, args[3:]); err != nil {
+			return fmt.Errorf("finisher %s: %w\n%s", name, err, stdout.String())
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		leadSessionStarted, leadRotateStartFinisher, leadRotateBusy, leadRotateSleep, leadRotateSpawn, closeLeadSession = origStarted, origStart, origBusy, origSleep, origSpawn, origKill
+	})
+
+	runFlush(t, proj, "note", "--run", flushRunSlug, "--file", writeTemp(t, goodNote(10)))
+	runFlush(t, proj, "summary", "--run", flushRunSlug, "--file", writeTemp(t, "A day."))
+	out, err := runFlush(t, proj, "close", "--run", flushRunSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "not rotated") {
+		t.Fatalf("a department lead was not rotated:\n%s", out)
+	}
+	want := []string{lead, "spawn " + lead, "close " + marketing, "spawn " + marketing, "close " + video, "spawn " + video}
+	if strings.Join(*killed, ",") != strings.Join(want, ",") {
+		t.Fatalf("events %v, want %v\n%s", *killed, want, out)
+	}
+	for _, f := range finishers {
+		if !strings.HasSuffix(f, "--run "+flushRunSlug) {
+			t.Errorf("finisher %q does not carry the run", f)
+		}
+	}
+	for _, name := range []string{marketing, video} {
+		for _, file := range []string{"2026-10-30-" + name + ".md", "2026-10-30-" + name + ".digest.md"} {
+			if _, err := os.Stat(filepath.Join(proj.WorkDir, "sessions", file)); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if !strings.Contains(out, "Rotating "+name+" after its turn: the finisher writes to "+rotateLogPath(name)) {
+			t.Errorf("the flush doesn't say where %s's finisher writes:\n%s", name, out)
+		}
+	}
+}
+
+// lead rotate --finish --run passes the worker guard only for the
+// worker's own lead-flush run and a department lead; without --run a
+// worker is refused as before.
+func TestLeadRotateFinishRunGuard(t *testing.T) {
+	proj, _ := makeFlushProject(t, "> ")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	proj.Departments = []tracker.Department{{Name: "Marketing"}}
+	marketing := tracker.DepartmentLeadName(proj, "Marketing")
+	origSpawn := leadRotateSpawn
+	var spawned []string
+	leadRotateSpawn = func(_ *Context, dept string) error { spawned = append(spawned, dept); return nil }
+	t.Cleanup(func() { leadRotateSpawn = origSpawn })
+	rotate := func(args ...string) error {
+		ctx, _, _ := newTestContext(proj, false)
+		return runLead(ctx, append([]string{"rotate"}, args...))
+	}
+	if err := rotate("--finish", "--lead", marketing); err == nil || !strings.Contains(err.Error(), "workers can't rotate a lead") {
+		t.Errorf("a worker without --run: %v", err)
+	}
+	if err := rotate("--finish", "--lead", tracker.LeadSessionName(proj), "--run", flushRunSlug); err == nil || !strings.Contains(err.Error(), "department or group lead only") {
+		t.Errorf("the CEO through --run: %v", err)
+	}
+	if err := rotate("--lead", marketing, "--run", flushRunSlug); err == nil || !strings.Contains(err.Error(), "--finish only") {
+		t.Errorf("--run without --finish: %v", err)
+	}
+	if err := rotate("--finish", "--lead", marketing, "--run", "high"); err == nil || !strings.Contains(err.Error(), "not your run") {
+		t.Errorf("another issue's run: %v", err)
+	}
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", "high")
+	if err := rotate("--finish", "--lead", marketing, "--run", flushRunSlug); err == nil || !strings.Contains(err.Error(), "not your run") {
+		t.Errorf("another worker with the flush's run: %v", err)
+	}
+	if len(spawned) != 0 {
+		t.Fatalf("a refused finisher started %v", spawned)
+	}
+	t.Setenv("ISSUE_VIEWER_ISSUE_SLUG", flushRunSlug)
+	if err := rotate("--finish", "--lead", marketing, "--run", flushRunSlug); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(spawned, ",") != "Marketing" {
+		t.Fatalf("spawned %v, want Marketing", spawned)
 	}
 }

@@ -173,6 +173,7 @@ func BuildAgentPromptYOLO(proj *Project, issue *Issue, wf *WorkflowConfig, workt
 	}
 
 	fields := agentPromptFields(issue, wf, currentPrompt, statusReminder, statusField, yoloOn)
+	fields["named_files"] = NamedFilesLine(briefingDir(proj, worktreePath), issue.BodyRaw)
 	if worktreePath != "" {
 		// The worktree leaves the issues tree out: a path under it in the
 		// brief only resolves from the main checkout.
@@ -277,7 +278,7 @@ func BranchSafe(slug string) bool {
 // quote them (TestDocsQuoteTheCode).
 const (
 	SandboxViewerRule = "A sandbox viewer you start by hand gets its own state dir (XDG_STATE_HOME=<sandbox>/state issue-viewer -config <sandbox>/projects.yaml), never the owner's viewer.json; never pass -record-viewer."
-	WorkerGuardRule   = "The worker guard refuses issue-cli dispatch, department add and lead spawn from your shell, even with --config on a sandbox projects.yaml: walk them in a Go test with a clean env and a private tmux server, as TestNewcomerWalkthrough (newcomer_test.go) does; never strip the guard's environment."
+	WorkerGuardRule   = "The worker guard refuses issue-cli dispatch, department add and lead spawn from your shell and scripts, even on a sandbox: cover them in a playtest cli: check (dispatch-held.yaml) or a clean-env Go test with private tmux (TestNewcomerWalkthrough in newcomer_test.go); never strip the guard's environment."
 )
 
 // WorktreePathLines are the Worktree section's lines naming, as absolute
@@ -358,6 +359,7 @@ func agentPromptFields(issue *Issue, wf *WorkflowConfig, statusGuidance, statusR
 		"status":          statusField,
 		"priority":        issue.Priority,
 		"body":            issue.BodyRaw,
+		"named_files":     "",
 	}
 	// The stop lines name the issue as <slug>; the brief is for one issue,
 	// so they carry its slug.

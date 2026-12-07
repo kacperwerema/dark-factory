@@ -2,7 +2,7 @@
 # issue-cli release that last changed it. `issue-cli workflow upgrade` compares
 # it with the template bundled in the binary and proposes newer features.
 # Set it to `custom` if this workflow is no longer based on a template.
-template: video@v0.66.0
+template: video@v0.67.0
 
 # Feature record: catalog features this file has (<id>@<version>) and the
 # ones the human declined. Written by `issue-cli workflow scan`, read by
@@ -15,6 +15,7 @@ features:
     - status-prompts@v0.36.0
     - types-of-work@v0.36.0
     - body-structure-gates@v0.36.0
+    - brief-gate@v0.67.0
     - checklist-gates@v0.36.0
     - comment-evidence-gates@v0.36.0
     - failure-hints@v0.36.0
@@ -128,6 +129,13 @@ transitions:
     actions:
       - type: "validate"
         rule: "body_not_empty"
+      # The brief is written under ## Brief before the move, so the Brief
+      # boxes below merge into it instead of arriving as an empty ## Brief.
+      - type: "validate"
+        rule: "section_min_length"
+        section: "Brief"
+        min: 40
+        hint: "write the brief under ## Brief first (topic, audience, length, where it is shown, the partner's pipeline): issue-cli append {{slug}} --section Brief --body \"...\""
       - type: "append_section"
         title: "Brief"
         body: |
@@ -141,6 +149,8 @@ transitions:
   - from: "proposal"
     to: "script"
     actions:
+      - type: "validate"
+        rule: "section_checkboxes_checked: Brief"
       - type: "require_human_approval"
         status: "script"
         owner_only: true # a creative pick that commits the spend: the owner's even in YOLO

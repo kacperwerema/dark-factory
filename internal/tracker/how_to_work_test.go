@@ -60,7 +60,7 @@ func TestHowToWorkKeepsEveryCommandOnce(t *testing.T) {
 			cli + "report-bug", cli + "create",
 			cli + "retrospective " + slug, "Subsystem workflow for Factory: ...",
 			"a backward transition", "creating or deleting issues",
-			CloseRule, `close <dup> --duplicate-of "$ISSUE_VIEWER_ISSUE_SLUG"`,
+			CloseRule,
 			"This issue is your one task", "never its .md file",
 		}
 		for _, want := range once {

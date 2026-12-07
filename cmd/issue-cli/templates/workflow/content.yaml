@@ -2,7 +2,7 @@
 # issue-cli release that last changed it. `issue-cli workflow upgrade` compares
 # it with the template bundled in the binary and proposes newer features.
 # Set it to `custom` if this workflow is no longer based on a template.
-template: content@v0.66.0
+template: content@v0.67.0
 
 # Feature record: catalog features this file has (<id>@<version>) and the
 # ones the human declined. Written by `issue-cli workflow scan`, read by
@@ -12,8 +12,10 @@ features:
     - status-prompts@v0.36.0
     - workflow-evals@v0.61.0
     - body-structure-gates@v0.36.0
+    - brief-gate@v0.67.0
     - checklist-gates@v0.36.0
     - comment-evidence-gates@v0.36.0
+    - failure-hints@v0.36.0
     - human-approval-gates@v0.36.0
     - owner-only-gates@v0.58.0
     - publish-stamp@v0.55.0
@@ -43,7 +45,7 @@ statuses:
   - name: "brief"
     description: "What to make, for whom, where it goes"
     prompt: |
-      Write the brief: what this piece is, who it is for, where it will be published (site, account, list) and what counts as done.
+      Write the brief under ## Brief (issue-cli append <slug> --section Brief --body "..."): what this piece is, who it is for, where it will be published (site, account, list) and what counts as done.
       Ask the owner about anything the brief can't say on its own, then move to draft.
   - name: "draft"
     description: "Making the piece"
@@ -71,6 +73,13 @@ transitions:
     actions:
       - type: "validate"
         rule: "body_not_empty"
+      # The brief is written under ## Brief before the move, so the Brief
+      # boxes below merge into it instead of arriving as an empty ## Brief.
+      - type: "validate"
+        rule: "section_min_length"
+        section: "Brief"
+        min: 40
+        hint: "write the brief under ## Brief first (audience, channel, what counts as done): issue-cli append {{slug}} --section Brief --body \"...\""
       - type: "append_section"
         title: "Brief"
         body: |
@@ -86,6 +95,8 @@ transitions:
     actions:
       - type: "validate"
         rule: "section_checkboxes_checked: Draft"
+      - type: "validate"
+        rule: "section_checkboxes_checked: Brief"
   - from: "owner review"
     to: "draft"
     actions:

@@ -39,6 +39,12 @@ type Report struct {
 	Version   string    `json:"version,omitempty"`
 	OS        string    `json:"os,omitempty"`
 	Command   string    `json:"command,omitempty"`
+	// CommandExit is Command's exit code from the clilog; nil when the
+	// command came from --cmd or its record has no exit.
+	CommandExit *int `json:"command_exit,omitempty"`
+	// Calls are the reporter's recent issue-cli calls, oldest first, each
+	// with its own exit: the whole chain, not only the call in Command.
+	Calls []string `json:"calls,omitempty"`
 }
 
 // Title is the report's first sentence, cut at a word boundary near
@@ -94,7 +100,17 @@ func (r Report) Context() string {
 		line("issue-cli", strings.TrimSpace(r.Version+" "+r.OS))
 	}
 	if r.Command != "" {
-		line("command", "`"+r.Command+"`")
+		cmd := "`" + r.Command + "`"
+		if r.CommandExit != nil {
+			cmd += fmt.Sprintf(" (exit %d)", *r.CommandExit)
+		}
+		line("command", cmd)
+	}
+	if len(r.Calls) > 0 {
+		b.WriteString("- recent calls, oldest first:\n")
+		for _, c := range r.Calls {
+			fmt.Fprintf(&b, "  - %s\n", c)
+		}
 	}
 	if !r.At.IsZero() {
 		line("at", r.At.UTC().Format(time.RFC3339))

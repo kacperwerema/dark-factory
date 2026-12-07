@@ -404,3 +404,45 @@ func TestFreshQueueRefusesWhenBlocked(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, out)
 	}
 }
+
+// -r runs the command again in a fresh process each time, beside the same
+// hogs (go test -count=N is one process, so its first exec happens once):
+// each failed run is named, the tally is the last line, and the exit status
+// is the first failed run's. -r 0 is a usage error.
+func TestUnderLoadRunsTheCommandInAFreshProcessPerRun(t *testing.T) {
+	run := underLoad(t, "1.00")
+	pids := filepath.Join(t.TempDir(), "pids")
+	code, out := run("-c", "1", "-m", "0", "-l", "50", "-r", "3", "--", "sh", "-c", `
+echo $$ >> "$1"
+n=$(wc -l < "$1")
+[ "$n" -eq 2 ] && exit 7
+[ "$n" -eq 3 ] && exit 5
+exit 0`, "sh", pids)
+	if code != 7 {
+		t.Errorf("exit %d, want the first failed run's 7\n%s", code, out)
+	}
+	for _, w := range []string{"run 2 of 3 exited 7", "run 3 of 3 exited 5", "under-load: 2 of 3 runs failed\n"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in:\n%s", w, out)
+		}
+	}
+	data, err := os.ReadFile(pids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, p := range strings.Fields(string(data)) {
+		seen[p] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("3 runs, want 3 processes, got pids %q", data)
+	}
+	code, out = run("-c", "0", "-m", "0", "-l", "50", "-r", "2", "--", "true")
+	if code != 0 || !strings.Contains(out, "under-load: 0 of 2 runs failed\n") {
+		t.Errorf("two passing runs: exit %d\n%s", code, out)
+	}
+	code, out = run("-c", "0", "-m", "0", "-r", "0", "--", "true")
+	if code != 2 || !strings.Contains(out, "[-r runs]") {
+		t.Errorf("-r 0: exit %d, want the usage and 2\n%s", code, out)
+	}
+}

@@ -289,14 +289,7 @@ func (s *Server) buildMemory(p *tracker.Project, prefix string, q memoryQuery, n
 		}
 		sets = append(sets, set)
 	}
-	scores := memory.Scores{}
-	for _, st := range []memory.Store{memory.ProjectStore(p.IssueDir), memory.MachineStore()} {
-		if sc, err := st.Scores(p.IssueDir); err == nil {
-			for id, u := range sc {
-				scores[id] = u
-			}
-		}
-	}
+	scores := memory.ScoresFor(p.IssueDir, memory.ProjectStore(p.IssueDir), memory.MachineStore())
 	var kept []memory.Memory
 	for _, set := range sets {
 		for _, m := range set.All() {
@@ -414,14 +407,7 @@ func (s *Server) handleMemoryJSON(w http.ResponseWriter, r *http.Request, proj *
 	// owner's view: every scope).
 	now := time.Now()
 	entities := memory.Index(append(own.Active(now), machine.Active(now)...))
-	scores := memory.Scores{}
-	for _, st := range []memory.Store{memory.ProjectStore(proj.IssueDir), memory.MachineStore()} {
-		if sc, err := st.Scores(proj.IssueDir); err == nil {
-			for id, u := range sc {
-				scores[id] = u
-			}
-		}
-	}
+	scores := memory.ScoresFor(proj.IssueDir, memory.ProjectStore(proj.IssueDir), memory.MachineStore())
 	ownList, machineList := list(own), list(machine)
 	scores.Attach(ownList)
 	scores.Attach(machineList)

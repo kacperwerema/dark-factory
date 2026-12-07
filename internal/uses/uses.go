@@ -40,6 +40,12 @@ const (
 // maxFile is the largest file read: a bigger one is data, not source.
 const maxFile = 1 << 20
 
+// lstat and readFile are how Scan reads a file, once each (a test counts).
+var (
+	lstat    = os.Lstat
+	readFile = os.ReadFile
+)
+
 // Name is one route or test id to look for.
 type Name struct {
 	Text string
@@ -154,6 +160,7 @@ func Scan(root string, files []string, names []Name) ([]Result, error) {
 		out[i] = Result{Name: n.Text, Kind: n.Kind}
 		hits[i] = map[string][]Hit{}
 	}
+	keys := newKeySet(names)
 	seen := map[string]bool{}
 	for _, f := range files {
 		group := GroupOf(f)
@@ -162,7 +169,7 @@ func Scan(root string, files []string, names []Name) ([]Result, error) {
 		}
 		seen[f] = true
 		full := filepath.Join(root, filepath.FromSlash(f))
-		info, err := os.Lstat(full)
+		info, err := lstat(full)
 		if os.IsNotExist(err) {
 			continue // tracked, deleted in the checkout
 		}
@@ -172,7 +179,7 @@ func Scan(root string, files []string, names []Name) ([]Result, error) {
 		if !info.Mode().IsRegular() || info.Size() > maxFile {
 			continue
 		}
-		src, err := os.ReadFile(full)
+		src, err := readFile(full)
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +197,7 @@ func Scan(root string, files []string, names []Name) ([]Result, error) {
 		}
 		for ln, line := range lines {
 			in = within(group, in, line)
-			if !anyKey(names, line) {
+			if !keys.any(line) {
 				continue
 			}
 			text := norm(line)
@@ -242,12 +249,17 @@ var (
 func within(group, in, line string) string {
 	switch group {
 	case Sessions:
+		if !strings.Contains(line, "id:") {
+			return in
+		}
 		if m := stepRe.FindStringSubmatch(line); m != nil {
 			return m[1]
 		}
 	case Tests, Code:
-		if m := funcRe.FindStringSubmatch(line); m != nil {
-			return m[1]
+		if strings.HasPrefix(line, "func ") {
+			if m := funcRe.FindStringSubmatch(line); m != nil {
+				return m[1]
+			}
 		}
 		// The line after a func's closing brace starts a new declaration.
 		if line != "" && strings.ContainsAny(line[:1], "cvt/") {
@@ -260,13 +272,27 @@ func within(group, in, line string) string {
 // hole stands for a part of a name that is built when the code runs.
 const hole = "\x01"
 
+// guarded is a regexp with the text every match of it holds: a line
+// without that text is left alone, and most lines lack it.
+type guarded struct {
+	re    *regexp.Regexp
+	needs string
+}
+
+func (g guarded) replace(line, with string) string {
+	if !strings.Contains(line, g.needs) {
+		return line
+	}
+	return g.re.ReplaceAllString(line, with)
+}
+
 var (
-	holeRes = []*regexp.Regexp{
-		regexp.MustCompile(`\{\{[^}]*\}\}`),                  // Go template action
-		regexp.MustCompile(`\$?\{[^{}\s]*\}`),                // {project}, ${slug}
-		regexp.MustCompile(`"\s*\+[^+"'` + "`" + `]*\+\s*"`), // "a" + x + "b"
-		regexp.MustCompile(`'\s*\+[^+"'` + "`" + `]*\+\s*'`), // 'a' + x + 'b'
-		regexp.MustCompile(`%[+#]?[sdvq]`),                   // a Sprintf verb
+	holeRes = []guarded{
+		{regexp.MustCompile(`\{\{[^}]*\}\}`), "{{"},                 // Go template action
+		{regexp.MustCompile(`\$?\{[^{}\s]*\}`), "{"},                // {project}, ${slug}
+		{regexp.MustCompile(`"\s*\+[^+"'` + "`" + `]*\+\s*"`), "+"}, // "a" + x + "b"
+		{regexp.MustCompile(`'\s*\+[^+"'` + "`" + `]*\+\s*'`), "+"}, // 'a' + x + 'b'
+		{regexp.MustCompile(`%[+#]?[sdvq]`), "%"},                   // a Sprintf verb
 	}
 	angleRe = regexp.MustCompile(`([/.])<[a-z][a-z0-9 _-]*>`) // /p/<project>/x in prose
 )
@@ -275,25 +301,25 @@ var (
 var hostRe = regexp.MustCompile(`https?://[^/\s"'<>` + "`" + `]*`)
 
 func normalise(line string) string {
-	line = hostRe.ReplaceAllString(line, "")
-	for _, re := range holeRes {
-		line = re.ReplaceAllString(line, hole)
+	line = guarded{hostRe, "://"}.replace(line, "")
+	for _, g := range holeRes {
+		line = g.replace(line, hole)
 	}
-	line = angleRe.ReplaceAllString(line, "${1}"+hole)
+	line = guarded{angleRe, "<"}.replace(line, "${1}"+hole)
 	return strings.ReplaceAll(line, "&amp;", "&")
 }
 
 // shellHoleRes are the parts a shell builds, read before normalise: its host
 // pattern would eat the end of ${base:-http://host}.
-var shellHoleRes = []*regexp.Regexp{
-	regexp.MustCompile(`\$\([^()]*\)`),          // $(cmd)
-	regexp.MustCompile(`\$\{[^{}]*\}`),          // ${base}, ${base:-x}
-	regexp.MustCompile(`\$(?:[A-Za-z_]\w*|\d)`), // $base, $1
+var shellHoleRes = []guarded{
+	{regexp.MustCompile(`\$\([^()]*\)`), "$("},         // $(cmd)
+	{regexp.MustCompile(`\$\{[^{}]*\}`), "${"},         // ${base}, ${base:-x}
+	{regexp.MustCompile(`\$(?:[A-Za-z_]\w*|\d)`), "$"}, // $base, $1
 }
 
 func shellNormalise(line string) string {
-	for _, re := range shellHoleRes {
-		line = re.ReplaceAllString(line, hole)
+	for _, g := range shellHoleRes {
+		line = g.replace(line, hole)
 	}
 	return normalise(line)
 }
@@ -307,12 +333,89 @@ const (
 	exact
 )
 
-// anyKey is whether line holds the literal text one of names needs: most
-// lines name nothing, and the regexps are the cost of a scan.
-func anyKey(names []Name, line string) bool {
+// keySet is the literal text of every name, built once per scan: most
+// lines name nothing, and the regexps are the cost of a scan. A sweep names
+// a hundred or more, so a line is read once for all of them, not once each.
+type keySet struct {
+	all bool // a wildcard: every line may name it
+	// few is every key while there are no more than fewKeys: a
+	// strings.Contains each beats a pass of Go over every byte.
+	few []string
+	// indexed is a set of more: short holds the one-byte keys; pairs the
+	// longer ones by their first two bytes, and has marks the pairs it
+	// holds (a map lookup per byte would cost more than the scan it saves).
+	indexed bool
+	short   [256]bool
+	has     [1 << 16 / 64]uint64
+	pairs   map[uint16][]string
+}
+
+// fewKeys is the most keys a line is searched for one by one.
+const fewKeys = 8
+
+func newKeySet(names []Name) *keySet {
+	ks := &keySet{pairs: map[uint16][]string{}}
+	seen := map[string]bool{}
 	for _, n := range names {
-		if k := n.key(); k == "" || strings.Contains(line, k) {
+		k := n.key()
+		switch {
+		case k == "":
+			ks.all = true
+		case seen[k]:
+		default:
+			ks.few = append(ks.few, k)
+		}
+		seen[k] = true
+	}
+	if len(ks.few) > fewKeys {
+		for _, k := range ks.few {
+			ks.index(k)
+		}
+		ks.few, ks.indexed = nil, true
+	}
+	return ks
+}
+
+// index files k under its first byte or two.
+func (ks *keySet) index(k string) {
+	switch {
+	case len(k) == 1:
+		ks.short[k[0]] = true
+	default:
+		p := uint16(k[0])<<8 | uint16(k[1])
+		ks.has[p/64] |= 1 << (p % 64)
+		ks.pairs[p] = append(ks.pairs[p], k)
+	}
+}
+
+// any is whether line holds one of the keys.
+func (ks *keySet) any(line string) bool {
+	if ks.all {
+		return true
+	}
+	if !ks.indexed {
+		for _, k := range ks.few {
+			if strings.Contains(line, k) {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		if ks.short[line[i]] {
 			return true
+		}
+		if i+1 == len(line) {
+			continue
+		}
+		p := uint16(line[i])<<8 | uint16(line[i+1])
+		if ks.has[p/64]&(1<<(p%64)) == 0 {
+			continue
+		}
+		for _, k := range ks.pairs[p] {
+			if strings.HasPrefix(line[i:], k) {
+				return true
+			}
 		}
 	}
 	return false
@@ -351,7 +454,11 @@ var (
 
 func routeTokens(line string, goFile bool) []routeToken {
 	var out []routeToken
-	for _, m := range pathRe.FindAllStringSubmatchIndex(line, -1) {
+	var paths [][]int
+	if strings.Contains(line, "/") {
+		paths = pathRe.FindAllStringSubmatchIndex(line, -1)
+	}
+	for _, m := range paths {
 		lead, p := line[m[2]:m[3]], line[m[4]:m[5]]
 		switch {
 		case lead != "" && !strings.HasSuffix(lead, hole) && !strings.HasSuffix(lead, ":"):
@@ -369,10 +476,12 @@ func routeTokens(line string, goFile bool) []routeToken {
 		tok.segs = routeSegs(p)
 		out = append(out, tok)
 	}
-	for _, m := range bareRe.FindAllStringSubmatch(line, -1) {
-		out = append(out, routeToken{query: splitQuery(m[1][1:])})
+	if strings.Contains(line, "?") {
+		for _, m := range bareRe.FindAllStringSubmatch(line, -1) {
+			out = append(out, routeToken{query: splitQuery(m[1][1:])})
+		}
 	}
-	if goFile { // the viewer's own route table: rest is the path after /p/<project>/
+	if goFile && strings.Contains(line, "rest") { // the viewer's own route table: rest is the path after /p/<project>/
 		for _, m := range restRe.FindAllStringSubmatch(line, -1) {
 			out = append(out, routeToken{segs: routeSegs("/" + m[1]), open: strings.HasSuffix(m[1], "/")})
 		}
@@ -517,6 +626,9 @@ var idTokenRe = regexp.MustCompile(`[a-z][a-z0-9_\x01-]*(?:\.[a-z0-9_*#\x01-]+)*
 
 func idTokens(line string) []idToken {
 	var out []idToken
+	if !strings.Contains(line, ".") { // every id has a dot
+		return nil
+	}
 	for _, m := range idTokenRe.FindAllStringIndex(line, -1) {
 		text := line[m[0]:m[1]]
 		if m[0] > 0 && wordByte(line[m[0]-1]) || m[1] < len(line) && wordByte(line[m[1]]) || !strings.Contains(text, ".") {

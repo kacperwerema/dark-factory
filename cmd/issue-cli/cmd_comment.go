@@ -111,7 +111,9 @@ func runComment(ctx *Context, args []string) error {
 
 // warnMissingDecisionRefs prints a warning: line for each decision text
 // cites that has no D-n line (tracker.MissingCommentRefs): a number cited
-// from recall. Never a refusal; a board that won't load prints nothing.
+// from recall, or another issue's decision cited bare, which the warning
+// says to name as <issue>#D-n. Never a refusal; a board that won't load
+// prints nothing.
 func warnMissingDecisionRefs(ctx *Context, slug, text string) {
 	if !strings.Contains(text, "D-") {
 		return
@@ -122,7 +124,12 @@ func warnMissingDecisionRefs(ctx *Context, slug, text string) {
 	}
 	x := tracker.BuildDecisionIndex(issues, tracker.ClosedIssueFunc(ctx.Project))
 	for _, m := range tracker.MissingCommentRefs(text, slug, x) {
-		fmt.Fprintf(ctx.Stdout, "warning: this comment %s; correct it: issue-cli comment %s --amend --text \"…\"\n", m.Describe(), slug)
+		hint := ""
+		if m.Own {
+			hint = fmt.Sprintf(" (another issue's decision: name it, <issue>#%s)", m.ID)
+		}
+		line := fmt.Sprintf("warning: this comment %s; correct it: issue-cli comment %s --amend --text \"…\"", m.Describe(), slug)
+		fmt.Fprintln(ctx.Stdout, line+hint)
 	}
 }
 

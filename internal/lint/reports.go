@@ -172,7 +172,7 @@ func unsourcedVendorFacts(env *Env, list []*outputs.Output, slug, kind string) [
 	}
 	// The owner read it and approved it as it stands: a warning now asks
 	// for a change nobody will make.
-	if newest == nil || newest.State == outputs.StateApproved || newest.State == outputs.StatePublished {
+	if newest == nil || newest.State == outputs.StateApproved || newest.State == outputs.StateQueued || newest.State == outputs.StatePublished {
 		return nil
 	}
 	text, ok := outputs.ReadMarkdown(env.Project, newest)

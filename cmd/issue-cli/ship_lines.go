@@ -115,7 +115,16 @@ func printShippingBlock(ctx *Context, issue *tracker.Issue, issues []*tracker.Is
 		if d, ok := dispatchBase(issue); ok {
 			want, known = d.BaseBranch, true
 		}
+		tip := want
+		if !known {
+			tip = "main"
+			if !st.DetachedAtTip(tip) {
+				tip = "master"
+			}
+		}
 		switch {
+		case st.DetachedAtTip(tip):
+			fmt.Fprintf(w, "Ships into %s: the main checkout is on a detached HEAD at its tip (a deploy of that commit leaves one); issue-cli ship checks %s out there, no file changed, then merges, checks and fast-forwards.\n", tip, tip)
 		case known && st.Branch != want:
 			fmt.Fprintf(w, "⚠ The main checkout has %s checked out, not %s (this issue's base). Stop and ask the lead which branch this issue ships into before fast-forwarding.\n", st.Label(), want)
 		case !known && st.Branch != "main" && st.Branch != "master":

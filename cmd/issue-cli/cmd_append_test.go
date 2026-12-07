@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,21 +89,25 @@ func TestAppendSectionMergesIntoItsSubheadingsAndSaysSo(t *testing.T) {
 	}
 }
 
-// A body whose block is a sibling section's heading still lands inside the
-// target section, as before; the append now warns that the heading is there
-// twice.
-func TestAppendSectionWarnsWhenItWritesADuplicateHeading(t *testing.T) {
+// A body whose block is a sibling section's heading used to land inside the
+// target section and leave ## Notes there twice; it is refused now (D-4 of
+// cli/replace-section-x-body-file-a-body-with-heading-lines-creates-new), the
+// file unchanged, with the ### form and the append that adds to ## Notes.
+func TestAppendSectionRefusesASiblingSectionHeading(t *testing.T) {
 	proj, slug, issuePath := makeSimpleProject(t, "in progress")
 	data := readFile(t, issuePath) + "\n## Plan\nP\n\n## Notes\nN\n"
 	if err := os.WriteFile(issuePath, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ctx, _, stderr := newTestContext(proj, false)
-	if err := runAppend(ctx, []string{slug, "--section", "Plan", "--body", "More plan\n\n## Notes\nM"}); err != nil {
-		t.Fatalf("append: %v", err)
+	ctx, _, _ := newTestContext(proj, false)
+	err := runAppend(ctx, []string{slug, "--section", "Plan", "--body", "More plan\n\n## Notes\nM"})
+	if err == nil {
+		t.Fatalf("append wrote a sibling heading into ## Plan:\n%s", readFile(t, issuePath))
 	}
-	if want := "warning: the issue now has ## Notes twice in one place"; !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+	assertContains(t, err.Error(), "line 3: ## Notes  →  ### Notes")
+	assertContains(t, err.Error(), "issue-cli append "+slug+" --section Notes --body '<text>'")
+	if got := readFile(t, issuePath); got != data {
+		t.Errorf("a refused append changed the file:\n%s", got)
 	}
 }
 
@@ -236,4 +241,36 @@ func TestAppendReplaceOneLineBodyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContains(t, issueBody(t, issuePath), "## Must not\n- c\n- b\n")
+}
+
+// append --replace with only part of a line is refused, and the refusal
+// names the line that holds the text and the call with the whole line, so a
+// caller whose chain hides the exit code still reads what to send (retro
+// sweep o-20261206-13fc cause 5, D-1). Text in several lines names each.
+func TestAppendReplacePartialLineNamesTheWholeLine(t *testing.T) {
+	proj, slug, issuePath := makeSimpleProject(t, "in progress")
+	data := readFile(t, issuePath) + "\n## Notes\n- Risk: tbd\n- [ ] a foo\n- [ ] b foo\nkeep\n"
+	if err := os.WriteFile(issuePath, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	risk, a := fileLine(t, issuePath, "- Risk: tbd"), fileLine(t, issuePath, "- [ ] a foo")
+	for _, tc := range []struct{ old, want, whole string }{
+		{"Risk: tbd", fmt.Sprintf("--replace 'Risk: tbd' is only part of line %d of section \"Notes\"", risk), "issue-cli append " + slug + " --section Notes --replace '- Risk: tbd' --body '- Risk: none'"},
+		{"- Risk: tb", fmt.Sprintf("--replace '- Risk: tb' is only part of line %d of section \"Notes\"", risk), "--replace '- Risk: tbd'"},
+		{"foo", fmt.Sprintf("--replace foo is part of 2 lines of section \"Notes\" (%d, %d)", a, a+1), "give the whole line"},
+	} {
+		ctx, out, _ := newTestContext(proj, false)
+		err := runAppend(ctx, []string{slug, "--section", "Notes", "--replace", tc.old, "--body", "- Risk: none"})
+		if err == nil {
+			t.Fatalf("%q: no refusal:\n%s", tc.old, out)
+		}
+		for _, want := range []string{tc.want, tc.whole, "replace matches whole lines only"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: refusal lacks %q:\n%s", tc.old, want, err)
+			}
+		}
+	}
+	if got := readFile(t, issuePath); got != data {
+		t.Fatalf("the refused call changed the issue:\n%s", got)
+	}
 }

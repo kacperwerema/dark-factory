@@ -212,7 +212,7 @@ func TestRunCheckSectionAllErrors(t *testing.T) {
 	if err := runCheck(ctx, []string{slug, "--section", "Design", "--all", "D1"}); err == nil {
 		t.Fatal("expected error combining --all with ids")
 	}
-	if err := runCheck(ctx, []string{slug, "--section", "Nope", "--all"}); err == nil || !strings.Contains(err.Error(), "no checkboxes in section") {
+	if err := runCheck(ctx, []string{slug, "--section", "Nope", "--all"}); err == nil || !strings.Contains(err.Error(), `has no "## Nope" section`) {
 		t.Fatalf("expected missing-section error, got %v", err)
 	}
 }

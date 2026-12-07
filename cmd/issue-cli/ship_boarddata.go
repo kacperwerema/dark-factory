@@ -45,15 +45,28 @@ func branchFiles(ctx *Context, issue *tracker.Issue) (files []string, known bool
 	if !ok {
 		return nil, false
 	}
-	mergeBase, ok := git("merge-base", main, "HEAD")
+	head = strings.TrimSpace(head)
+	// Named by sha, merge-base and diff are answered from the git cache
+	// (tracker.GitCached) when this branch's commits were asked before: a
+	// transition asks before the move and again after it.
+	cached := func(args ...string) (string, bool) {
+		out, err := tracker.GitCached(b.Worktree, args...)
+		return out, err == nil
+	}
+	var mergeBase string
+	if mainSHA := tracker.BranchHead(root, main); mainSHA != "" {
+		mergeBase, ok = cached("merge-base", mainSHA, head)
+	} else {
+		mergeBase, ok = git("merge-base", main, "HEAD")
+	}
 	if !ok {
 		return nil, false
 	}
-	head, mergeBase = strings.TrimSpace(head), strings.TrimSpace(mergeBase)
+	mergeBase = strings.TrimSpace(mergeBase)
 	if head == mergeBase && head != base {
 		return nil, false
 	}
-	diff, ok := git("diff", "--name-only", "--no-renames", "-z", mergeBase, head)
+	diff, ok := cached("diff", "--name-only", "--no-renames", "-z", mergeBase, head)
 	if !ok {
 		return nil, false
 	}

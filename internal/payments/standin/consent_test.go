@@ -206,9 +206,14 @@ func TestWithdrawalTwoStep(t *testing.T) {
 	}
 	first := e.Withdrawal.RequestedAt
 
-	// A second press shows the first receipt and sends nothing again.
+	// A second press shows the first receipt (its time in Warsaw, the pl
+	// default zone) and sends nothing again.
+	warsaw, err := time.LoadLocation("Europe/Warsaw")
+	if err != nil {
+		t.Fatal(err)
+	}
 	*now = now.Add(time.Hour)
-	if code, body := post(t, k.url+"/withdraw/"+co.PaymentID, form); code != 200 || !strings.Contains(body, first.Format("2006-01-02 15:04")) {
+	if code, body := post(t, k.url+"/withdraw/"+co.PaymentID, form); code != 200 || !strings.Contains(body, first.In(warsaw).Format("2006-01-02 15:04 MST")) {
 		t.Errorf("second press: %d\n%s", code, body)
 	}
 	if n := k.app.count(payments.EventWithdrawalRequested); n != 1 {

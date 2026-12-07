@@ -72,8 +72,14 @@ func libEnv(t *testing.T, root, bin string, extra ...string) []string {
 
 func runMachine(t *testing.T, body string, extra ...string) libRun {
 	t.Helper()
+	return runMachineIn(t, t.TempDir(), body, extra...)
+}
+
+// runMachineIn is runMachine in the project root root, which may already
+// hold run records.
+func runMachineIn(t *testing.T, root, body string, extra ...string) libRun {
+	t.Helper()
 	bash := needBash(t)
-	root := t.TempDir()
 	bin, _ := fakeIssueCLI(t, t.TempDir())
 	path := writeScript(t, root, "demo", "#!/usr/bin/env bash\n# issue: demo/thing\nsource \"$CHECKS_LIB\"\n"+body)
 	cmd := exec.Command(bash, path)

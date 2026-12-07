@@ -30,7 +30,9 @@ bytes, which avoids shell mangling of backticks and parentheses in inline code.
 To fix one line of a section instead of adding a correction paragraph, name
 the line exactly with --replace: the one line that reads it (leading and
 trailing spaces aside) becomes --body. No match, or several, is refused with
-the section's numbered lines. (Same as issue-cli replace --match.) To replace
+the section's numbered lines. (Same as issue-cli replace --match.) Text that
+is only part of a line is refused too, naming that line and the call with the
+whole line to send. To replace
 a whole section, use issue-cli replace <slug> --section "<name>" --body-file <file>;
 a bare --replace is refused with both commands named. --replace can't delete
 a line, and it swaps one line for one line: an empty --body, or several lines
@@ -113,6 +115,10 @@ func runAppend(ctx *Context, args []string) error {
 		}
 		next, ok, err := tracker.AppendIssueBody(body, text)
 		if strings.TrimSpace(section) != "" {
+			level := tracker.SectionLevel(body, section)
+			if stray := tracker.StrayHeadings(tracker.AppendSectionText(text, section), level); stray != nil {
+				return body, false, strayHeadingsError(issue.Slug, section, level, stray)
+			}
 			next, ok, err = tracker.AppendIssueBodyToSection(body, section, text, force)
 		}
 		if err == nil && ok {
@@ -233,6 +239,11 @@ func appendReplace(ctx *Context, slug, section, old, text string, force bool) er
 			// --body reads \n as a line break; --replace takes the line literally.
 			return multiLineReplaceError(ctx, slug, section, normalizeEscapedText(old))
 		}
+		if strings.Contains(err.Error(), "matches no line") {
+			if partial := partialReplaceError(ctx, slug, section, old, text); partial != nil {
+				return partial
+			}
+		}
 		// Name the line the caller gave, not the regexp built from it.
 		msg := strings.Replace(err.Error(), "--match "+strconv.Quote(re.String()), "--replace "+shell.Quote(strings.TrimSpace(old)), 1)
 		msg = strings.Replace(msg, "narrow it or pass --line", "give the whole line, or pick one by number: issue-cli replace "+slug+" --section "+shell.Quote(section)+" --line <n> --text '<new line>'", 1)
@@ -241,6 +252,45 @@ func appendReplace(ctx *Context, slug, section, old, text string, force bool) er
 		}
 	}
 	return err
+}
+
+// partialReplaceError is the refusal of append --replace whose text is only
+// part of a line of the section: it names that line and the call with the
+// whole line, or, when several lines hold it, those lines (D-1). Nil when no
+// line holds the text, or the issue can't be read: the plain no-match
+// refusal stands.
+func partialReplaceError(ctx *Context, slug, section, old, text string) error {
+	issue, _, err := findIssueOrErr(ctx, slug)
+	if err != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(issue.FilePath)
+	if err != nil {
+		return nil
+	}
+	want := strings.TrimSpace(old)
+	content, at := tracker.SectionLinesAt(issue.BodyRaw, section)
+	start := tracker.BodyFirstLine(string(raw)) + at - 1 // the file line of content[0]
+	var hits []int
+	for i, l := range content {
+		if strings.Contains(l, want) {
+			hits = append(hits, i)
+		}
+	}
+	quoted, sec := shell.Quote(want), shell.Quote(section)
+	switch len(hits) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("failed to replace: --replace %s is only part of line %d of section %q; replace matches whole lines only:\n%s\n\nWith the whole line:\n  issue-cli append %s --section %s --replace %s --body %s",
+			quoted, start+hits[0], section, tracker.NumberLines(content, hits, start), slug, sec, shell.Quote(strings.TrimSpace(content[hits[0]])), shell.Quote(text))
+	}
+	nums := make([]string, len(hits))
+	for i, h := range hits {
+		nums[i] = strconv.Itoa(start + h)
+	}
+	return fmt.Errorf("failed to replace: --replace %s is part of %d lines of section %q (%s); replace matches whole lines only: give the whole line of the one you mean, or pick it by number (issue-cli replace %s --section %s --line <n> --text '<new line>'):\n%s",
+		quoted, len(hits), section, strings.Join(nums, ", "), slug, sec, tracker.NumberLines(content, hits, start))
 }
 
 // bareReplaceError refuses append --replace without the old line: the caller

@@ -895,3 +895,48 @@ func TestCheckDepartmentsSpendConnectors(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckReleaseSchedule: a release: that doesn't parse, and a queued
+// output two days past its date, are departments findings (AC9).
+func TestCheckReleaseSchedule(t *testing.T) {
+	env := lintProject(t, minimalWorkflow, nil)
+	p := env.Project
+	p.Departments = []tracker.Department{
+		{Name: "Marketing", Release: &tracker.ReleaseSchedule{PerDay: "1-2", PerWeek: 10}},
+		{Name: "Sales", Release: &tracker.ReleaseSchedule{PerDay: "lots"}},
+	}
+	add := env.Now.Add(-5 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	late := env.Now.Add(-3 * 24 * time.Hour).Format(time.RFC3339)
+	soon := env.Now.Add(-time.Hour).Format(time.RFC3339)
+	var lines []string
+	for _, o := range []struct{ id, at string }{{"o-1", late}, {"o-2", soon}} {
+		lines = append(lines,
+			`{"op":"add","id":"`+o.id+`","date":"`+add+`","department":"marketing","title":"Post `+o.id+`","kind":"post","url":"https://a.example/`+o.id+`"}`,
+			`{"op":"review","id":"`+o.id+`","date":"`+add+`","state":"approved","quote":"ok","by":"owner"}`,
+			`{"op":"queue","id":"`+o.id+`","date":"`+add+`","at":"`+o.at+`","by":"agent"}`)
+	}
+	path := outputs.LogPath(p)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range checkDepartments(env) {
+		got = append(got, f.Where+": "+f.Message+" → "+f.Fix)
+	}
+	all := strings.Join(got, "\n")
+	for _, want := range []string{
+		`projects.yaml (Sales): release: per_day "lots": a count of 1 or more (2) or a range (1-2)`,
+		"output o-1 (Post o-1) was due to go live",
+		"issue-cli output release --dry-run",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "o-2") || strings.Contains(all, "(Marketing): release:") {
+		t.Errorf("a fresh queued output or a good schedule flagged:\n%s", all)
+	}
+}

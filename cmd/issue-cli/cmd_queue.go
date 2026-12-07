@@ -237,6 +237,24 @@ func leadWaits(proj *tracker.Project, me Identity, issues []*tracker.Issue) []is
 	return out
 }
 
+// afterShipWaits are the landed issues' after-ship checks with no verdict
+// from the lead yet (proof.IssueAfterShipWaits), for the issues in me's
+// scope.
+func afterShipWaits(proj *tracker.Project, me Identity, issues []*tracker.Issue) []issueLeadWait {
+	var out []issueLeadWait
+	closed := tracker.ClosedIssueFunc(proj)
+	for _, issue := range issues {
+		if outOfScope(proj, me, issue, "checks after ship") != "" {
+			continue
+		}
+		for _, w := range proof.IssueAfterShipWaits(issue, closed) {
+			out = append(out, issueLeadWait{Slug: issue.Slug, LeadWait: w})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
+	return out
+}
+
 // printLeadWaits prints the tick's "Waits on you" block: each command and
 // the one line that runs it.
 func printLeadWaits(w io.Writer, proj *tracker.Project, waits []issueLeadWait) {

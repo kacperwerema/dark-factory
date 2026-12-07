@@ -235,3 +235,27 @@ func TestConfigPicksProvider(t *testing.T) {
 		t.Errorf("state_dir beside the config: %v", err)
 	}
 }
+
+// TestCheckNamesConsentZoneAndMissingRefundKeys: check prints the zone the
+// buyer's times are shown in, and names a pack's missing refund keys.
+func TestCheckNamesConsentZoneAndMissingRefundKeys(t *testing.T) {
+	setSecrets(t)
+	path := writeConfig(t, config("127.0.0.1:8787", "http://127.0.0.1:3000/ev")+"consent:\n  lang: pl\n")
+	if code, out := runKit("check", "-config", path); code != 0 || !strings.Contains(out, "times in Europe/Warsaw") || strings.Contains(out, "texts lack") {
+		t.Errorf("check with the built-in pack: exit %d\n%s", code, out)
+	}
+	var kept []string
+	for _, line := range strings.Split(string(payments.BuiltinTextsYAML()), "\n") {
+		if !strings.Contains(line, "refund_receipt_body") {
+			kept = append(kept, line)
+		}
+	}
+	dir := filepath.Dir(path)
+	if err := os.WriteFile(filepath.Join(dir, "texts.yaml"), []byte(strings.Join(kept, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path = writeConfig(t, config("127.0.0.1:8787", "http://127.0.0.1:3000/ev")+"consent:\n  texts: "+filepath.Join(dir, "texts.yaml")+"\n  timezone: Europe/Berlin\n")
+	if code, out := runKit("check", "-config", path); code != 0 || !strings.Contains(out, "times in Europe/Berlin") || !strings.Contains(out, "texts lack en.refund_receipt_body, pl.refund_receipt_body") {
+		t.Errorf("check with a pack lacking the refund keys: exit %d\n%s", code, out)
+	}
+}

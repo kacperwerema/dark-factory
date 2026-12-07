@@ -400,7 +400,7 @@ func buildStatusJSON(m *StatusModel) statusJSON {
 
 // handleStatusJSON serves the bridge model the frame posts to project pages.
 func (s *Server) handleStatusJSON(w http.ResponseWriter, r *http.Request, proj *tracker.Project, prefix string) {
-	m, err := s.loadStatus(proj, prefix)
+	m, err := s.loadStatusCached(proj, prefix)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

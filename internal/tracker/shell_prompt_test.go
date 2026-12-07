@@ -14,7 +14,7 @@ func TestShellPromptSection(t *testing.T) {
 	if !strings.HasPrefix(all, "\n\n## Shell on this machine\n\n") {
 		t.Fatalf("missing heading: %q", all)
 	}
-	for _, want := range []string{"doesn't word-split", "quote them (`'*.go'`)", "`/usr/bin/git`", "rtk proxy", "`t.Log` lines", "`rtk proxy go test -v …`", "`make validate > \"$(git rev-parse --git-path validate.log)\" 2>&1`", "watch that file", "the worktree's own git dir", "a shared /tmp name", "`validate: red so far: <step>`", "stop and fix it", "The verdict is the last `validate:` line", "`rtk grep` is ripgrep", "`--include` fails", "false \"0 matches\"", "`-g '*.go'`", "Never pipe or chain a command whose exit code decides the next step", "\"no verdict\" from auto mode", "send that call alone", "`sed -i ''`", "no `-c`", "`/bin/cp`"} {
+	for _, want := range []string{"doesn't word-split", "quote them (`'*.go'`)", "`/usr/bin/git`", "rtk proxy", "`t.Log` lines", "`rtk proxy go test -v …`", "`make validate > \"$(git rev-parse --git-path validate.log)\" 2>&1`", "watch that file", "the worktree's own git dir", "a shared /tmp name", "`validate: red so far: <step>`", "stop and fix it", "The verdict is the last `validate:` line", "Wait for `^validate: (PASS|FAIL)`, not any `validate:` line", "`rtk grep`", "`--include` fails", "`/usr/bin/grep`", "Never pipe or chain a command whose exit code decides the next step", "\"no verdict\"", "resend the rewrite alone", "`sed -i ''`", "no `-c`", "`/bin/cp`"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("section missing %q: %q", want, all)
 		}
@@ -88,5 +88,22 @@ func TestBriefingShellNotesCoverZshTraps(t *testing.T) {
 	}
 	if bash := ShellPromptSection(ShellFacts{Shell: "bash", BSD: true}, ProjectTests{}); strings.Contains(bash, "`echo =====`") {
 		t.Errorf("bash machine got the zsh traps: %s", bash)
+	}
+}
+
+// rtk's hook turns a plain grep into rtk grep, which is not grep: its -v is
+// --verbose (it prints the matches), a directory with -c/-l/-o and no -r
+// fails, --include finds nothing and -g before the pattern goes to BSD grep
+// as an invalid option. The notes send those to /usr/bin/grep, which the hook
+// leaves alone, and say to re-send a call the hook rewrote alone.
+func TestShellNotesSayRtkGrepIsNotGrep(t *testing.T) {
+	s := ShellPromptSection(ShellFacts{Shell: "zsh", BSD: true, RTK: true}, ProjectTests{CI: "make validate", Go: true})
+	for _, want := range []string{"`-v` is verbose (no invert)", "`-c`/`-l`/`-o` on a dir need `-r`", "`--include` fails", "use `/usr/bin/grep`", "a hook rewrote it or a call beside it", "resend the rewrite alone"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("shell notes missing %q: %s", want, s)
+		}
+	}
+	if strings.Contains(s, "use `-g ") {
+		t.Errorf("shell notes recommend -g, which rtk grep passes to BSD grep before the pattern: %s", s)
 	}
 }

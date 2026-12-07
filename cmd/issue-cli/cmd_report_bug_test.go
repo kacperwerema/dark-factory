@@ -323,6 +323,59 @@ func TestReportBugLastCommandFromClilog(t *testing.T) {
 	}
 }
 
+// A report filed after a shell chain names the call that failed, with its
+// exit, not the chain's last command, and lists the chain with each exit.
+func TestReportBugNamesTheFailingCallOfAChain(t *testing.T) {
+	f := newReportBugFixture(t, "", engineEntry)
+	logPath := filepath.Join(f.dir, "agent.clilog")
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339) }
+	lines := []string{
+		`{"ts":"` + at(20*time.Minute) + `","args":["--project","kestrel","show"],"exit":1}`,
+		`{"ts":"` + at(3*time.Minute) + `","args":["--project","kestrel","output","publish","d099"],"exit":1}`,
+		`{"ts":"` + at(2*time.Minute) + `","args":["--project","kestrel","show"],"exit":0}`,
+		`{"ts":"` + at(time.Minute) + `","args":["--project","fixture","transition","x"],"exit":2}`,
+		`{"ts":"` + at(time.Minute) + `","args":["--project","kestrel","queue","add","x"],"exit":0}`,
+		`{"ts":"` + at(0) + `","args":["--project","kestrel","report-bug","x"]}`,
+	}
+	os.WriteFile(logPath, []byte(strings.Join(lines, "\n")+"\n"), 0644)
+	t.Setenv("ISSUE_CLI_LOG", logPath)
+
+	f.run(t, false, "Output publish exits 1 on success")
+	body := f.cliBugs(t)[0].BodyRaw
+	for _, want := range []string{
+		"- command: `issue-cli --project kestrel output publish d099` (exit 1)",
+		"- recent calls, oldest first:\n  - `issue-cli --project kestrel output publish d099` exit 1 at " + at(3*time.Minute) +
+			"\n  - `issue-cli --project kestrel show` exit 0 at " + at(2*time.Minute) +
+			"\n  - `issue-cli --project kestrel queue add x` exit 0 at " + at(time.Minute) + "\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body lacks %q:\n%s", want, body)
+		}
+	}
+	for _, not := range []string{"fixture", "report-bug x"} {
+		if strings.Contains(body, not) {
+			t.Fatalf("body has %q:\n%s", not, body)
+		}
+	}
+}
+
+// When no call in the window failed, the command is the newest call with its
+// exit 0: the exit the agent saw came from something else.
+func TestReportBugNoFailedCallNamesTheNewestWithExitZero(t *testing.T) {
+	f := newReportBugFixture(t, "", engineEntry)
+	logPath := filepath.Join(f.dir, "agent.clilog")
+	now := time.Now().UTC()
+	os.WriteFile(logPath, []byte(`{"ts":"`+now.Add(-time.Minute).Format(time.RFC3339)+`","args":["--project","kestrel","checklist"],"exit":0}`+"\n"), 0644)
+	t.Setenv("ISSUE_CLI_LOG", logPath)
+
+	f.run(t, false, "Checklist exits 1")
+	body := f.cliBugs(t)[0].BodyRaw
+	if !strings.Contains(body, "- command: `issue-cli --project kestrel checklist` (exit 0)") || strings.Contains(body, "recent calls") {
+		t.Fatalf("body:\n%s", body)
+	}
+}
+
 func TestReportBugRequiresDescription(t *testing.T) {
 	f := newReportBugFixture(t, "", engineEntry)
 	ctx, _, _ := newTestContext(f.reporter, false)

@@ -14,17 +14,22 @@ import (
 
 // The read nudge: a Claude Code PostToolUse hook in a lean worker's
 // settings (agentrun.ReadNudgeHooks) runs issue-cli hook read-nudge after
-// each tool call. When the worker's last two finished turns were each one
-// read-only call (ReadOnlyCall), it adds NudgeText to the worker's context,
-// once per such pair: the turn after could have gone in the one before.
+// each tool call. When the worker's last finished turn was one read-only
+// call (ReadOnlyCall) and the running call reads too (the hook input's
+// tool_name and tool_input), the running turn is a follow-on read: it adds
+// NudgeText to the worker's context, once per running turn, so the next
+// turn batches what is left.
 //
-// The running call's own message is not in the transcript while its tool
-// runs (Claude Code writes it with its result), so the hook looks only at
-// finished turns: it nudges one turn late, but needs no guess about the
-// running turn's other calls.
+// The running call's own message is usually not in the transcript while
+// its tool runs (Claude Code writes it with its result). When it is there
+// already and holds more than one call, the turn was batched: no nudge.
+// Without it, a batched turn of reads after a one-read turn can draw the
+// nudge once. A run's second turn is out of the hook's reach: it is chosen
+// before any hook of it runs (473 of 988 follow-on turns in the week after
+// v0.65.5; docs/agent-dispatch.md#worker-setup).
 
 // NudgeText is what the hook adds to the worker's context.
-const NudgeText = "Read nudge: your last two turns were each one read-only call (grep, sed -n, cat, git, issue-cli show). Every turn re-reads the whole context: put every read a step needs in one message (parallel tool calls) or one command."
+const NudgeText = "Read nudge: your last turn and this one were each one read-only call (grep, sed -n, cat, git, issue-cli show). Every turn re-reads the whole context. Next turn: put every read left for this step in that one message (parallel tool calls) or one command, then act on what you read."
 
 // nudgeTail is how much of the transcript's end the hook reads: the last
 // two turns and their results.
@@ -35,6 +40,10 @@ type hookInput struct {
 	SessionID      string `json:"session_id"`
 	TranscriptPath string `json:"transcript_path"`
 	ToolUseID      string `json:"tool_use_id"`
+	ToolName       string `json:"tool_name"`
+	ToolInput      struct {
+		Command string `json:"command"`
+	} `json:"tool_input"`
 }
 
 // ReadNudge reads a PostToolUse hook's input from in and writes the hook's
@@ -87,17 +96,20 @@ func WorkerHook(in io.Reader, out io.Writer, stateDir string, rotate Rotator) er
 
 // nudge reports whether the read nudge is due, and records it.
 func nudge(hi hookInput, stateDir string) bool {
-	turns := finishedTurns(hi.TranscriptPath, hi.ToolUseID)
-	if len(turns) < 2 {
+	if hi.ToolName == "" || !ReadOnlyCall(hi.ToolName, hi.ToolInput.Command) {
 		return false
 	}
-	prev, last := turns[len(turns)-2], turns[len(turns)-1]
-	if !prev.singleRead() || !last.singleRead() {
+	turns, running := finishedTurns(hi.TranscriptPath, hi.ToolUseID)
+	if len(turns) < 1 || !turns[len(turns)-1].singleRead() {
 		return false
 	}
+	if running != nil && !running.singleRead() {
+		return false // the running turn batched its calls
+	}
+	last := turns[len(turns)-1]
 	state := filepath.Join(stateDir, safeName(hi.SessionID))
 	if b, err := os.ReadFile(state); err == nil && strings.TrimSpace(string(b)) == last.id {
-		return false // this pair was nudged already (another call of the turn)
+		return false // nudged already (another call of the running turn)
 	}
 	if os.MkdirAll(stateDir, 0o700) == nil {
 		_ = os.WriteFile(state, []byte(last.id+"\n"), 0o600)
@@ -136,16 +148,16 @@ func (t nudgeTurn) singleRead() bool { return t.calls == 1 && t.readOnly }
 
 // finishedTurns are the main thread's assistant messages in the end of the
 // transcript at path, in order, leaving out the one holding the running
-// call (running, when Claude Code wrote it already).
-func finishedTurns(path, running string) []nudgeTurn {
+// call; that one comes back as cur when Claude Code wrote it already.
+func finishedTurns(path, running string) (out []nudgeTurn, cur *nudgeTurn) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	off := st.Size() - nudgeTail
 	if off < 0 {
@@ -153,7 +165,7 @@ func finishedTurns(path, running string) []nudgeTurn {
 	}
 	data := make([]byte, st.Size()-off)
 	if _, err := f.ReadAt(data, off); err != nil && err != io.EOF {
-		return nil
+		return nil, nil
 	}
 	if off > 0 { // the first line is cut: drop it
 		if i := bytes.IndexByte(data, '\n'); i >= 0 {
@@ -205,13 +217,15 @@ func finishedTurns(path, running string) []nudgeTurn {
 			}
 		}
 	}
-	var out []nudgeTurn
 	for _, id := range order {
-		if !skip[id] {
+		if skip[id] {
+			t := *byID[id]
+			cur = &t
+		} else {
 			out = append(out, *byID[id])
 		}
 	}
-	return out
+	return out, cur
 }
 
 // safeName keeps a session id to a file name's safe characters.

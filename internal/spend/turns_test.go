@@ -272,3 +272,44 @@ func TestLoadTurnsCountsDryRunsAndFollowOnReads(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadTurnsCountsFollowOnRunsByLength(t *testing.T) {
+	f := kindsFixture(t)
+	at := func(m int) time.Time { return time.Date(2026, 10, 28, 9, m, 0, 0, time.UTC) }
+	is := f.issues[0]
+	read := func(id string, m int) string { return toolTurn(id, "Read", at(m), 100, "/repo/"+id+".go") }
+	run := func(id string, m int) string { return toolTurn(id, "Bash", at(m), 100, "go test ./internal/x") }
+	f.write(f.worktree(is.Slug), "a.jsonl", "agent-seo-page-refresh",
+		read("a1", 1), read("a2", 2), // a run of 2
+		run("x1", 3),
+		read("b1", 4), // a run of 1: none
+		run("x2", 5),
+		read("c1", 6), read("c2", 7), read("c3", 8), // a run of 3
+		run("x3", 9),
+		read("d1", 10), read("d2", 11), read("d3", 12), read("d4", 13), read("d5", 14), read("d6", 15), // 6: 5+
+	)
+	// The session's end closes its last run: a run of 2 here, never joined
+	// to the next session's reads.
+	f.write(f.worktree(is.Slug), "b.jsonl", "agent-seo-page-refresh",
+		read("e1", 20), read("e2", 21), read("e3", 22), read("e4", 23), // a run of 4
+	)
+	rep := LoadTurns(f.p, f.issues, "", kSince, kUntil, Options{ProjectsDir: f.projects})
+	if len(rep.Issues) != 1 {
+		t.Fatalf("issues: %+v", rep.Issues)
+	}
+	want := map[string]int{"2": 1, "3": 1, "4": 1, "5+": 1}
+	if got := rep.Issues[0].FollowOnRuns; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("runs %v, want %v", got, want)
+	}
+	if got := rep.Total.FollowOnRuns; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("total runs %v, want %v", got, want)
+	}
+	// Each run of n holds n-1 follow-on read-only turns: 1+2+3+5.
+	if it := rep.Issues[0]; it.FollowOnReadOnly != 11 {
+		t.Errorf("follow-on read-only %d, want 11", it.FollowOnReadOnly)
+	}
+	data, _ := json.Marshal(rep.Issues[0])
+	if !strings.Contains(string(data), `"follow_on_runs":{"2":1,"3":1,"4":1,"5+":1}`) {
+		t.Errorf("JSON lacks the runs: %s", data)
+	}
+}

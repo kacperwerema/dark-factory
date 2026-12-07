@@ -19,13 +19,17 @@ import (
 // version's bytes as they are, then a section titled heading with body. A
 // heading the document already has is refused (replacing a section is
 // Revise's, with the whole file), as is everything Revise refuses.
-func AppendSection(p *tracker.Project, id, heading, body, note, by string, now time.Time) (*Output, error) {
+func AppendSection(p *tracker.Project, id, heading, body, note, by string, now time.Time, opts ...ReviseOptions) (*Output, error) {
+	var opt ReviseOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
 	list, _ := Load(p)
 	o, err := Find(list, id)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkRevisable(p, o); err != nil {
+	if err := checkRevisable(p, o, opt); err != nil {
 		return nil, err
 	}
 	if !o.IsMarkdown() {
@@ -48,7 +52,7 @@ func AppendSection(p *tracker.Project, id, heading, body, note, by string, now t
 	if err := os.WriteFile(src, next, 0o600); err != nil {
 		return nil, err
 	}
-	return revise(p, o, src, note, by, now)
+	return revise(p, o, src, note, by, now, opt)
 }
 
 // plainName is the newest version's file name without the id (and version)

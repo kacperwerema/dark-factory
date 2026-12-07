@@ -16,9 +16,9 @@ each step prints `validate: <step> <seconds>s` when it ends and
 them as the run's `steps` in `.ci/runs/<sha>.json`, and `issue-cli ci status`
 names the slowest):
 read that line, not a wrapper's exit code (a backgrounded `make validate > log; echo $?`
-reports the echo's 0). `VALIDATE_STEPS=` runs a subset. In a linked worktree it also writes its whole output, stderr too, to `VALIDATE_LOG` as it runs, by default the worktree's own git dir (`git rev-parse --git-path validate.log`), and its first line names the file, `validate: log <path>`: one file per worktree, never a shared /tmp name another session's run can overwrite, and outside the work tree, where a growing file would make go test's cache miss for every test that walks the checkout. `VALIDATE_LOG=<file>` names another, `VALIDATE_LOG=` turns it off, the main checkout has none, and a run already redirected into that file (`make validate > "$(git rev-parse --git-path validate.log)" 2>&1`, the briefing's shell note) is not written twice (`TestValidateWritesItsLogIntoTheWorktreesGitDir`). A PASS of the whole step list, with no other make variable set by hand, a clean tree (untracked files too) at start and end, and HEAD unmoved, adds `<sha> <UTC time> <seconds>s` to `ship/validated` in the same git dir, and `issue-cli ship` doesn't run the check again on that commit (`TestValidateRecordsItsPassPerCommit`): commit everything, docs and changelog too, before the run you mean to ship on.
+reports the echo's 0). To wait for it (a Monitor, an until-loop), match `^validate: (PASS|FAIL)`, never any `validate:` line: the first line is `validate: log` or `validate: full log`. `issue-cli ship` doesn't echo its check's `validate: PASS`; its own verdict is its last line, the only one matching `^ship: (NOT )?LANDED`. `VALIDATE_STEPS=` runs a subset. In a linked worktree it also writes its whole output, stderr too, to `VALIDATE_LOG` as it runs, by default the worktree's own git dir (`git rev-parse --git-path validate.log`), and its first line names the file, `validate: log <path>`: one file per worktree, never a shared /tmp name another session's run can overwrite, and outside the work tree, where a growing file would make go test's cache miss for every test that walks the checkout. `VALIDATE_LOG=<file>` names another, `VALIDATE_LOG=` turns it off, the main checkout has none, and a run already redirected into that file (`make validate > "$(git rev-parse --git-path validate.log)" 2>&1`, the briefing's shell note) is not written twice (`TestValidateWritesItsLogIntoTheWorktreesGitDir`). One run at a time per log: validate takes `<log>.lock`, a directory holding its pid and start time, beside `VALIDATE_LOG` and beside `VALIDATE_FULL_LOG` when it is a fixed file, and removes it when it ends; a second run while that pid lives prints `validate: refused: another make validate (pid <n>, since <time>) is writing <log>: …` and `validate: FAIL (another validate is writing <log>)` and exits 2 without touching either log, and a lock whose pid is gone is taken over. A shell redirect into the log truncates it before make starts, which no rule can stop: wait for the first run (`kill -0 <pid>`) or give each run its own `VALIDATE_LOG=` and `VALIDATE_FULL_LOG=` (`TestValidateRefusesWhileAnotherRunWritesItsLog`). `make validate-stop` (same `VALIDATE_LOG=` and `VALIDATE_FULL_LOG=`) stops the run in the lock and every process under it (TERM, then KILL after `VALIDATE_STOP_WAIT` seconds, 10), removes both locks and ends each log with `validate: FAIL (stopped by make validate-stop)`; a lock whose run is gone is only removed, and with no run it says so and exits 0 (`TestValidateStopCancelsARunAndReleasesItsLog`). A PASS of the whole step list, with no other make variable set by hand, a clean tree (untracked files too) at start and end, and HEAD unmoved, adds `<sha> <UTC time> <seconds>s` to `ship/validated` in the same git dir, and `issue-cli ship` doesn't run the check again on that commit (`TestValidateRecordsItsPassPerCommit`): commit everything, docs and changelog too, before the run you mean to ship on.
 
-Outside CI, `make validate` prints the short form (`VALIDATE_OUTPUT=short`): stdout keeps `validate: full log <path>`, the `red so far` and `main has` lines, the total and the verdict, so a PASS is three lines; on FAIL, before the total, each red step's first 20 lines that aren't noise (starting at the first `--- FAIL`, `FAIL` or `panic:` line when there is one; go test's `ok` and no-test lines, passing tests, the go and make command lines, make's warnings, blank lines) follow `validate: <step> red, its first lines (all of it: <path>):`, each indented two spaces. The whole output, every step's and stderr, goes to that full log, `VALIDATE_FULL_LOG`: in a linked worktree `git rev-parse --git-path validate-full.log` beside `validate.log`, which now holds the short form; elsewhere a new file under TMPDIR that is kept. Read the failing step's tail there (`grep -n -- '--- FAIL' <path>`, `tail -n 60 <path>`), never the whole file. With `CI` set (local CI's runner, GitHub Actions) and under `issue-cli ship`, which sets `VALIDATE_OUTPUT=full`, stdout is the whole output as before: local CI's step lines and failing tests and ship's failing packages and main-fix hints are read from it (`TestValidateShortOutputKeepsTheVerdictAndTheRedLines`, `TestShipsCheckGetsMakeValidatesWholeOutput`).
+Outside CI, `make validate` prints the short form (`VALIDATE_OUTPUT=short`): stdout keeps `validate: full log <path>`, the `red so far` and `main has` lines, the total and the verdict, so a PASS is three lines; on FAIL, before the total, each red step's first 20 lines that aren't noise (starting at the first `--- FAIL`, `FAIL` or `panic:` line when there is one; go test's `ok` and no-test lines, passing tests, the go and make command lines, make's overriding and ignoring-old warnings in GNU make 4.x's `recipe` and make 3.81's `commands` wording, blank lines) follow `validate: <step> red, its first lines (all of it: <path>):`, each indented two spaces. The whole output, every step's and stderr, goes to that full log, `VALIDATE_FULL_LOG`: in a linked worktree `git rev-parse --git-path validate-full.log` beside `validate.log`, which now holds the short form; elsewhere a new file under TMPDIR that is kept. Read the failing step's tail there (`grep -n -- '--- FAIL' <path>`, `tail -n 60 <path>`), never the whole file. With `CI` set (local CI's runner, GitHub Actions) and under `issue-cli ship`, which sets `VALIDATE_OUTPUT=full`, stdout is the whole output as before: local CI's step lines and failing tests and ship's failing packages and main-fix hints are read from it (`TestValidateShortOutputKeepsTheVerdictAndTheRedLines`, `TestShipsCheckGetsMakeValidatesWholeOutput`). A Makefile test that appends stub targets to a copy of the Makefile builds it with `stubMakefile` (internal/viewer/makefile_validate_test.go), which takes out the real rule of each target it stubs: a target defined twice makes every make run print an overriding warning into the step logs.
 
 ### Test tiers
 
@@ -41,7 +41,7 @@ The parsers that read and write the owner's files have Go fuzz targets in intern
 
 ### Guard tests
 
-`make guard-check` runs the guard tests alone, in about 10 seconds: run it after your first commit that touches `cmd/` or `internal/` (the commit-msg hook says so), not first at `make validate`. Each guard test that fails gets a `guard-check: <test>` line under the go test output with its rule from the table below, the table's file:line and the page that says more. Every test in `scripts/guard-tests.txt` has one row here (`TestGuardTestsTableNamesEveryGuardTest`); a row's cells hold no `|`. The list's order doesn't matter, so it merges with `merge=union` (`.gitattributes`, `TestGuardListMergesByUnion`): two branches that add neighbouring lines don't conflict there. This table does not: keep both rows by hand.
+`make guard-check` runs the guard tests alone, in about 10 seconds: run it after your first commit that touches `cmd/` or `internal/` (the commit-msg hook says so), not first at `make validate`. On every branch commit the hook also names the two limits a test file meets as it is created or grows, each with its guard test and fix: a staged `.go` file over 900 lines or over the 1000-line cap (`TestNoGoFileOverAThousandLines`), a staged test's `os.WriteFile` or `os.Chmod` with an execute bit outside `standin.Write` (`TestAdoptedTestsWriteStandInsThroughTheHelper`), and a production function under `cmd/` or `internal/` that gains a bare `exec.Command` without an `execNoDeadline` line (`TestEveryExecCommandHasADeadlineOrIsListed`). It also names a file a guard wants changed with a staged one: a department template file whose pin in `internal/depttemplate/testdata/current.sha256` still holds its old hash (`TestBundledFilesChangeOnlyWithTheirEarlierHash`), a `docs/patterns/playtest` guide whose generated copy differs (`TestPlaytestGuidesInSync`), and a workflow template whose stamp no catalog entry has, or an entry past it (`TestWorkflowFeatureCatalogMatchesBundledTemplates`). Before the edit, `issue-cli affected --files <files>` lists the guards a template, playtest guide, `internal/briefing` file or doc page meets, with one `go test` line per package. Each guard test that fails gets a `guard-check: <test>` line under the go test output with its rule from the table below, the table's file:line and the page that says more. Every test in `scripts/guard-tests.txt` has one row here (`TestGuardTestsTableNamesEveryGuardTest`); a row's cells hold no `|`. The list's order doesn't matter, so it merges with `merge=union` (`.gitattributes`, `TestGuardListMergesByUnion`): two branches that add neighbouring lines don't conflict there. This table does not: keep both rows by hand.
 
 | Test | Rule | More |
 |---|---|---|
@@ -65,7 +65,7 @@ The parsers that read and write the owner's files have Go fuzz targets in intern
 | `TestDocNumbersInSync` | docs/numbers.md is generated from the constants: run `go generate ./internal/docnumbers/...`, never edit it by hand. | [Numbers](numbers.md) |
 | `TestDocNumbersCopiesAgree` | A sentence that quotes a number reads the constant's value: change the sentence, the constant is the source. | [Numbers](numbers.md) |
 | `TestLintChecksListedInDocs` | Every registered lint check has a bullet under "The checks" in the lint family, and every bullet names one. | [Adding a lint check](CLI/overview.md#adding-a-lint-check) |
-| `TestEveryExecCommandHasADeadlineOrIsListed` | A production `exec.Command` (outside `_test.go`, cmd/playtest, cmd/viewer-memory and tools) runs as `exec.CommandContext` with a stated limit, or its function is in execNoDeadline (internal/procs/exec_deadline_test.go) with why it may wait; a read on the lead tick or a viewer request takes a limit (agentrun.ReadOutput for tmux and ps), and an entry whose function has none left is removed from the list. | [A loaded machine](#a-loaded-machine) |
+| `TestEveryExecCommandHasADeadlineOrIsListed` | A production `exec.Command` (outside `_test.go`, cmd/playtest, cmd/viewer-memory and tools) runs as `exec.CommandContext` with a stated limit, or its function is in execNoDeadline (internal/procs/exec_deadline_test.go) with why it may wait; a read on the lead tick or a viewer request takes a limit (agentrun.ReadOutput for tmux and ps), and an entry whose function has none left is removed from the list. Moving an `exec.Command` into a new function changes its key (`<file> <func>`): rename the entry, or the moved call is new to the test and the old line is stale (both turn it red). | [A loaded machine](#a-loaded-machine) |
 | `TestEveryCallerGoesThroughThePackage` | Go code runs mem-guard and compares memory only through internal/memguard: no copy of its lines or load comparisons. | [Code Structure](code-structure.md) |
 | `TestEveryGoBuildInATestGoesThroughTestbin` | A test that needs a binary of this module asks testbin.Path for it, never its own `go build`. | [Code Structure](code-structure.md) |
 | `TestEveryTimeLimitGoesThroughTheHelper` | A test with a time limit runs through timing.Check, never its own clock comparison. | [A loaded machine](#a-loaded-machine) |
@@ -135,15 +135,18 @@ A rule with one place in the code has a test that walks the tree and fails on a 
 
 A test of a process (a viewer, a stand-in agent, a worker) waits for the state the process writes last, such as its final record or the file renamed into place, never for the first sign that it started: an earlier state still has writes to come, and the test then reads half a result. It never plants state in a store a live process also writes (a state file, a log, a board folder): the process overwrites it, or the two interleave. It starts the process on an empty store of its own and lets the process write it, or stops the process before it writes the fixture.
 
-A test that signals a process it started also ends what that process started: a process stopped by a signal exits where it is, and a child it left running (a `tmux` client making `$TMUX_TMPDIR/tmux-<uid>`) can write into the test's `t.TempDir` while its cleanup removes it ("directory not empty"), or after. Start it as its own process group and end the group, as `startGroup` and `endGroup` do in `cmd/issue-cli/cmd_lead_tick_signal_test.go`.
+A test that signals a process it started also ends what that process started: a process stopped by a signal exits where it is, and a child it left running (a `tmux` client making `$TMUX_TMPDIR/tmux-<uid>`) can write into the test's `t.TempDir` while its cleanup removes it ("directory not empty"), or after. Start it as its own process group and end the group, as `startGroup` and `endGroup` do in `cmd/issue-cli/cmd_lead_tick_signal_test.go`. The group is gone when `kill(-pgid, 0)` gives ESRCH, not when it stops giving nil: on macOS a group whose last member is a zombie nobody has reaped yet gives EPERM, and under load that lasts (`endPgid` waits for ESRCH).
 
 ## macOS and Linux
 
 It has to pass on macOS as well as Linux. `make linux-check` runs the public
 CI's steps (.github/workflows/ci.yml) in an `ubuntu:24.04` container on the
-working tree: apt tmux, shellcheck and curl, Go through GOTOOLCHAIN, a non-root user,
+working tree: apt tmux, shellcheck, curl, and gcc with libc6-dev (go test -race
+needs cgo, as on the runner), Go through GOTOOLCHAIN, a non-root user,
 `PLAYTEST_CHROME=none`; it needs docker and refuses when `mem-guard check` is
 blocked, and its last line is `linux-check: PASS` or `linux-check: FAIL (<step>)`.
+When its image build fails with BuildKit's `lease does not exist` (another
+`docker build` ran at the same time), it says so and to rerun it alone, and exits 2.
 `make linux-check PKG=./internal/x RUN=TestY` runs only that `go test` there
 (either variable alone works) and says the run was a subset.
 Run it for a change to ci.yml, lib.sh, file ordering, tmux parsing or anything
@@ -212,11 +215,23 @@ binaries ahead are over 10 s) and a cached file's result can be lost, so every
 `standin.Write`, a cache hit included, and lib.sh's `stand_in` run the no-op
 before they return: no timed wait or poll after it pays the check. What differs between tests (a fixture, a log path) comes from the
 environment, so a stand-in keeps one body.
+A git shim (a `git` on PATH that logs or counts calls, then runs the real one)
+is such a stand-in: write it with `standin.Write`, a constant body whose log
+path and real git come from environment variables, and a fresh repo per count
+(m-eb3453's how-to: `issue-cli memory show m-eb3453`).
 `TestAdoptedTestsWriteStandInsThroughTheHelper` holds every `_test.go` in
 the module to it; a mode that is no stand-in says `not a stand-in: <why>`.
 BSD `script` has no `-c` (internal/checks `ptyCommand`), and tests that
 dispatch use `terminal: none`; an unset terminal is i3-msg where it is on
 PATH and headless elsewhere (`agentrun.TerminalNone`).
+
+### When Docker hangs
+
+`make linux-check` and the Linux playtests need docker. When a docker call
+hangs, a worker does not restart Docker: it is shared by every worker on the
+machine, and a restart kills their containers. The worker posts a
+`question:` comment (`issue-cli comment "question: docker hangs on <command>"`)
+and stops; the owner restarts Docker (2026-12-05, for issue 871).
 
 ## A loaded machine
 
@@ -275,13 +290,29 @@ the primary checkout's `issues/` beside the git common dir, since a worktree
 has none, and a skip on a fresh clone with no board; `LIVE_BOARD=<dir>`
 names another. A stand-in clock that ticks on every `now()`
 must not be read by a poll loop whose tick count depends on speed. To check a test under
-load, `scripts/under-load.sh [-c cpu] [-m mb] [-l load] -- <command>` runs it beside
+load, `scripts/under-load.sh [-c cpu] [-m mb] [-l load] [-r runs] -- <command>` runs it beside
 a CPU and memory hog it starts and stops itself (refuses when `mem-guard
 check` is blocked, stops at 70%). It has a load cap too, `-l` (default 4× the
 cores, against the 1-minute load): past it with its busy loops counted it
 does not start (exit 4), and once the load gets there it stops its hogs and
 lets the command finish without them: it prints the reason, and the exit
-status is the command's.
+status is the command's. To repeat a test, use `-r <runs>`, not `go test
+-count=<runs>`: `-count` is one process, so TestMain (a `buildTestBinaries`)
+and the first exec of each file it builds happen once, in the first run;
+`-r` starts the command again for each run beside the same hogs, names
+each failed run, ends with `<failed> of <runs> runs failed` and exits with
+the first failed run's status. Past the load cap the later runs go without
+hogs, and that last line names the run where they stopped.
+
+### Timing a branch build
+
+A perf criterion on an issue-cli command is measured on two builds made the same way, not the branch's `./issue-cli` against the installed one. A file named `./issue-cli` at the root of a checkout is a branch build, and every call it makes runs the stale-build check beside the command (cmd/issue-cli/stale_build.go): two git calls on a current build, and on a build older than its code a walk of `cmd/` and `internal/` too. Measured on 2026-12-06 (best of 7, `--help`): 0.09 s for a current branch build and for the same binary copied out, 0.13 s for a stale one; the walk can reach 250 ms on a cold disk. So:
+
+1. Build the branch, then copy it out of the checkout, where the check stays quiet: `D="$(git rev-parse --git-path timing)"; mkdir -p "$D"; /bin/cp ./issue-cli "$D/issue-cli"`.
+2. Build the old code the same way, outside the checkout too: `mkdir -p "$D/old" && git archive main | tar -x -C "$D/old"`, then `(cd "$D/old" && go build -o ../issue-cli-old ./cmd/issue-cli)`.
+3. Time both on the same input in turns, several rounds, and compare the best of each (`/usr/bin/time -p "$D/issue-cli" --project <slug> <command>`), as [`timing.Check`](#a-loaded-machine) does.
+
+In the clilog, split a command's durations by what it was given before reading its p50: `issue-cli telemetry report` splits transition by destination status ([`== Transition by destination status ==`](CLI/telemetry.md)), and a sweep of 150 names is not a single call.
 
 ### A wait in macOS's first-exec check
 

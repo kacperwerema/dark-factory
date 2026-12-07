@@ -47,7 +47,7 @@ func TestWorkerHookContextRotate(t *testing.T) {
 	run := func(state string, lines ...string) string {
 		t.Helper()
 		path := writeTranscript(t, lines...)
-		in := fmt.Sprintf(`{"session_id":"sess-1","transcript_path":%q,"tool_use_id":"tu-next"}`, path)
+		in := fmt.Sprintf(`{"session_id":"sess-1","transcript_path":%q,"tool_use_id":"tu-next","tool_name":"Read"}`, path)
 		var out strings.Builder
 		if err := WorkerHook(strings.NewReader(in), &out, state, rotate); err != nil {
 			t.Fatal(err)

@@ -537,7 +537,8 @@ func TestCheckScriptYesRefusesAStaleBranchBuild(t *testing.T) {
 	assertContains(t, out.String(), "SCRIPT-RAN")
 	stdinIsTerminal = func() bool { return false }
 
-	// Another build, named: not compared.
+	// Another build, named: not refused, but older than the code, so its
+	// record is a repro's (TestCheckScriptYesOnAnOlderCliBuildIsNotTheGatesMachineRun).
 	other := filepath.Join(t.TempDir(), "issue-cli-old")
 	standin.Write(t, other, "")
 	ctx, out, _ = newTestContext(proj, false)
@@ -545,6 +546,7 @@ func TestCheckScriptYesRefusesAStaleBranchBuild(t *testing.T) {
 		t.Fatalf("--cli elsewhere: %v\n%s", err, out)
 	}
 	assertContains(t, out.String(), "SCRIPT-RAN")
+	assertContains(t, out.String(), "kept as a repro")
 
 	// Rebuilt: runs.
 	later := future.Add(time.Minute)
@@ -591,5 +593,218 @@ exit 0
 	}
 	if p := checkScriptGate(proj, proj.LoadWorkflowForIssue(issue), issue, "human-testing"); p == nil || !strings.Contains(p.Message, "lead-tab: the last machine run failed") {
 		t.Fatalf("gate: %+v", p)
+	}
+}
+
+// An ask in a step whose --box names a box the machine checks prove hands
+// that box to the owner. The machine run and the refusal of the box say how
+// to give it back (drop the ask or move it to a step of its own, re-run),
+// and the re-run without the ask does (fundacja-oko sweep o-20261205-473f
+// cause 3).
+func TestGuidedAskOwnerBoxSaysHowToGiveItBack(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	proj, dir := makeCheckScriptFixture(t, "")
+	writeCheckScript(t, dir, "lead-tab", checkSlug, `
+step S1 "opens" --box TP3
+expect true "the tab opens"
+ask "Does it look right?"
+summary
+`)
+	ctx, out, _ := newTestContext(proj, false)
+	if err := runCheckScript(ctx, []string{checkSlug, "--yes"}); err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	hint := "the ask in step S1 of guided check lead-tab leaves TP3 to the owner; if the machine checks prove TP3, drop the ask or move it to a step of its own with an owner box (such as --box HT1), then re-run issue-cli check-script cli/lead-tab --yes"
+	assertContains(t, out.String(), `TP3  "The tab opens detached"  (guided check lead-tab step S1: needs your eyes)`+"\n    "+hint)
+
+	asWorker(t)
+	ctx, _, _ = newTestContext(proj, false)
+	err := runCheck(ctx, []string{checkSlug, "TP3"})
+	if err == nil {
+		t.Fatal("a worker ticking a box a guided check left to the owner: want a refusal")
+	}
+	assertContains(t, err.Error(), "TP3 The tab opens detached (guided check lead-tab step S1: needs your eyes)\n    "+hint)
+
+	// The way back: the ask in a step of its own on HT1, re-run, and TP3
+	// is the worker's again.
+	writeCheckScript(t, dir, "lead-tab", checkSlug, `
+step S1 "opens" --box TP3
+expect true "the tab opens"
+step S2 "looks" --box HT1
+ask "Does it look right?"
+summary
+`)
+	ctx, out, _ = newTestContext(proj, false)
+	if err := runCheckScript(ctx, []string{checkSlug, "--yes"}); err != nil {
+		t.Fatalf("re-run: %v\n%s", err, out)
+	}
+	ctx, out, _ = newTestContext(proj, false)
+	if err := runCheck(ctx, []string{checkSlug, "TP3"}); err != nil {
+		t.Fatalf("TP3 after the re-run without the ask: %v\n%s", err, out)
+	}
+}
+
+// A run marked as a repro (--repro --cli <build without the fix>) writes a
+// record the human-testing gate never reads, and its verdict is inverted:
+// the script failing shows the bug, passing means it doesn't catch it
+// (retro sweep o-20261206-13fc cause 5, D-2).
+func TestCheckScriptReproRunIsNotTheGatesMachineRun(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	wf := "statuses:\n  - name: \"testing\"\n    prompt: \"Pass issue-cli check-script <slug> --yes.\"\n  - name: \"human-testing\"\n"
+	proj, dir := makeCheckScriptFixture(t, wf)
+	writeCheckScript(t, dir, "lead-tab", checkSlug, `
+step TP3 "fixed"
+expect '"$ISSUE_CLI"' "the fix is in"
+summary
+`)
+	fixed := filepath.Join(t.TempDir(), "issue-cli")
+	standin.Write(t, fixed, "exit 0\n")
+	old := filepath.Join(t.TempDir(), "issue-cli-old")
+	standin.Write(t, old, "exit 1\n")
+	gate := func() *transitionProblem {
+		t.Helper()
+		ctx, _, _ := newTestContext(proj, false)
+		issue, _, err := findIssueOrErr(ctx, checkSlug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return checkScriptGate(proj, proj.LoadWorkflowForIssue(issue), issue, "human-testing")
+	}
+
+	ctx, out, _ := newTestContext(proj, false)
+	if err := runCheckScript(ctx, []string{checkSlug, "--yes", "--cli", fixed}); err != nil {
+		t.Fatalf("machine run: %v\n%s", err, out)
+	}
+	if p := gate(); p != nil {
+		t.Fatalf("after the passing run: %+v", p)
+	}
+
+	// The repro on the old build fails, as it should: exit 0, and the gate
+	// still reads the passing machine run.
+	ctx, out, _ = newTestContext(proj, false)
+	if err := runCheckScript(ctx, []string{checkSlug, "--repro", "--cli", old}); err != nil {
+		t.Fatalf("repro run: %v\n%s", err, out)
+	}
+	assertContains(t, out.String(), "lead-tab: repro shown: the script fails on "+old)
+	assertContains(t, out.String(), "the human-testing gate doesn't read it")
+	assertNotContains(t, out.String(), "Machine run passed.")
+	if p := gate(); p != nil {
+		t.Fatalf("after the repro run: %+v", p)
+	}
+	repros, _ := filepath.Glob(filepath.Join(dir, checks.RecordDir, "lead-tab", "*-repro.txt"))
+	if len(repros) != 1 {
+		t.Fatalf("repro records: %v", repros)
+	}
+
+	// A repro that passes doesn't catch the bug: exit 1, and still not the
+	// gate's record.
+	ctx, out, _ = newTestContext(proj, false)
+	err := runCheckScript(ctx, []string{checkSlug, "--repro", "--cli", fixed})
+	var ec *exitCodeError
+	if !errors.As(err, &ec) || ec.Code != 1 {
+		t.Fatalf("passing repro: want exit 1, got %v\n%s", err, out)
+	}
+	assertContains(t, ec.Msg, "lead-tab passed on "+fixed+": it doesn't catch the bug")
+	if p := gate(); p != nil {
+		t.Fatalf("after the passing repro: %+v", p)
+	}
+
+	// --repro without --cli would check the branch build, the fixed one.
+	ctx, _, _ = newTestContext(proj, false)
+	var ue *usageError
+	if err := runCheckScript(ctx, []string{checkSlug, "--repro"}); !errors.As(err, &ue) || !strings.Contains(ue.msg, "--repro needs --cli <build without the fix>") {
+		t.Fatalf("--repro without --cli: %v", err)
+	}
+}
+
+// A machine run whose --cli build is older than the checkout's code (a
+// deliberate red run on the build without the fix, retro sweep
+// o-20261206-b186 proposal 3) is kept as a repro record: the human-testing
+// gate still reads the branch build's passing run.
+func TestCheckScriptYesOnAnOlderCliBuildIsNotTheGatesMachineRun(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	wf := "statuses:\n  - name: \"testing\"\n    prompt: \"Pass issue-cli check-script <slug> --yes.\"\n  - name: \"human-testing\"\n"
+	proj, dir := makeCheckScriptFixture(t, wf)
+	writeCheckScript(t, dir, "lead-tab", checkSlug, `
+step TP3 "fixed"
+expect '"$ISSUE_CLI"' "the fix is in"
+summary
+`)
+	fixed := filepath.Join(t.TempDir(), "issue-cli")
+	standin.Write(t, fixed, "exit 0\n")
+	old := filepath.Join(t.TempDir(), "issue-cli-old")
+	standin.Write(t, old, "exit 1\n")
+	code := filepath.Join(dir, "cmd", "issue-cli", "main.go")
+	if err := os.MkdirAll(filepath.Dir(code), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(code, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// the fix: code newer than the old build, older than the fixed one
+	past, future := time.Now().Add(-2*time.Hour), time.Now().Add(time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(code, past.Add(time.Hour), past.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(fixed, future, future); err != nil {
+		t.Fatal(err)
+	}
+	gate := func() *transitionProblem {
+		t.Helper()
+		ctx, _, _ := newTestContext(proj, false)
+		issue, _, err := findIssueOrErr(ctx, checkSlug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return checkScriptGate(proj, proj.LoadWorkflowForIssue(issue), issue, "human-testing")
+	}
+
+	ctx, out, _ := newTestContext(proj, false)
+	if err := runCheckScript(ctx, []string{checkSlug, "--yes", "--cli", fixed}); err != nil {
+		t.Fatalf("machine run: %v\n%s", err, out)
+	}
+	if p := gate(); p != nil {
+		t.Fatalf("after the passing run: %+v", p)
+	}
+
+	// The red run on the old build fails as a run, but its record is a
+	// repro's: the gate still reads the passing run.
+	ctx, out, _ = newTestContext(proj, false)
+	err := runCheckScript(ctx, []string{checkSlug, "--yes", "--cli", old})
+	var ec *exitCodeError
+	if !errors.As(err, &ec) || ec.Code != 1 {
+		t.Fatalf("run on the old build: want exit 1, got %v\n%s", err, out)
+	}
+	assertContains(t, out.String(), old+" is older than the code it checks")
+	assertContains(t, out.String(), "the human-testing gate doesn't read it")
+	if p := gate(); p != nil {
+		t.Fatalf("after the run on the old build: %+v", p)
+	}
+	repros, _ := filepath.Glob(filepath.Join(dir, checks.RecordDir, "lead-tab", "*-repro.txt"))
+	if len(repros) != 1 {
+		t.Fatalf("repro records: %v", repros)
+	}
+
+	// A failing run on a current build still counts.
+	broken := filepath.Join(t.TempDir(), "issue-cli")
+	standin.Write(t, broken, "exit 1\n")
+	if err := os.Chtimes(broken, future, future); err != nil {
+		t.Fatal(err)
+	}
+	ctx, out, _ = newTestContext(proj, false)
+	if err := runCheckScript(ctx, []string{checkSlug, "--yes", "--cli", broken}); err == nil {
+		t.Fatalf("failing run on the current build passed\n%s", out)
+	}
+	if p := gate(); p == nil || !strings.Contains(p.Message, "the last machine run failed") {
+		t.Fatalf("after the failing run on the current build: %+v", p)
 	}
 }

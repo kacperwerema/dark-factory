@@ -36,6 +36,11 @@ func runMemoryAdd(ctx *Context, args []string) error {
 	if text == "" {
 		return &usageError{msg: `usage: issue-cli memory add "<fact>" [--kind K] [--scope S] [--issue <slug>] [--commit <sha>] [--updates <id> [--yes] | --supersedes <id> | --new|--force]`}
 	}
+	// The text's own limits (length, a secret) come first: a fact refused
+	// for another reason and then again for its length costs two rounds.
+	if err := memory.CheckText(text); err != nil {
+		return err
+	}
 	opt, err := memoryAddMode(*updates, *supersedes, *isNew || *force, *yes)
 	if err != nil {
 		return err

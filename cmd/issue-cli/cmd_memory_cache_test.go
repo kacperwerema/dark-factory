@@ -202,7 +202,28 @@ func TestMemoryAddRefusesIssueSpecific(t *testing.T) {
 	assertContains(t, errOut.String(), "warning: this reads as a note on one issue")
 }
 
-// The briefing's ## Memory and start's add line say what memory is for.
+// A fact over the length cap is refused for its length first, before the
+// --at status, the issue-note check or any store read can refuse it.
+func TestMemoryAddRefusesALongFactBeforeItsOtherChecks(t *testing.T) {
+	memoryAs(t, "worker:engine")
+	proj := goalsProject(t)
+	ctx, _ := goalsCtx(t, proj, false)
+	text := "On this issue the gate needs the Design boxes first " + strings.Repeat("x", memory.MaxText)
+	err := runMemory(ctx, []string{"add", text, "--at", "no-such-status"})
+	if err == nil {
+		t.Fatal("a fact over the cap was added")
+	}
+	assertContains(t, err.Error(), fmt.Sprintf("at most %d characters", memory.MaxText))
+	if strings.Contains(err.Error(), "no-such-status") || strings.Contains(err.Error(), "note on one issue") {
+		t.Fatalf("another check ran before the length: %v", err)
+	}
+	if all := memSet(t, proj).All(); len(all) != 0 {
+		t.Fatalf("stored %+v", all)
+	}
+}
+
+// The briefing's ## Memory and start's add line say what memory is for
+// and name the length cap.
 func TestMemoryHintsSayDurableFacts(t *testing.T) {
 	memoryAs(t, "ceo")
 	proj := goalsProject(t)
@@ -210,7 +231,11 @@ func TestMemoryHintsSayDurableFacts(t *testing.T) {
 	var w strings.Builder
 	printStartMemories(&w, ctx, &tracker.Issue{Slug: "seo-pass", Title: "SEO pass", Status: "idea"})
 	assertContains(t, w.String(), "durable project fact")
-	assertContains(t, briefing.MemoryPromptSection(proj, &tracker.Issue{Slug: "seo-pass"}), "durable project facts")
+	cap := fmt.Sprintf("at most %d characters", memory.MaxText)
+	assertContains(t, w.String(), cap)
+	brief := briefing.MemoryPromptSection(proj, &tracker.Issue{Slug: "seo-pass"})
+	assertContains(t, brief, "durable project facts")
+	assertContains(t, brief, cap)
 }
 
 // docs/memory.md describes the layers and the rules with their numbers.

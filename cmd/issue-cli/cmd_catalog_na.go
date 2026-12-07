@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kacperwerema/dark-factory/internal/privacy"
+	"github.com/kacperwerema/dark-factory/internal/proof"
 	"github.com/kacperwerema/dark-factory/internal/workflowupgrade"
 )
 
@@ -158,15 +159,43 @@ func addRecordedNA(root, file string) string {
 	if value == "" {
 		return ""
 	}
-	abs, err := filepath.Abs(file)
+	added, err := addTrailerLine(root, file, "Catalog", value)
 	if err != nil {
-		return ""
-	}
-	if _, err := catalogGit(root, "interpret-trailers", "--in-place", "--if-exists", "addIfDifferent", "--trailer", "Catalog: "+value, abs); err != nil {
 		return ""
 	}
 	if path, err := catalogNAPath(root); err == nil {
 		os.Remove(path)
 	}
+	if !added {
+		return "" // the message holds it already (an --amend, a pasted line)
+	}
 	return value
+}
+
+// addTrailerLine writes "<key>: <value>" into the commit message file at
+// the top of its trailer block, above Co-Authored-By and Signed-off-by,
+// unless the message (git's comment lines left out) holds that line in
+// any paragraph already: an --amend hands the hook the message it wrote
+// last time, and agents put such lines in their own paragraph, which
+// git's trailer block (the last paragraph) doesn't see. git
+// interpret-trailers places it above comment lines and the scissors line.
+// added is false when the line was there.
+func addTrailerLine(root, file, key, value string) (added bool, err error) {
+	abs, err := filepath.Abs(file) // git -C root would read a relative path from root
+	if err != nil {
+		return false, err
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return false, err
+	}
+	for _, v := range proof.MessageLines(stripCommitComments(string(data)), key) {
+		if strings.EqualFold(v, strings.TrimSpace(value)) {
+			return false, nil
+		}
+	}
+	if _, err := catalogGit(root, "interpret-trailers", "--in-place", "--where", "start", "--if-exists", "addIfDifferent", "--trailer", key+": "+value, abs); err != nil {
+		return false, err
+	}
+	return true, nil
 }

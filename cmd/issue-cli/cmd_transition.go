@@ -450,6 +450,9 @@ func printAfterMove(ctx *Context, wf *tracker.WorkflowConfig, issue *tracker.Iss
 	printWarnings(ctx.Stdout, leadCommentWarnings(ctx, issue.Slug, leads))
 	printWarnings(ctx.Stdout, openQuestionWarnings(ctx, issue.Slug, mv.out.OpenQuestions))
 	if isShipStatus(wf, to) {
+		if n := shipChangelogMoveNote(ctx, issue); n != "" {
+			printWarnings(ctx.Stdout, []string{n})
+		}
 		fmt.Fprintln(ctx.Stdout)
 		printShippingBlock(ctx, issue, issues)
 	}

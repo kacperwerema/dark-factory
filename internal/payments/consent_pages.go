@@ -94,7 +94,7 @@ func (s *Service) withdrawPage(form bool) http.HandlerFunc {
 		v := f.vals(rec)
 		p := page{Lang: f.lang(rec.Lang), Title: t["withdraw_title"], Lines: []string{fill(t["withdraw_intro"], v)}}
 		if prev, done := f.withdrawal(rec.PaymentID); done {
-			v["requested_at"], v["email"] = prev.RequestedAt.Format("2006-01-02 15:04 MST"), prev.Email
+			v["requested_at"], v["email"] = f.stamp(prev.RequestedAt), prev.Email
 			p.Lines = []string{fill(t["withdraw_done"], v)}
 			f.render(w, http.StatusOK, p)
 			return
@@ -163,7 +163,7 @@ func (s *Service) withdrawSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	v["requested_at"], v["email"] = wf.RequestedAt.Format("2006-01-02 15:04 MST"), wf.Email
+	v["requested_at"], v["email"] = f.stamp(wf.RequestedAt), wf.Email
 	p.Lines = []string{fill(t["withdraw_done"], v)}
 	if !wf.Delivered {
 		if err := s.sendWithdrawal(r, rec, wf.Withdrawal); err != nil {
@@ -245,13 +245,14 @@ func (s *Service) cancelSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "it was not cancelled: try again", http.StatusBadGateway)
 		return
 	}
-	v["requested_at"] = s.now().UTC().Format("2006-01-02 15:04 MST")
+	v["requested_at"] = f.stamp(s.now())
 	f.render(w, http.StatusOK, page{Lang: f.lang(rec.Lang), Title: t["cancel_title"], Lines: []string{fill(t["cancel_done"], v)}})
 }
 
 // enrich adds the consent flow's parts to an event before it goes to the
-// app: the order confirmation on payment.paid, the receipt on
-// subscription.cancelled. A copy of each message is kept.
+// app: the order confirmation on payment.paid, the refund receipt on
+// payment.refunded, the cancellation receipt on subscription.cancelled. A
+// copy of each message is kept.
 func (s *Service) enrich(ev *Event) error {
 	f := s.Consent
 	if f == nil {
@@ -282,6 +283,20 @@ func (s *Service) enrich(ev *Event) error {
 			at = s.now()
 		}
 		ev.Confirmation = f.cancelReceipt(rec, at)
+	case ev.Type == EventPaymentRefunded && ev.Payment != nil && ev.Refund != nil:
+		// A renewal's payment has no record of its own: its subscription's.
+		rec, ok := f.byPayment(ev.Payment.ID)
+		if !ok && ev.Payment.SubscriptionID != "" {
+			rec, ok = f.bySubscription(ev.Payment.SubscriptionID)
+		}
+		if !ok {
+			return nil
+		}
+		at := ev.Occurred
+		if at.IsZero() {
+			at = s.now()
+		}
+		ev.Confirmation = f.refundReceipt(rec, *ev.Refund, at)
 	}
 	if ev.Confirmation != nil {
 		return f.keepMessage(ev.Provider+"-"+ev.ID, ev.Confirmation)

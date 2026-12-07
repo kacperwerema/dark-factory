@@ -108,6 +108,11 @@ func TestShipLandsAfterACleanMerge(t *testing.T) {
 	if !strings.Contains(out.String(), "  validate: test 1s") {
 		t.Errorf("step lines not echoed:\n%s", out.String())
 	}
+	// make validate's own verdict stays in the log: ship's last line is the
+	// run's one verdict, so a watcher can't stop at a round's PASS.
+	if strings.Contains("\n"+out.String(), "\n  validate: PASS\n") {
+		t.Errorf("the check's verdict line was echoed:\n%s", out.String())
+	}
 	if len(res.Records) != 2 || !strings.HasPrefix(res.Records[0], "check PASS at ") {
 		t.Errorf("records %q", res.Records)
 	}
@@ -619,15 +624,16 @@ func TestShipRunsTheCheckWhenTheRecordDoesNotHold(t *testing.T) {
 // ship looks again before the fast-forward and leaves the tree alone.
 func TestShipRefusesWhenTheMainCheckoutDetachesDuringTheCheck(t *testing.T) {
 	f := newFixture(t)
+	f.commit(f.main, "c.txt", "c\n", "feat: c on main")
 	before := f.mainHead()
 	o := f.opts(&bytes.Buffer{})
-	o.BeforeFF = func() { git(t, f.main, "checkout", "-q", "--detach", "main") }
+	o.BeforeFF = func() { git(t, f.main, "checkout", "-q", "--detach", "main~1") }
 	res := Run(o)
-	if res.ExitCode() != ExitNotLanded || !strings.Contains(res.Reason, "has a detached HEAD checked out, not main") {
+	if res.ExitCode() != ExitNotLanded || !strings.Contains(res.Reason, "has a detached HEAD at ") || !strings.Contains(res.Reason, "checked out, not main") {
 		t.Fatalf("exit %d, reason %q", res.ExitCode(), res.Reason)
 	}
-	if got := git(t, f.main, "rev-parse", "HEAD"); got != before {
-		t.Errorf("the detached HEAD moved to %s, want %s", got, before)
+	if got := git(t, f.main, "rev-parse", "HEAD"); got != git(t, f.main, "rev-parse", "main~1") {
+		t.Errorf("the detached HEAD moved to %s", got)
 	}
 	if _, err := os.Stat(filepath.Join(f.main, "b.txt")); err == nil {
 		t.Error("the fast-forward wrote the branch's file into the main checkout")
@@ -714,5 +720,48 @@ func TestShipDoesNotWaitForANonDeployOrDeadLock(t *testing.T) {
 		if res := Run(f.opts(&bytes.Buffer{})); !res.Landed {
 			t.Errorf("%+v: %s", l, res.Verdict())
 		}
+	}
+}
+
+// A deploy of main's own tip (deploy/mac/wdroz.sh <main's SHA>) leaves the
+// main checkout on a detached HEAD with main's tree: ship checks main out
+// there, which changes no file, and lands, whether the deploy ran before ship
+// started or during its check.
+func TestShipReattachesADetachedHeadAtMainsTip(t *testing.T) {
+	for _, when := range []string{"before the run", "during the check"} {
+		t.Run(when, func(t *testing.T) {
+			f := newFixture(t)
+			var out bytes.Buffer
+			o := f.opts(&out)
+			detach := func() { git(t, f.main, "checkout", "-q", "--detach", "main") }
+			if when == "before the run" {
+				detach()
+				if plan := strings.Join(Plan(o), "\n"); !strings.Contains(plan, "detached HEAD at main's tip") {
+					t.Errorf("the plan does not say it re-attaches:\n%s", plan)
+				}
+				if b := git(t, f.main, "rev-parse", "--abbrev-ref", "HEAD"); b != "HEAD" {
+					t.Fatalf("the plan changed the main checkout to %s", b)
+				}
+			} else {
+				o.BeforeFF = detach
+			}
+			res := Run(o)
+			if !res.Landed {
+				t.Fatalf("not landed: %s\n%s", res.Verdict(), out.String())
+			}
+			if b := git(t, f.main, "symbolic-ref", "--short", "HEAD"); b != "main" {
+				t.Errorf("main checkout on %q, want main", b)
+			}
+			head := git(t, f.wt, "rev-parse", "HEAD")
+			if f.mainHead() != head {
+				t.Errorf("main at %s, want the branch's %s", f.mainHead(), head)
+			}
+			if _, err := os.Stat(filepath.Join(f.main, "b.txt")); err != nil {
+				t.Errorf("the main checkout's tree lacks the branch's file: %v", err)
+			}
+			if !strings.Contains(out.String(), "was on a detached HEAD at main's tip") {
+				t.Errorf("ship did not say it re-attached:\n%s", out.String())
+			}
+		})
 	}
 }

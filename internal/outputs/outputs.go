@@ -32,15 +32,21 @@ const (
 	OpPublish = "publish"
 	OpUse     = "use"
 	OpRevise  = "revise"
+	// OpQueue puts an approved output in the publishing queue (At its
+	// planned release); OpUnqueue takes it out (queue.go).
+	OpQueue   = "queue"
+	OpUnqueue = "unqueue"
 
 	StateReview    = "review"
 	StateApproved  = "approved"
 	StateRejected  = "rejected"
 	StatePublished = "published"
+	// StateQueued is approved and waiting for its planned release.
+	StateQueued = "queued"
 )
 
 // States are the states an output can be in, in shelf order.
-var States = []string{StateReview, StateApproved, StateRejected, StatePublished}
+var States = []string{StateReview, StateApproved, StateQueued, StateRejected, StatePublished}
 
 // MaxFileBytes is the largest file output add copies onto the shelf.
 const MaxFileBytes = 25 << 20
@@ -91,6 +97,9 @@ type Event struct {
 	// First (revise): a --path output's first revise copies the path's
 	// file onto the shelf as v1, under FilesDir; File is then v2.
 	First string `json:"first,omitempty"`
+	// Keep (revise): the approver asked for this version, so an approved
+	// or queued output stays so; Quote holds their words.
+	Keep bool `json:"keep,omitempty"`
 	// review
 	State string `json:"state,omitempty"`
 	Quote string `json:"quote,omitempty"`
@@ -98,6 +107,8 @@ type Event struct {
 	By    string `json:"by,omitempty"`
 	// use: the department key or issue slug that uses the output.
 	For string `json:"for,omitempty"`
+	// queue: the planned release time (RFC 3339, with its zone).
+	At string `json:"at,omitempty"`
 }
 
 // Output is an output with its events folded in.
@@ -135,6 +146,9 @@ type Output struct {
 	ReviewedBy string    `json:"reviewed_by,omitempty"`
 	Quote      string    `json:"quote,omitempty"`
 	Published  time.Time `json:"published,omitempty"`
+	// Planned is a queued output's planned release (queue.go); a released
+	// one keeps it, and its Published is the same time.
+	Planned time.Time `json:"planned,omitempty"`
 	// Missing: the file or path is gone.
 	Missing bool `json:"missing,omitempty"`
 	// Uses are who recorded using it (issue-cli output use), oldest first.
@@ -159,6 +173,9 @@ type Version struct {
 	Date   time.Time `json:"date"`
 	By     string    `json:"by,omitempty"`
 	Note   string    `json:"note,omitempty"`
+	// Quote: the approver's words asking for this version, when output
+	// revise --keep-approval kept the approval.
+	Quote string `json:"quote,omitempty"`
 }
 
 // Version is the output's newest version number, 1 without revisions.
@@ -382,6 +399,31 @@ func apply(byID map[string]*Output, e Event) error {
 			return fmt.Errorf("review state %q", e.State)
 		}
 		o.State, o.Reviewed, o.ReviewedBy, o.Quote = e.State, when, e.By, e.Quote
+		o.Planned = time.Time{}
+	case OpQueue:
+		o, ok := byID[e.ID]
+		if !ok {
+			return fmt.Errorf("queue of unknown output %s", e.ID)
+		}
+		at, err := time.Parse(time.RFC3339, e.At)
+		if err != nil {
+			return fmt.Errorf("queue at %q: %v", e.At, err)
+		}
+		if o.State != StateApproved && o.State != StateQueued {
+			return fmt.Errorf("queue of %s output %s", o.State, e.ID)
+		}
+		o.State, o.Planned = StateQueued, at
+		if e.URL != "" {
+			o.URL = e.URL
+		}
+	case OpUnqueue:
+		o, ok := byID[e.ID]
+		if !ok {
+			return fmt.Errorf("unqueue of unknown output %s", e.ID)
+		}
+		if o.State == StateQueued {
+			o.State, o.Planned = StateApproved, time.Time{}
+		}
 	case OpPublish:
 		o, ok := byID[e.ID]
 		if !ok {
@@ -414,8 +456,11 @@ func apply(byID map[string]*Output, e Event) error {
 		if o.File == "" { // a --path output's first revise: v1 is the path's copy
 			o.Versions = []Version{{N: 1, File: e.First, Date: o.Added, By: o.By}}
 		}
-		o.Versions = append(o.Versions, Version{N: o.Version() + 1, File: e.File, Poster: e.Poster, Date: when, By: e.By, Note: e.Note})
-		o.File, o.Poster, o.Report, o.State = e.File, e.Poster, e.Report, StateReview
+		o.Versions = append(o.Versions, Version{N: o.Version() + 1, File: e.File, Poster: e.Poster, Date: when, By: e.By, Note: e.Note, Quote: e.Quote})
+		o.File, o.Poster, o.Report = e.File, e.Poster, e.Report
+		if !e.Keep || (o.State != StateApproved && o.State != StateQueued) {
+			o.State, o.Planned = StateReview, time.Time{}
+		}
 	default:
 		return fmt.Errorf("unknown op %q", e.Op)
 	}
@@ -601,6 +646,10 @@ func Add(p *tracker.Project, in AddInput, now time.Time) (*Output, error) {
 			return nil, err
 		}
 		e.File = rel
+		if err := stemFor(p, rel, in.File); err != nil {
+			removeShelf(p, rel)
+			return nil, err
+		}
 		e.Poster, posterErr = posterFor(p, rel)
 		if strings.TrimSpace(in.Report) != "" {
 			if e.Report, err = copyFile(p, in.Department, id+"-report", in.Report); err != nil {
@@ -730,23 +779,41 @@ func copyFile(p *tracker.Project, dept, id, src string) (string, error) {
 // file onto the shelf as v1 (the repo file is never written). A published
 // output, or a link, can't be revised.
 func Revise(p *tracker.Project, id, src, note, by string, now time.Time) (*Output, error) {
+	return ReviseWith(p, id, src, note, by, now, ReviseOptions{})
+}
+
+// ReviseOptions are output revise's choices beyond the new version.
+type ReviseOptions struct {
+	// KeepApproval keeps an approved or queued output so (no second
+	// review), for a version the approver asked for; Quote is their words.
+	KeepApproval bool
+	Quote        string
+}
+
+// ReviseWith is Revise with opts.
+func ReviseWith(p *tracker.Project, id, src, note, by string, now time.Time, opts ReviseOptions) (*Output, error) {
 	list, _ := Load(p)
 	o, err := Find(list, id)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkRevisable(p, o); err != nil {
+	if err := checkRevisable(p, o, opts); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(src) == "" {
 		return nil, errors.New("output revise needs --file, the new version")
 	}
-	return revise(p, o, src, note, by, now)
+	return revise(p, o, src, note, by, now, opts)
 }
 
-// checkRevisable refuses an output that takes no new version.
-func checkRevisable(p *tracker.Project, o *Output) error {
+// checkRevisable refuses an output that takes no new version, or an
+// approval to keep that isn't there or has no approver's words.
+func checkRevisable(p *tracker.Project, o *Output, opts ReviseOptions) error {
 	switch {
+	case opts.KeepApproval && o.State != StatePublished && o.State != StateApproved && o.State != StateQueued:
+		return fmt.Errorf("output %s is %s, not approved: --keep-approval keeps an approval, and there is none to keep; revise without it", o.ID, o.State)
+	case opts.KeepApproval && strings.TrimSpace(opts.Quote) == "":
+		return errors.New("--keep-approval needs --quote, the approver's words asking for this change")
 	case o.State == StatePublished:
 		return fmt.Errorf("output %s is published: it went out as it is; add a new output for a new version", o.ID)
 	case o.File == "" && o.Path == "":
@@ -758,7 +825,7 @@ func checkRevisable(p *tracker.Project, o *Output) error {
 }
 
 // revise copies src onto the shelf as o's next version and records it.
-func revise(p *tracker.Project, o *Output, src, note, by string, now time.Time) (*Output, error) {
+func revise(p *tracker.Project, o *Output, src, note, by string, now time.Time, opts ReviseOptions) (*Output, error) {
 	if o.IsVideo() && VideoType(src) == "" {
 		return nil, fmt.Errorf("output %s is a video: the new version must be .mp4 or .webm too, got %s", o.ID, filepath.Base(src))
 	}
@@ -774,8 +841,16 @@ func revise(p *tracker.Project, o *Output, src, note, by string, now time.Time) 
 		removeShelf(p, first)
 		return nil, err
 	}
+	if err := stemFor(p, rel, src); err != nil {
+		removeShelf(p, first)
+		removeShelf(p, rel)
+		return nil, err
+	}
 	poster, posterErr := posterFor(p, rel)
 	e := Event{Op: OpRevise, ID: o.ID, Date: now.UTC().Format(time.RFC3339Nano), File: rel, First: first, Poster: poster, Note: strings.TrimSpace(note), By: by}
+	if opts.KeepApproval {
+		e.Keep, e.Quote = true, strings.TrimSpace(opts.Quote)
+	}
 	if err := Append(p, e); err != nil {
 		removeShelf(p, first)
 		return nil, fmt.Errorf("recording the revision: %w", err)
@@ -808,19 +883,19 @@ func SameTitle(list []*Output, issue, title string) *Output {
 	return nil
 }
 
-// Review records the owner's approve or reject. A published output can't
-// be reviewed again.
+// Review records the owner's approve or reject (the lead's, quote optional,
+// where LeadApproves). A published output can't be reviewed again.
 func Review(p *tracker.Project, id, state, quote, how, by string, now time.Time) (*Output, error) {
 	if state != StateApproved && state != StateRejected {
 		return nil, fmt.Errorf("review is approve or reject, got %q", state)
-	}
-	if strings.TrimSpace(quote) == "" {
-		return nil, errors.New("a review needs the owner's words (--quote)")
 	}
 	list, _ := Load(p)
 	o, err := Find(list, id)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(quote) == "" && !LeadApproves(p, o.Department) {
+		return nil, errors.New("a review needs the owner's words (--quote)")
 	}
 	if o.State == StatePublished {
 		return nil, fmt.Errorf("output %s is already published", o.ID)
@@ -840,7 +915,7 @@ func Publish(p *tracker.Project, id, link, by string, now time.Time) (*Output, e
 	if err != nil {
 		return nil, err
 	}
-	if o.State != StateApproved {
+	if o.State != StateApproved && o.State != StateQueued {
 		return nil, fmt.Errorf("output %s is %s, not approved: the owner approves it first (issue-cli output review %s approve --quote \"<the owner's words>\")", o.ID, o.State, o.ID)
 	}
 	if link != "" {

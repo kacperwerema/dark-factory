@@ -1,0 +1,349 @@
+== route /status: 14 lines (10 files read) ==
+Sessions: 1 line in 1 file
+  playtest/sessions/a.yaml:5  TP1  - open: /p/{project}/status
+Scenarios: 1 line in 1 file
+  playtest/scenarios/s/seed.sh:2  for r in status status.json; do curl "$base/p/x/$r"; done
+Tests: 2 lines in 1 file
+  internal/v/a_test.go:4  TestStatus  get(ts.URL + "/p/wb/status")
+  internal/v/a_test.go:9  // /status is the page.
+Templates: 1 line in 1 file
+  internal/v/templates/a.html:1  <a href="{{.Prefix}}/status" data-testid="page.area.element">
+Scripts and styles: 2 lines in 2 files
+  internal/v/static/a.css:1  /* /status */
+  internal/v/static/a.js:1  fetch(`/p/${slug}/status`)
+Shell scripts: 1 line in 1 file
+  scripts/check.sh:2  curl "$base/p/x/status?x=1"
+Code: 4 lines in 1 file
+  internal/v/a.go:5  route  case rest == "status":
+  internal/v/a.go:6  route  case strings.HasPrefix(rest, "status/"):
+  internal/v/a.go:8  route  href := prefix + "/status"
+  internal/v/a.go:10  route  u := fmt.Sprintf("/p/%s/status", slug)
+Docs: 2 lines in 2 files
+  README.md:1  Open /status.
+  docs/status.md:3  `/p/<project>/status` shows it; see docs/status and internal/x/status.
+Below it: 1 line more, issue-cli uses '/status/'
+
+== route /api/issues: 8 lines (10 files read) ==
+Sessions: 1 line in 1 file
+  playtest/sessions/a.yaml:9  TP2  - http: { path: "/api/issues?limit=1", contains: a }
+Scenarios: 1 line in 1 file
+  playtest/scenarios/s/seed.sh:1  curl "$base/api/issues"
+Tests: 1 line in 1 file
+  internal/v/a_test.go:5  TestStatus  get("/api/issues")
+Scripts and styles: 1 line in 1 file
+  internal/v/static/a.js:2  fetch('/api/issues?x=' + q)
+Shell scripts: 1 line in 1 file
+  scripts/check.sh:1  curl -s "${base:-http://localhost:8080}/api/issues"
+Code: 2 lines in 1 file
+  internal/v/a.go:11  route  mux.Handle("/api/issues", h)
+  internal/v/a.go:12  route  mux.Handle("/api/issues/", h)
+Docs: 1 line in 1 file
+  docs/status.md:4  http://127.0.0.1:8080/api/issues answers JSON.
+
+== test id page.area.element: 7 lines (10 files read) ==
+Sessions: 1 line in 1 file
+  playtest/sessions/a.yaml:6  TP1  - click: page.area.element
+Tests: 1 line in 1 file
+  internal/v/a_test.go:6  TestStatus  find(t, "page.area.element")
+Templates: 1 line in 1 file
+  internal/v/templates/a.html:1  <a href="{{.Prefix}}/status" data-testid="page.area.element">
+Scripts and styles: 2 lines in 2 files
+  internal/v/static/a.css:2  [data-testid="page.area.element"] { color: red }
+  internal/v/static/a.js:3  (starts it) el.dataset.testid = 'page.area.' + id
+Code: 1 line in 1 file
+  internal/v/a.go:9  route  (starts it) id := "page.area." + name
+Docs: 1 line in 1 file
+  docs/status.md:5  The page.area.element id.
+Below it: 1 line more, issue-cli uses 'page.area.element.'
+
+[
+  {
+    "name": "/status",
+    "kind": "route",
+    "files": 10,
+    "groups": [
+      {
+        "group": "Sessions",
+        "hits": [
+          {
+            "file": "playtest/sessions/a.yaml",
+            "line": 5,
+            "in": "TP1",
+            "text": "- open: /p/{project}/status"
+          }
+        ]
+      },
+      {
+        "group": "Scenarios",
+        "hits": [
+          {
+            "file": "playtest/scenarios/s/seed.sh",
+            "line": 2,
+            "text": "for r in status status.json; do curl \"$base/p/x/$r\"; done"
+          }
+        ]
+      },
+      {
+        "group": "Tests",
+        "hits": [
+          {
+            "file": "internal/v/a_test.go",
+            "line": 4,
+            "in": "TestStatus",
+            "text": "get(ts.URL + \"/p/wb/status\")"
+          },
+          {
+            "file": "internal/v/a_test.go",
+            "line": 9,
+            "text": "// /status is the page."
+          }
+        ]
+      },
+      {
+        "group": "Templates",
+        "hits": [
+          {
+            "file": "internal/v/templates/a.html",
+            "line": 1,
+            "text": "\u003ca href=\"{{.Prefix}}/status\" data-testid=\"page.area.element\"\u003e"
+          }
+        ]
+      },
+      {
+        "group": "Scripts and styles",
+        "hits": [
+          {
+            "file": "internal/v/static/a.css",
+            "line": 1,
+            "text": "/* /status */"
+          },
+          {
+            "file": "internal/v/static/a.js",
+            "line": 1,
+            "text": "fetch(`/p/${slug}/status`)"
+          }
+        ]
+      },
+      {
+        "group": "Shell scripts",
+        "hits": [
+          {
+            "file": "scripts/check.sh",
+            "line": 2,
+            "text": "curl \"$base/p/x/status?x=1\""
+          }
+        ]
+      },
+      {
+        "group": "Code",
+        "hits": [
+          {
+            "file": "internal/v/a.go",
+            "line": 5,
+            "in": "route",
+            "text": "case rest == \"status\":"
+          },
+          {
+            "file": "internal/v/a.go",
+            "line": 6,
+            "in": "route",
+            "text": "case strings.HasPrefix(rest, \"status/\"):"
+          },
+          {
+            "file": "internal/v/a.go",
+            "line": 8,
+            "in": "route",
+            "text": "href := prefix + \"/status\""
+          },
+          {
+            "file": "internal/v/a.go",
+            "line": 10,
+            "in": "route",
+            "text": "u := fmt.Sprintf(\"/p/%s/status\", slug)"
+          }
+        ]
+      },
+      {
+        "group": "Docs",
+        "hits": [
+          {
+            "file": "README.md",
+            "line": 1,
+            "text": "Open /status."
+          },
+          {
+            "file": "docs/status.md",
+            "line": 3,
+            "text": "`/p/\u003cproject\u003e/status` shows it; see docs/status and internal/x/status."
+          }
+        ]
+      }
+    ],
+    "below": 1
+  },
+  {
+    "name": "/api/issues",
+    "kind": "route",
+    "files": 10,
+    "groups": [
+      {
+        "group": "Sessions",
+        "hits": [
+          {
+            "file": "playtest/sessions/a.yaml",
+            "line": 9,
+            "in": "TP2",
+            "text": "- http: { path: \"/api/issues?limit=1\", contains: a }"
+          }
+        ]
+      },
+      {
+        "group": "Scenarios",
+        "hits": [
+          {
+            "file": "playtest/scenarios/s/seed.sh",
+            "line": 1,
+            "text": "curl \"$base/api/issues\""
+          }
+        ]
+      },
+      {
+        "group": "Tests",
+        "hits": [
+          {
+            "file": "internal/v/a_test.go",
+            "line": 5,
+            "in": "TestStatus",
+            "text": "get(\"/api/issues\")"
+          }
+        ]
+      },
+      {
+        "group": "Scripts and styles",
+        "hits": [
+          {
+            "file": "internal/v/static/a.js",
+            "line": 2,
+            "text": "fetch('/api/issues?x=' + q)"
+          }
+        ]
+      },
+      {
+        "group": "Shell scripts",
+        "hits": [
+          {
+            "file": "scripts/check.sh",
+            "line": 1,
+            "text": "curl -s \"${base:-http://localhost:8080}/api/issues\""
+          }
+        ]
+      },
+      {
+        "group": "Code",
+        "hits": [
+          {
+            "file": "internal/v/a.go",
+            "line": 11,
+            "in": "route",
+            "text": "mux.Handle(\"/api/issues\", h)"
+          },
+          {
+            "file": "internal/v/a.go",
+            "line": 12,
+            "in": "route",
+            "text": "mux.Handle(\"/api/issues/\", h)"
+          }
+        ]
+      },
+      {
+        "group": "Docs",
+        "hits": [
+          {
+            "file": "docs/status.md",
+            "line": 4,
+            "text": "http://127.0.0.1:8080/api/issues answers JSON."
+          }
+        ]
+      }
+    ],
+    "below": 0
+  },
+  {
+    "name": "page.area.element",
+    "kind": "test id",
+    "files": 10,
+    "groups": [
+      {
+        "group": "Sessions",
+        "hits": [
+          {
+            "file": "playtest/sessions/a.yaml",
+            "line": 6,
+            "in": "TP1",
+            "text": "- click: page.area.element"
+          }
+        ]
+      },
+      {
+        "group": "Tests",
+        "hits": [
+          {
+            "file": "internal/v/a_test.go",
+            "line": 6,
+            "in": "TestStatus",
+            "text": "find(t, \"page.area.element\")"
+          }
+        ]
+      },
+      {
+        "group": "Templates",
+        "hits": [
+          {
+            "file": "internal/v/templates/a.html",
+            "line": 1,
+            "text": "\u003ca href=\"{{.Prefix}}/status\" data-testid=\"page.area.element\"\u003e"
+          }
+        ]
+      },
+      {
+        "group": "Scripts and styles",
+        "hits": [
+          {
+            "file": "internal/v/static/a.css",
+            "line": 2,
+            "text": "[data-testid=\"page.area.element\"] { color: red }"
+          },
+          {
+            "file": "internal/v/static/a.js",
+            "line": 3,
+            "text": "el.dataset.testid = 'page.area.' + id",
+            "start": true
+          }
+        ]
+      },
+      {
+        "group": "Code",
+        "hits": [
+          {
+            "file": "internal/v/a.go",
+            "line": 9,
+            "in": "route",
+            "text": "id := \"page.area.\" + name",
+            "start": true
+          }
+        ]
+      },
+      {
+        "group": "Docs",
+        "hits": [
+          {
+            "file": "docs/status.md",
+            "line": 5,
+            "text": "The page.area.element id."
+          }
+        ]
+      }
+    ],
+    "below": 1
+  }
+]

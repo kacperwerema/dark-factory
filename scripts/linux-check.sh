@@ -8,9 +8,11 @@
 # checkout is mounted, so the container can't change it. The history comes
 # along in a git bundle, as ci.yml's fetch-depth: 0 has it.
 #
-# The image (dark-factory-linux-check, about 1 GB) has apt tmux, shellcheck and
-# curl (the socials connector's ready: step curls; ubuntu-latest has it),
-# Go through GOTOOLCHAIN and a non-root user, and is kept between runs so the
+# The image (dark-factory-linux-check, about 1 GB) has apt tmux, shellcheck,
+# curl (the socials connector's ready: step curls; ubuntu-latest has it), gcc
+# and libc6-dev (go test -race needs cgo, and Go turns cgo off without a C
+# compiler; the runner has both), Go through GOTOOLCHAIN and a non-root
+# user, and is kept between runs so the
 # second run skips apt: docker rmi dark-factory-linux-check takes it away.
 #
 # Not golang:1.25: that is Debian, whose /etc/profile resets PATH in login
@@ -28,6 +30,8 @@
 # is `linux-check: PASS` or `linux-check: FAIL (<step>, <step>)`, every red step
 # named, as make validate does. Exit 0 on PASS, 1 on a red step, 2 when it
 # could not run them. It refuses to start when `mem-guard check` is blocked.
+# A docker build that fails with BuildKit's "lease does not exist" (two image
+# builds at once) says to rerun it alone.
 set -u
 
 # go.mod's bare `go 1.25` can't be auto-downloaded, so a full version is named
@@ -112,19 +116,32 @@ if ! docker info > /dev/null 2>&1; then
 	exit 2
 fi
 
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/linux-check-XXXXXX") || exit 2
+trap 'rm -rf -- "$tmp"' EXIT
+
 say "building $image if it changed (apt and Go, minutes the first time)"
-docker build --quiet -t "$image" - > /dev/null << EOF || exit 2
+# Its stderr is kept: BuildKit's "lease does not exist" means another docker
+# build ran at the same time, not that anything is wrong with the change.
+if ! docker build --quiet -t "$image" - > /dev/null 2> "$tmp/build.err" << EOF
 FROM ubuntu:24.04
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git golang-go jq make shellcheck tmux \
+ && apt-get install -y --no-install-recommends ca-certificates curl gcc git golang-go jq libc6-dev make shellcheck tmux \
  && useradd -m ci
 USER ci
 ENV LANG=C.UTF-8 GOTOOLCHAIN=$go_version
 RUN go version
 EOF
-
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/linux-check-XXXXXX") || exit 2
-trap 'rm -rf -- "$tmp"' EXIT
+then
+	err=$(cat "$tmp/build.err")
+	printf '%s\n' "$err" >&2
+	case $err in
+	*"lease does not exist"*)
+		say "docker build lost its BuildKit lease: another docker build ran at the same time, nothing is wrong with the change; rerun make linux-check alone, with no other image build running" >&2
+		;;
+	esac
+	say "could not build $image (docker build failed)" >&2
+	exit 2
+fi
 
 git bundle create -q "$tmp/head.bundle" HEAD --tags || exit 2
 # bsdtar on a Mac would add ._ files and xattr headers without these.

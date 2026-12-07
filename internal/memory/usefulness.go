@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -70,6 +71,7 @@ type traceSpan struct {
 // derived and rewritten whole, so a bad line is a reader's problem, not
 // the data's).
 func ReadOutcomes(issueDir string) ([]Outcome, error) {
+	outcomeReads.Add(1)
 	root := filepath.Join(issueDir, TraceDir)
 	var out []Outcome
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -442,6 +444,40 @@ func (s Store) Scores(issueDir string) (Scores, error) {
 	}
 	return ScoreAll(evs, outs), nil
 }
+
+// ScoresFor is the usefulness of the memories of every store in stores,
+// joined with the traces under issueDir, which it reads once for all of
+// them (Scores reads them per store: a transition read every trace twice).
+// A store whose events can't be read scores nothing, and so does every
+// store when the traces can't be read.
+func ScoresFor(issueDir string, stores ...Store) Scores {
+	out := Scores{}
+	var outs []Outcome
+	read := false
+	for _, st := range stores {
+		evs, err := st.readEvents()
+		if err != nil {
+			continue
+		}
+		if !read {
+			read = true
+			if outs, err = ReadOutcomes(issueDir); err != nil {
+				return out
+			}
+		}
+		for id, u := range ScoreAll(evs, outs) {
+			out[id] = u
+		}
+	}
+	return out
+}
+
+// outcomeReads counts ReadOutcomes calls, each a read of every trace.
+var outcomeReads atomic.Int64
+
+// OutcomeReads is how many times this process read the traces
+// (ReadOutcomes), for the tests that count a command's reads.
+func OutcomeReads() int64 { return outcomeReads.Load() }
 
 // Attach sets each memory's Usefulness from s (the ones s scores).
 func (s Scores) Attach(mems []Memory) {

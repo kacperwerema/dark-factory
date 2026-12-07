@@ -11,15 +11,17 @@ import (
 	"time"
 )
 
-// nudgeRun writes lines as a transcript and runs the hook on it, as
-// running tool use id runs; it returns the hook's answer.
-func nudgeRun(t *testing.T, state, running string, lines ...string) string {
+// nudgeRun writes lines as a transcript and runs the hook on it, as the
+// running call (tool use id running) of tool with command runs; it returns
+// the hook's answer.
+func nudgeRun(t *testing.T, state, running, tool, command string, lines ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	in := fmt.Sprintf(`{"session_id":"sess-1","transcript_path":%q,"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":%q}`, path, running)
+	input, _ := json.Marshal(map[string]string{"command": command})
+	in := fmt.Sprintf(`{"session_id":"sess-1","transcript_path":%q,"hook_event_name":"PostToolUse","tool_name":%q,"tool_input":%s,"tool_use_id":%q}`, path, tool, input, running)
 	var out bytes.Buffer
 	if err := ReadNudge(strings.NewReader(in), &out, state); err != nil {
 		t.Fatal(err)
@@ -33,15 +35,15 @@ func twoCalls(id string, at time.Time, a, b string) string {
 		at.Format(time.RFC3339Nano), id, id, a, id, b)
 }
 
-func TestReadNudgeAfterTwoSingleReadTurns(t *testing.T) {
+// The nudge comes in the first follow-on read: the last finished turn was
+// one read-only call and the running call reads too.
+func TestReadNudgeOnTheFirstFollowOnRead(t *testing.T) {
 	at := func(m int) time.Time { return time.Date(2026, 11, 23, 9, m, 0, 0, time.UTC) }
 	state := t.TempDir()
-	reads := []string{
-		toolTurn("m1", "Bash", at(1), 100, `go build ./...`), toolResult("m1", at(1), false, "ok"),
-		toolTurn("m2", "Bash", at(2), 100, `grep -rn foo internal`), toolResult("m2", at(2), false, "x"),
-		toolTurn("m3", "Read", at(3), 100, "/repo/a.go"), toolResult("m3", at(3), false, "x"),
-	}
-	out := nudgeRun(t, state, "tu-m4", reads...)
+	build := []string{toolTurn("m1", "Bash", at(1), 100, `go build ./...`), toolResult("m1", at(1), false, "ok")}
+	read := []string{toolTurn("m2", "Bash", at(2), 100, `grep -rn foo internal`), toolResult("m2", at(2), false, "x")}
+	lines := append(append([]string(nil), build...), read...)
+	out := nudgeRun(t, state, "tu-m3", "Read", "", lines...)
 	var doc struct {
 		Out struct {
 			Event   string `json:"hookEventName"`
@@ -49,39 +51,53 @@ func TestReadNudgeAfterTwoSingleReadTurns(t *testing.T) {
 		} `json:"hookSpecificOutput"`
 	}
 	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Out.Event != "PostToolUse" || doc.Out.Context != NudgeText {
-		t.Fatalf("two single reads: want the nudge, got %q (%v)", out, err)
+		t.Fatalf("one read, then a read running: want the nudge, got %q (%v)", out, err)
 	}
-	// Another call of the same running turn: that pair was nudged already.
-	if out := nudgeRun(t, state, "tu-m4b", reads...); out != "" {
-		t.Errorf("same pair again: want nothing, got %q", out)
+	// Another call of the same running turn: nudged already.
+	if out := nudgeRun(t, state, "tu-m3b", "Bash", "cat a.go", lines...); out != "" {
+		t.Errorf("same running turn again: want nothing, got %q", out)
 	}
 
-	for name, lines := range map[string][]string{
-		"one read after a build": reads[:4],
-		"last turn batched":      {reads[2], reads[3], twoCalls("m5", at(5), "cat a.go", "cat b.go")},
-		"last turn writes":       {reads[2], reads[3], toolTurn("m5", "Bash", at(5), 100, `sed -i '' s/a/b/ a.go`)},
-		"text-only turn between": {reads[2], `{"type":"assistant","message":{"id":"m9","content":[{"type":"text","text":"hm"}]}}`, reads[4]},
-		// Claude Code wrote the running turn already: it is not finished,
-		// so m3 has a build before it, not a read.
-		"running turn written": {reads[0], reads[4], toolTurn("m4", "Bash", at(4), 100, `ls`)},
+	for name, c := range map[string]struct {
+		tool, command string
+		lines         []string
+	}{
+		"running call writes":        {"Bash", `sed -i '' s/a/b/ a.go`, lines},
+		"running call edits":         {"Edit", "", lines},
+		"running call is a build":    {"Bash", "go test ./...", lines},
+		"last finished turn builds":  {"Read", "", build},
+		"last finished turn batched": {"Read", "", []string{twoCalls("m2", at(2), "cat a.go", "cat b.go")}},
+		"text-only turn between": {"Read", "", append(append([]string(nil), read...),
+			`{"type":"assistant","message":{"id":"m9","content":[{"type":"text","text":"hm"}]}}`)},
+		// Claude Code wrote the running turn already, with two calls: it
+		// batched, so it is no follow-on.
+		"running turn written, batched": {"Bash", "cat a.go", append(append([]string(nil), lines...), twoCalls("m3", at(3), "cat a.go", "cat b.go"))},
+		// Written with one read and m2 before it: the follow-on is real.
+		// (Checked below, with its own state.)
 		// A subagent's turns are not the worker's.
-		"sidechain":     {reads[2], strings.Replace(reads[4], `{"type":"assistant"`, `{"isSidechain":true,"type":"assistant"`, 1)},
-		"no transcript": {},
+		"sidechain": {"Read", "", append(append([]string(nil), build...),
+			strings.Replace(read[0], `{"type":"assistant"`, `{"isSidechain":true,"type":"assistant"`, 1))},
+		"no tool name": {"", "", lines},
 	} {
-		if name == "no transcript" {
-			var out bytes.Buffer
-			if err := ReadNudge(strings.NewReader(`{"session_id":"s","transcript_path":"/nowhere/x.jsonl"}`), &out, t.TempDir()); err != nil || out.Len() > 0 {
-				t.Errorf("%s: %q %v", name, out.String(), err)
-			}
-			continue
+		running := "tu-m3"
+		if strings.HasPrefix(name, "running turn written") {
+			running = "tu-m3-a"
 		}
-		if out := nudgeRun(t, t.TempDir(), "tu-m4", lines...); out != "" {
+		if out := nudgeRun(t, t.TempDir(), running, c.tool, c.command, c.lines...); out != "" {
 			t.Errorf("%s: want no nudge, got %q", name, out)
 		}
 	}
-	// The next follow-on pair nudges again.
-	more := append(append([]string(nil), reads...), toolTurn("m4", "Bash", at(4), 100, `git log -3`))
-	if out := nudgeRun(t, state, "tu-m5", more...); !strings.Contains(out, "Read nudge") {
-		t.Errorf("next pair: want the nudge, got %q", out)
+	written := append(append([]string(nil), lines...), toolTurn("m3", "Bash", at(3), 100, `ls`))
+	if out := nudgeRun(t, t.TempDir(), "tu-m3", "Bash", "ls", written...); !strings.Contains(out, "Read nudge") {
+		t.Errorf("running turn written with one read: want the nudge, got %q", out)
+	}
+	var none bytes.Buffer
+	if err := ReadNudge(strings.NewReader(`{"session_id":"s","transcript_path":"/nowhere/x.jsonl","tool_name":"Read"}`), &none, t.TempDir()); err != nil || none.Len() > 0 {
+		t.Errorf("no transcript: %q %v", none.String(), err)
+	}
+	// The next follow-on read nudges again.
+	more := append(append([]string(nil), lines...), toolTurn("m3", "Read", at(3), 100, "/repo/a.go"), toolResult("m3", at(3), false, "x"))
+	if out := nudgeRun(t, state, "tu-m4", "Bash", "git log -3", more...); !strings.Contains(out, "Read nudge") {
+		t.Errorf("next follow-on: want the nudge, got %q", out)
 	}
 }

@@ -170,12 +170,13 @@ func findAllHeadings(body string) []headingMatch {
 }
 
 // ReplaceSectionLine replaces one line of a section's body with text. The
-// line is chosen by its 1-based number counted from the line after the
-// heading, blank lines included (line > 0), or as the one line re matches
-// (re != nil). It returns the new body and the line it replaced. When the
-// line can't be chosen (out of range, no match, several matches) the error
-// lists the section's lines with their numbers so the caller can retry.
-func ReplaceSectionLine(body, section string, line int, re *regexp.Regexp, text string) (string, string, error) {
+// line is chosen by its number in the issue file (line > 0; first is the
+// file line of the body's first line, BodyFirstLine), or as the one line re
+// matches (re != nil). It returns the new body and the line it replaced.
+// When the line can't be chosen (out of range, no match, several matches)
+// the error lists the section's lines with their file line numbers, as cat
+// -n or an editor shows them, so the caller can retry.
+func ReplaceSectionLine(body, section string, first, line int, re *regexp.Regexp, text string) (string, string, error) {
 	if strings.Contains(text, "\n") {
 		return body, "", fmt.Errorf("the replacement must be a single line (use replace --section without --line/--match for more)")
 	}
@@ -189,6 +190,7 @@ func ReplaceSectionLine(body, section string, line int, re *regexp.Regexp, text 
 	m := matches[0]
 	lines := strings.Split(body, "\n")
 	content := lines[m.StartLine+1 : m.EndLine]
+	start := first + m.StartLine + 1 // the file line of content[0]
 	idx := -1
 	if re != nil {
 		var hits []int
@@ -201,26 +203,26 @@ func ReplaceSectionLine(body, section string, line int, re *regexp.Regexp, text 
 		case 1:
 			idx = hits[0]
 		case 0:
-			return body, "", fmt.Errorf("--match %q matches no line in section %q:\n%s", re.String(), section, numberLines(content, nil))
+			return body, "", fmt.Errorf("--match %q matches no line in section %q:\n%s", re.String(), section, numberLines(content, nil, start))
 		default:
-			return body, "", fmt.Errorf("--match %q matches %d lines in section %q; narrow it or pass --line:\n%s", re.String(), len(hits), section, numberLines(content, hits))
+			return body, "", fmt.Errorf("--match %q matches %d lines in section %q; narrow it or pass --line:\n%s", re.String(), len(hits), section, numberLines(content, hits, start))
 		}
 	} else {
-		if line < 1 || line > len(content) {
-			return body, "", fmt.Errorf("section %q has %d lines, no line %d:\n%s", section, len(content), line, numberLines(content, nil))
+		if line < start || line >= start+len(content) {
+			return body, "", fmt.Errorf("section %q is lines %d to %d of the file, no line %d:\n%s", section, start, start+len(content)-1, line, numberLines(content, nil, start))
 		}
-		idx = line - 1
+		idx = line - start
 	}
 	old := content[idx]
 	lines[m.StartLine+1+idx] = text
 	return strings.Join(lines, "\n"), old, nil
 }
 
-// numberLines renders lines as "  N | text" for an error message; when only
-// is non-nil, just those indexes are shown.
-func numberLines(lines []string, only []int) string {
+// numberLines renders lines as "  N | text" for an error message, N
+// counting from start; when only is non-nil, just those indexes are shown.
+func numberLines(lines []string, only []int, start int) string {
 	var b strings.Builder
-	show := func(i int) { fmt.Fprintf(&b, "  %3d | %s\n", i+1, lines[i]) }
+	show := func(i int) { fmt.Fprintf(&b, "  %3d | %s\n", start+i, lines[i]) }
 	if only != nil {
 		for _, i := range only {
 			show(i)
@@ -582,4 +584,29 @@ func pluralBoxes(n int) string {
 		return "1 missing box"
 	}
 	return fmt.Sprintf("%d missing boxes", n)
+}
+
+// SectionLines is the lines of the one section of body titled section (the
+// lines ReplaceSectionLine numbers from 1); nil when there is none or
+// several.
+func SectionLines(body, section string) []string {
+	lines, _ := SectionLinesAt(body, section)
+	return lines
+}
+
+// SectionLinesAt is SectionLines with the body line (1-based) its first
+// line is on.
+func SectionLinesAt(body, section string) (lines []string, at int) {
+	matches := findHeadingMatches(body, section)
+	if len(matches) != 1 {
+		return nil, 0
+	}
+	all := strings.Split(body, "\n")
+	return all[matches[0].StartLine+1 : matches[0].EndLine], matches[0].StartLine + 2
+}
+
+// NumberLines renders the lines at the indexes only (all of them when only
+// is nil) as "  N | text", N counting from start, for an error message.
+func NumberLines(lines []string, only []int, start int) string {
+	return numberLines(lines, only, start)
 }

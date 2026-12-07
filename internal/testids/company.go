@@ -19,6 +19,7 @@ func init() {
 		"company.room.dept.lead.talk",
 		"company.room.goals",
 		"company.room.outputs",
+		"company.room.queued",
 		"company.room.connectors",
 		"company.room.connectors.failing",
 		"company.room.connectors.checking",

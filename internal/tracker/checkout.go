@@ -53,3 +53,14 @@ func (st CheckoutState) Label() string {
 	}
 	return "detached at " + gitdir.ShortSHA(st.SHA)
 }
+
+// DetachedAtTip reports whether the checkout is on a detached HEAD at
+// branch's tip: a deploy of that branch's own commit leaves one, and
+// issue-cli ship checks the branch out there before fast-forwarding.
+func (st CheckoutState) DetachedAtTip(branch string) bool {
+	if st.Branch != "" || st.SHA == "" || branch == "" {
+		return false
+	}
+	tip, err := runGit(st.Path, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}")
+	return err == nil && strings.TrimSpace(tip) == st.SHA
+}

@@ -70,7 +70,7 @@ func TestLeadTickQueuesNoSweepWithAnEmptyRetros(t *testing.T) {
 	}
 }
 
-var retrosHeadingRE = regexp.MustCompile(`== Retros since the last sweep \(([^)]+)\) ==`)
+var retrosHeadingRE = regexp.MustCompile(`== Retros since the last sweep \(([^)]+)\): \d+ file\(s\)[^=]* ==`)
 
 // splitWords splits a brief's command line as a shell would its quoted
 // words (no expansion: the caller has expanded what it needs).

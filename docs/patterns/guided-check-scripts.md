@@ -80,6 +80,7 @@ needs the mod set up for that project, which is a separate follow-up.
 | --- | --- |
 | what a page shows, how it reads, a click in the browser or the game | a playtest session |
 | a command's output, an HTTP route, tmux windows, files written, a process started | a guided check script |
+| `dispatch`, `lead spawn`, `department add` (the worker guard refuses them in a worker's script, even on a sandbox) | a playtest session's `cli:` check for what one says or refuses (the scenario drops the worker's identity and runs its own tmux server: `playtest/sessions/dispatch-held.yaml`); a Go test with a clean env for a real start (`TestNewcomerWalkthrough`) |
 
 An issue can have both. Each Manual box belongs to one of them (a session
 step id, a script step's `--box`), so the owner checks nothing twice. The
@@ -94,7 +95,23 @@ issue-cli check-script <slug> --new <name>   # starts scripts/checks/<name>.sh, 
 issue-cli check-script --lib                 # the helper library and its API
 issue-cli check-script <slug> --yes          # machine run: pass it before handing over
 issue-cli check-script <slug> --yes --cli <path>  # check another issue-cli ($ISSUE_CLI), e.g. a branch build
+issue-cli check-script <slug> --repro --cli <old build>  # prove the script catches the bug; the gate never reads it
 ```
+
+A bugfix's script should fail on the build without the fix. Show it with
+`--repro --cli <that build>` (the installed issue-cli, or one built from
+main): the run exits 0 when the script fails, and its record
+(`<time>-repro.txt`) is not the human-testing gate's, so it doesn't matter
+whether it comes before or after the branch build's passing `--yes` run.
+A plain `--yes --cli <that build>` is kept out of the gate too: when the
+named build is older than the checkout's code (the same comparison as the
+stale-build refusal), check-script says so and writes its records as
+repros, with a normal run's exit codes.
+
+`--new` makes `scripts/checks/` when the branch has none. Main never has
+the folder (scripts are dropped before the merge, see
+[Where scripts live](#where-scripts-live)), so don't create it by hand or
+commit a `.gitkeep`.
 
 `$ISSUE_CLI` is the issue-cli a script checks (`sic` and `sandbox_project`
 run it unless `$SANDBOX_ISSUE_CLI` says otherwise): `--cli <path>`, else the
@@ -179,7 +196,9 @@ API reference.
   does one that would pass without checking: an unquoted `$out` or `$code`
   in a `[ ]` test (`[ -n $out ]` on an empty `$out` is `[ -n ]`, true;
   write `[ -n "$out" ]` or `[[ -n $out ]]`; `[ $code = 0 ]` stays fine, an
-  empty `$code` fails it) and `! is_worker` (write `is_not_worker`).
+  empty `$code` fails it, and so does a quoted `$out` inside a quoted
+  `$( )`: `[ "$(grep -c x <<< "$out")" = 1 ]`) and `! is_worker` (write
+  `is_not_worker`).
   A check that fails with no step open (before the first `step`, after
   `step_end`) fails the run: `summary` lists it as "failed outside a step".
   `step_active` is true while the step runs (not skipped);
@@ -195,6 +214,8 @@ API reference.
 | Enter between steps | yes | no |
 | ticks and comments | offered at the end | never |
 | run record | `.agent-logs/checks/<name>/<time>-owner.txt` | `…-machine.txt` |
+
+`<time>` is the UTC second (`20261206T125630Z`). A second run in the same second gets `.01`, `.02` … after it (`20261206T125630Z.01-machine.txt`), so neither writes over the other and the later sorts last; `keep` names its copies under `files/` the same way.
 
 Only the owner ticks the owner's Manual boxes. An agent passes the machine
 run and hands over. The viewer offers ▶ Run checks until an owner run record
@@ -234,6 +255,15 @@ These come from the first scripts' mistakes:
 - `sandbox_project --add <name> [template]`: a second project in the same
   sandbox and projects.yaml, set up the same way, in
   `$SANDBOX_ADDED_DIR` / `$SANDBOX_ADDED_PROJECT`; `sic` stays on the first.
+- `sandbox_issue "<title>" [create flags]`: an issue on the sandbox project
+  (after `sandbox_project`), made with `sic create`. `$SANDBOX_ISSUE` is the
+  slug create prints (`system/name` with `--system`: never rebuild it from
+  the path) and `$SANDBOX_ISSUE_FILE` its file; a failed create stops the
+  script (exit 2) with create's message. A check of `prove --list` that
+  needs a criterion proven but still open links it with `sic prove
+  "$SANDBOX_ISSUE" AC1 --value "…" --no-tick` (every link call without
+  `--no-tick` ticks, and `uncheck` refuses a proven box); never write the
+  issue's `.data.json` by hand.
 - `sandbox_git_repo [var] [name]`: a plain git repo in the sandbox with
   `.worktrees/` in its `.gitignore` (so `git add -A` never sweeps a
   worktree in), one commit on `main`, and a local bare remote
@@ -393,7 +423,7 @@ Stand-ins that check scripts kept writing for themselves, now in the library:
   viewer with a temp-folder config leaves the shared `viewer.json` alone,
   so issue-cli outside the script can't find it. Never pass
   `-record-viewer` from a script.
-- A step a script can't take, the briefing's rule: The worker guard refuses issue-cli dispatch, department add and lead spawn from your shell, even with --config on a sandbox projects.yaml: walk them in a Go test with a clean env and a private tmux server, as TestNewcomerWalkthrough (newcomer_test.go) does; never strip the guard's environment.
+- A step a script can't take, the briefing's rule: The worker guard refuses issue-cli dispatch, department add and lead spawn from your shell and scripts, even on a sandbox: cover them in a playtest cli: check (dispatch-held.yaml) or a clean-env Go test with private tmux (TestNewcomerWalkthrough in newcomer_test.go); never strip the guard's environment.
 - A viewer outside a script, the briefing's rule: A sandbox viewer you start by hand gets its own state dir (XDG_STATE_HOME=<sandbox>/state issue-viewer -config <sandbox>/projects.yaml), never the owner's viewer.json; never pass -record-viewer.
 - Read anything you need from the owner's real environment (their tmux
   session, `$TMUX`) before `private_tmux`, and only in an owner run.
@@ -473,6 +503,16 @@ unticked in the after-the-fact queue as "TP3: owner check, not done"
 so: each script's summary ends "Left to the owner: TP3." (instead of the old
 "Nothing ticked."), and `check-script --yes` then lists every box on the issue
 still the owner's, HT1 among them.
+
+So an `ask` belongs in a step whose boxes are the owner's anyway: an `ask`
+added to a step whose `--box` names a box the machine checks prove (an
+automated Test Plan box, a criterion) hands that box to the owner too, and
+`check` refuses it to a worker. Both `check-script --yes`'s list and the
+refusal name the step and the way back: drop the `ask`, or move it to a step
+of its own on an owner box (`step S2 "looks" --box HT1`), then re-run
+`check-script <slug> --yes`; the newest machine run decides, so the box is
+the worker's again. A skipped step says the same for its `skip` (or
+`--touches-real`).
 
 ## How it is wired
 

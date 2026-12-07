@@ -72,3 +72,44 @@ func TestCheckNAChangelogBoxShortReasonRefused(t *testing.T) {
 		t.Errorf("a refused --na changed the issue")
 	}
 }
+
+// A worker hears about the changelog box while building, not first when
+// ship refuses: every path that commits code names the box and the way out
+// for work with nothing to log, and each Shipping changelog box says it too,
+// still naming the changelog ship checks.
+func TestChangelogBoxIsNamedInProgressWithNoChangelog(t *testing.T) {
+	wf := engineWorkflow(t)
+	for _, typ := range []string{"feature", "tweak", "bugfix"} {
+		prompt := wf.ForType(typ).StatusPrompt("in progress")
+		for _, want := range []string{"`## Unreleased`", "`issue-cli ship --no-changelog`", "Docs-only or memory-only"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s in progress prompt lacks %q", typ, want)
+			}
+		}
+	}
+	boxes := 0
+	for _, typ := range []string{"feature", "tweak", "bugfix", "docs"} {
+		cfg := wf.ForType(typ)
+		for _, tr := range cfg.Transitions {
+			for _, a := range tr.Actions {
+				if a.Type != "append_section" || a.Title != "Shipping" {
+					continue
+				}
+				box, ok := shipChangelogBox("## Shipping\n" + a.Body)
+				if !ok {
+					continue
+				}
+				boxes++
+				if !strings.Contains(box.Text, "`issue-cli ship --no-changelog`") {
+					t.Errorf("%s: changelog box doesn't name ship --no-changelog: %s", typ, box.Text)
+				}
+				if m := changelogPathInBox.FindStringSubmatch(box.Text); m == nil || m[1] != "cmd/issue-cli/CHANGELOG.md" {
+					t.Errorf("%s: changelog box names %v, want cmd/issue-cli/CHANGELOG.md: %s", typ, m, box.Text)
+				}
+			}
+		}
+	}
+	if boxes == 0 {
+		t.Fatal("no Shipping changelog box found in workflow.yaml")
+	}
+}

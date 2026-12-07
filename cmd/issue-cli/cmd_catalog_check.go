@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -99,23 +101,15 @@ func runCatalogCheck(ctx *Context, args []string) error {
 	if !ok {
 		return fmt.Errorf("no `## vX.Y.Z` release heading in %s", workflowupgrade.ChangelogPath)
 	}
-	rep, err := workflowupgrade.CheckBranch(workflowupgrade.Branch{
-		Changed: changed,
-		Base: func(p string) ([]byte, bool) {
-			out, err := exec.Command("git", "-C", root, "show", from+":"+p).Output()
-			return out, err == nil
-		},
-		Head:    repoAt(root).Read,
-		HeadDir: repoAt(root).Dir,
-		HeadFiles: func() []string {
-			out, err := catalogGit(root, "ls-files", "--cached", "--others", "--exclude-standard")
-			if err != nil {
-				return nil
-			}
-			return strings.Split(out, "\n")
-		},
-		Trailers: trailers,
-	}, last)
+	var rep *workflowupgrade.CheckReport
+	if len(changed) == 0 && len(trailers) == 0 && recorded.Value == "" {
+		// Nothing of the branch's own and no Catalog: line to read: no entry
+		// or template can be touched, so the catalog isn't parsed. The head's
+		// catalog is the base's here, checked when that was a branch.
+		rep = workflowupgrade.EmptyReport(last)
+	} else {
+		rep, err = catalogCheckBranch(root, from, changed, trailers, last)
+	}
 	if err != nil {
 		return err
 	}
@@ -132,6 +126,26 @@ func runCatalogCheck(ctx *Context, args []string) error {
 		return fmt.Errorf("catalog-check: bump the entries above or mark them n/a (%s, which counts once committed, or before with issue-cli workflow catalog-na), and fix each catalog problem as it says", workflowupgrade.TrailerForm)
 	}
 	return nil
+}
+
+// catalogCheckBranch runs the full check: the catalog parsed at the head,
+// each changed file against every entry's sources, and the catalog's own
+// problems.
+func catalogCheckBranch(root, from string, changed []string, trailers []workflowupgrade.Trailer, last string) (*workflowupgrade.CheckReport, error) {
+	return workflowupgrade.CheckBranch(workflowupgrade.Branch{
+		Changed: changed,
+		Base:    catalogBaseReader(root, from),
+		Head:    repoAt(root).Read,
+		HeadDir: repoAt(root).Dir,
+		HeadFiles: func() []string {
+			out, err := catalogGit(root, "ls-files", "--cached", "--others", "--exclude-standard")
+			if err != nil {
+				return nil
+			}
+			return strings.Split(out, "\n")
+		},
+		Trailers: trailers,
+	}, last)
 }
 
 // catalogRedNames is what a red check names, for the clilog: each stale
@@ -236,23 +250,87 @@ func printCatalogRecorded(w io.Writer, t workflowupgrade.Trailer, counted bool) 
 	}
 }
 
+// catalogBaseReader reads a file at rev, each path once: every entry whose
+// sources match a changed file asks for its base content.
+func catalogBaseReader(root, rev string) func(string) ([]byte, bool) {
+	type got struct {
+		data []byte
+		ok   bool
+	}
+	seen := map[string]got{}
+	return func(p string) ([]byte, bool) {
+		if g, ok := seen[p]; ok {
+			return g.data, g.ok
+		}
+		out, err := exec.Command("git", "-C", root, "show", rev+":"+p).Output()
+		seen[p] = got{out, err == nil}
+		return out, err == nil
+	}
+}
+
 // catalogOwnChanges drops the changed files whose content in the working
 // tree is the base branch's: the branch has them from a merge of it (one
-// in progress too), not from its own work.
+// in progress too), not from its own work. One git ls-tree gives every
+// file's blob id on base; a file whose bytes hash to it is base's.
 func catalogOwnChanges(root, base string, changed []string) []string {
+	if len(changed) == 0 {
+		return nil
+	}
+	onBase, ok := catalogBlobIDs(root, base, changed)
 	var own []string
 	for _, f := range changed {
-		onBase, err := exec.Command("git", "-C", root, "show", base+":"+f).Output()
 		here, herr := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
+		id, there := onBase[f]
 		switch {
-		case err != nil && herr != nil:
+		case !ok:
+			// No blob ids to compare with (another object format, or ls-tree
+			// failed): read the file on base.
+			data, err := exec.Command("git", "-C", root, "show", base+":"+f).Output()
+			if (err != nil && herr != nil) || (err == nil && herr == nil && bytes.Equal(data, here)) {
+				continue
+			}
+		case !there && herr != nil:
 			continue // gone here and not on base
-		case err == nil && herr == nil && bytes.Equal(onBase, here):
+		case there && herr == nil && gitBlobID(here) == id:
 			continue
 		}
 		own = append(own, f)
 	}
 	return own
+}
+
+// catalogBlobIDs is the blob id of each of files on rev (a file rev lacks
+// is left out); ok is false when they can't be compared with gitBlobID.
+func catalogBlobIDs(root, rev string, files []string) (map[string]string, bool) {
+	cmd := exec.Command("git", append([]string{"-C", root, "ls-tree", "-z", "--full-tree", rev, "--"}, files...)...)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, false
+	}
+	ids := map[string]string{}
+	for _, rec := range strings.Split(string(out), "\x00") {
+		meta, name, found := strings.Cut(rec, "\t")
+		if !found {
+			continue
+		}
+		f := strings.Fields(meta) // <mode> <type> <id>
+		if len(f) != 3 || f[1] != "blob" {
+			continue
+		}
+		if len(f[2]) != sha1.Size*2 {
+			return nil, false
+		}
+		ids[name] = f[2]
+	}
+	return ids, true
+}
+
+// gitBlobID is the id git gives a blob of data in a SHA-1 repository.
+func gitBlobID(data []byte) string {
+	h := sha1.New()
+	fmt.Fprintf(h, "blob %d\x00", len(data))
+	h.Write(data)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // printCatalogCheck prints one line per touched entry, template and bad

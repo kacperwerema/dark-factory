@@ -36,7 +36,7 @@ func TestStartRotateFinisherLogsToTheStateDir(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state)
 	t.Setenv("ISSUE_CLI_TEST_AS_VIEWER", "1")
 	proj := &tracker.Project{Slug: "acme", IssueDir: filepath.Join(t.TempDir(), "issues")}
-	if err := startRotateFinisher(proj, "lead-acme"); err != nil {
+	if err := startRotateFinisher(proj, "lead-acme", ""); err != nil {
 		t.Fatal(err)
 	}
 	logPath := filepath.Join(leadstate.Dir(), "lead-acme.rotate.log")
@@ -59,7 +59,7 @@ func TestStartRotateFinisherRefusesAnUnwritableStateDir(t *testing.T) {
 	os.WriteFile(file, nil, 0o644)
 	t.Setenv("XDG_STATE_HOME", file)
 	t.Setenv("ISSUE_CLI_TEST_AS_VIEWER", "1")
-	if err := startRotateFinisher(&tracker.Project{Slug: "acme"}, "lead-acme"); err == nil {
+	if err := startRotateFinisher(&tracker.Project{Slug: "acme"}, "lead-acme", ""); err == nil {
 		t.Fatal("a state dir under a file: no error")
 	}
 }

@@ -224,6 +224,8 @@ write from its worktree. The `report` type in the bundled `development` template
 
 A recurring job's housekeeping: no code, no commit, nothing for the owner to review. A `chore` walks idea → in progress → done with one Chore box and a `progress:` comment, no approval, and its close starts no post-mortem. It exists because a nightly job on the `report` path waits on the owner every night: its run holds the next one (`job due`: "last run … is still in …") unless the job sets `overlap: true`, and either way adds a Needs you row. A bundled brief asks for it through `builtinTypes` (`internal/jobs/builtin.go`); `builtin:lead-flush` does. A workflow without the type refuses the run and names the upgrade.
 
+A brief that changes a file the repo tracks (code, docs, `workflow.yaml`, a department's `role.md`) is not a chore: it needs a commit and a ship. `issue-cli create --type chore` warns when the body names such a file, with the `set-type` line. The chore's idea prompt tells its worker to retype it there, while `set-type` still works; at `in progress`, where it doesn't, a step that turns out to change a tracked file is left undone and named in a `question:` comment for the lead to file as its own issue.
+
 ## Slices
 
 1. **MVP** (this issue's acceptance criteria): the schema (`types`, `default_type`, `path`, `replace`), `ForType` /

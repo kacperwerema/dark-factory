@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # lib.sh's part (lib.sh sources it, issue-cli inlines it): sandboxes:
-# sandbox_dir, sandbox_project, sandbox_git_repo, is_worker, sic.
+# sandbox_dir, sandbox_project, sandbox_issue, sandbox_git_repo, is_worker, sic.
 
 # ── Sandboxes ────────────────────────────────────────────────────────
 _ck_tmp_base() {
@@ -161,6 +161,36 @@ _ck_sandbox_add() {
 	# shellcheck disable=SC2034 # set for the check script that sourced lib.sh
 	SANDBOX_ADDED_DIR=$dir
 }
+# sandbox_issue <title> [create flags…]: an issue on the sandbox project, made
+# with sic create; its slug (the one create prints, system/name with --system)
+# goes in SANDBOX_ISSUE and its file in SANDBOX_ISSUE_FILE.
+sandbox_issue() {
+	local _ck_si_title=${1:-} _ck_si_out _ck_si_slug _ck_si_file
+	if [ -z "${SANDBOX_PROJECT_DIR:-}" ]; then
+		echo "sandbox_issue: call sandbox_project <slug> first" >&2
+		exit 2
+	fi
+	if [ -z "$_ck_si_title" ]; then
+		echo "sandbox_issue: give the issue a title: sandbox_issue \"<title>\" [create flags]" >&2
+		exit 2
+	fi
+	shift
+	if ! _ck_si_out=$(sic create "$_ck_si_title" "$@" 2>&1); then
+		printf 'sandbox_issue: issue-cli create failed:\n%s\n' "$_ck_si_out" >&2
+		exit 2
+	fi
+	_ck_si_slug=$(printf '%s\n' "$_ck_si_out" | sed -n 's/^ *Slug: *//p' | head -n 1)
+	_ck_si_file=$(printf '%s\n' "$_ck_si_out" | sed -n 's/^file: *//p' | head -n 1)
+	if [ -z "$_ck_si_slug" ] || [ ! -f "$_ck_si_file" ]; then
+		printf 'sandbox_issue: no Slug: line or issue file in create'"'"'s output:\n%s\n' "$_ck_si_out" >&2
+		exit 2
+	fi
+	# shellcheck disable=SC2034 # set for the check script that sourced lib.sh
+	SANDBOX_ISSUE=$_ck_si_slug
+	# shellcheck disable=SC2034 # set for the check script that sourced lib.sh
+	SANDBOX_ISSUE_FILE=$_ck_si_file
+}
+
 sandbox_git_identity() {
 	export GIT_AUTHOR_NAME=checks GIT_AUTHOR_EMAIL=checks@localhost
 	export GIT_COMMITTER_NAME=checks GIT_COMMITTER_EMAIL=checks@localhost

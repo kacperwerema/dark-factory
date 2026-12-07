@@ -268,12 +268,27 @@ func startGroup(t *testing.T, cmd *exec.Cmd) {
 func endGroup(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
 	cmd.Wait()
-	pgid := cmd.Process.Pid
+	endPgid(t, cmd.Process.Pid)
+}
+
+// endPgid kills process group pgid and waits until it is gone: kill(-pgid, 0)
+// gives ESRCH. On darwin a group whose last member is a zombie nobody has
+// reaped yet (a child left to launchd) answers EPERM, not ESRCH, and on a
+// loaded machine that lasts: EPERM is "not gone yet". Anything but ESRCH
+// a minute on fails.
+func endPgid(t *testing.T, pgid int) {
+	t.Helper()
 	syscall.Kill(-pgid, syscall.SIGKILL)
-	for until := time.Now().Add(time.Minute); syscall.Kill(-pgid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(until) {
-			t.Fatalf("process group %d still runs a minute after its leader ended", pgid)
+	until := time.Now().Add(time.Minute)
+	for {
+		err := syscall.Kill(-pgid, 0)
+		if err == syscall.ESRCH {
+			return
 		}
+		if time.Now().After(until) {
+			t.Fatalf("process group %d not gone a minute after its leader ended: kill(-pgid, 0) gives %v, want ESRCH", pgid, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -371,5 +386,26 @@ func TestEndGroupEndsWhatTheLeaderLeftBehind(t *testing.T) {
 	endGroup(t, cmd)
 	if err := syscall.Kill(-cmd.Process.Pid, 0); err != syscall.ESRCH {
 		t.Fatalf("process group %d after endGroup: %v, want ESRCH", cmd.Process.Pid, err)
+	}
+}
+
+// A group whose last member is an unreaped zombie answers EPERM on darwin
+// (the release check's flake): endPgid waits for it to go, not just for
+// kill(-pgid, 0) to stop saying nil.
+func TestEndPgidWaitsOutAZombieOnlyGroup(t *testing.T) {
+	cmd := exec.Command("true")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pgid := cmd.Process.Pid
+	// Nobody reaps it for 300ms: once it ends (or endPgid kills it) the
+	// group's one member is a zombie.
+	reaped := make(chan struct{})
+	go func() { time.Sleep(300 * time.Millisecond); cmd.Wait(); close(reaped) }()
+	t.Cleanup(func() { <-reaped })
+	endPgid(t, pgid)
+	if err := syscall.Kill(-pgid, 0); err != syscall.ESRCH {
+		t.Fatalf("process group %d after endPgid: %v, want ESRCH", pgid, err)
 	}
 }

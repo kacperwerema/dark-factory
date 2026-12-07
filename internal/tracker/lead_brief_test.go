@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewestHandoffNote(t *testing.T) {
@@ -67,5 +68,43 @@ func TestLeadSessionDocNamesLeadRulesAndScopeBoxes(t *testing.T) {
 		if !strings.Contains(doc, want) {
 			t.Errorf("docs/patterns/lead-session.md lacks %q", want)
 		}
+	}
+}
+
+// The flush starts from the newest note a flush wrote: a rotate note's Next
+// is the state file's Tomorrow notes, which can be days old
+// (product/lead-flush-2026-12-05's retro). It names the rotate notes since.
+func TestPreviousFlushNoteSkipsRotateNotes(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string, at time.Time) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	base := time.Date(2026, 12, 4, 23, 0, 0, 0, time.Local)
+	if note, rotated := PreviousFlushNote(dir, "lead-p"); note != "" || len(rotated) != 0 {
+		t.Fatalf("no notes: %q %v", note, rotated)
+	}
+	rot1 := write("2026-12-04-lead-p.md", "\n# Handoff: lead-p, 2026-12-04 09:55 (rotate)\n\n## Next\n\n1. stale item\n", base.Add(-10*time.Hour))
+	note, rotated := PreviousFlushNote(dir, "lead-p")
+	if note != "" || len(rotated) != 1 || rotated[0] != rot1 {
+		t.Fatalf("only a rotate note: %q %v, want none and [%s]", note, rotated, rot1)
+	}
+	flush := write("2026-12-04-lead-p.2300.md", "# Handoff: lead-p, 2026-12-04 (daily flush)\n\n## Next\n\n1. real item\n", base)
+	rot2 := write("2026-12-05-lead-p.md", "# Handoff: lead-p, 2026-12-05 09:55 (rotate)\n", base.Add(11*time.Hour))
+	note, rotated = PreviousFlushNote(dir, "lead-p")
+	if note != flush || len(rotated) != 1 || rotated[0] != rot2 {
+		t.Errorf("got %q %v, want %s and [%s]", note, rotated, flush, rot2)
+	}
+	if NewestHandoffNote(dir, "lead-p") != rot2 {
+		t.Errorf("NewestHandoffNote changed: %q, want the rotate note %s (the spawn brief still carries the newest)", NewestHandoffNote(dir, "lead-p"), rot2)
+	}
+	if IsRotateNote(flush) || !IsRotateNote(rot1) || IsRotateNote(filepath.Join(dir, "missing.md")) {
+		t.Error("IsRotateNote reads the title's (rotate)")
 	}
 }

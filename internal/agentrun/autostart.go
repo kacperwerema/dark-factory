@@ -62,14 +62,8 @@ func candidateHold(proj *tracker.Project, issue *tracker.Issue, bySlug map[strin
 	if liveNow(proj, tracker.AgentSessionName(issue.Slug)) {
 		return "worker live"
 	}
-	for _, dep := range tracker.DependsOn(issue) {
-		d, ok := bySlug[dep]
-		if !ok {
-			return "depends on " + dep + " (not found)"
-		}
-		if !proj.IssueClosed(d) {
-			return "depends on " + dep + " (" + d.Status + ")"
-		}
+	if hold := StartHold(proj, issue, bySlug); hold != "" {
+		return hold
 	}
 	if !yoloOn {
 		comments := issue.Comments()
@@ -177,4 +171,44 @@ func autostartOnly(cands []autostart.Candidate, slug string) []autostart.Candida
 		}
 	}
 	return []autostart.Candidate{{Slug: slug, Hold: "not in the next order (auto-start starts unclaimed backlog issues)"}}
+}
+
+// StartHold says why issue can't start a worker now, "" when nothing holds
+// it: it is closed (done, parked, a side exit), its depends_on names an
+// issue that isn't closed (or isn't on the board), or a gate still on its
+// way checks a file other work writes that isn't written yet
+// (tracker.MissingPrerequisites). bySlug is the board by lower-case slug;
+// nil loads it when the issue has a depends_on. Dispatch, the board's ▶,
+// auto-start and queue next share it
+// (cli/dispatch-does-not-check-state-…#D-1).
+func StartHold(proj *tracker.Project, issue *tracker.Issue, bySlug map[string]*tracker.Issue) string {
+	if proj.IssueClosed(issue) {
+		return "it is " + issue.Status + ": the issue is closed"
+	}
+	deps := tracker.DependsOn(issue)
+	if len(deps) > 0 && bySlug == nil {
+		bySlug = map[string]*tracker.Issue{}
+		if issues, err := proj.LoadIssues(); err == nil {
+			for _, is := range issues {
+				bySlug[strings.ToLower(is.Slug)] = is
+			}
+		}
+	}
+	for _, dep := range deps {
+		d, ok := bySlug[dep]
+		if !ok {
+			return "depends on " + dep + " (not found)"
+		}
+		if !proj.IssueClosed(d) {
+			return "depends on " + dep + " (" + d.Status + ")"
+		}
+	}
+	if m := tracker.MissingPrerequisites(proj, issue); len(m) > 0 {
+		hold := fmt.Sprintf("needs %s, which %s work writes: %s → %s checks it (file_exists)", m[0].Path, m[0].Writer, m[0].From, m[0].To)
+		if m[0].Hint != "" {
+			hold += "; " + m[0].Hint
+		}
+		return hold
+	}
+	return ""
 }

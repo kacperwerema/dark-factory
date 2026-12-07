@@ -167,3 +167,54 @@ func TestClilogRecordsACommandsOwnRefusal(t *testing.T) {
 		t.Fatalf("records %+v, want one with rule check/na", recs)
 	}
 }
+
+func TestTelemetryReportSplitsTransitionsByDestinationStatus(t *testing.T) {
+	isolateTelemetryEnv(t)
+	cfg, workDir := telemetryFixture(t, "")
+	path := clilog.ProjectPath(workDir)
+	now := time.Now()
+	zero, one := 0, 1
+	rec := func(age time.Duration, to string, exit *int, dur int64) clilog.Record {
+		return clilog.Record{TS: now.Add(-age).UTC().Format(time.RFC3339), Args: []string{"--project", "alpha", "transition", "x", "--to", to}, Exit: exit, DurMS: &dur}
+	}
+	for _, r := range []clilog.Record{
+		rec(time.Hour, "shipping", &zero, 4000),
+		rec(time.Hour, "shipping", &one, 6000),
+		rec(time.Hour, "shipping", &zero, 5000),
+		rec(time.Hour, "testing", &zero, 800),
+		rec(40*24*time.Hour, "done", &zero, 100), // outside the 30-day default
+	} {
+		if err := clilog.Append(path, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := []string{"--config", cfg, "--project", "alpha"}
+	out, err := invoke(t, append(g, "telemetry", "report")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(out, "== Transition by destination status ==")
+	if i < 0 {
+		t.Fatalf("no transition section:\n%s", out)
+	}
+	sec := out[i:]
+	sec = sec[:strings.Index(sec, "\n\n")]
+	lines := strings.Split(sec, "\n")[1:]
+	if len(lines) != 2 || !strings.Contains(lines[0], "shipping") || !strings.Contains(lines[0], "3 calls") ||
+		!strings.Contains(lines[0], "1 refused") || !strings.Contains(lines[0], "p50 5000ms") || !strings.Contains(lines[0], "max 6000ms") ||
+		!strings.Contains(lines[1], "testing") {
+		t.Fatalf("section rows %q:\n%s", lines, out)
+	}
+
+	out, err = invoke(t, append(g, "--json", "telemetry", "report", "--since", "all")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r telemetry.Report
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+	if len(r.TransitionsByStatus) != 3 || r.TransitionsByStatus[0] != (telemetry.TransitionStat{To: "shipping", Calls: 3, Refused: 1, P50MS: 5000, MaxMS: 6000}) {
+		t.Fatalf("transitions_by_status %+v", r.TransitionsByStatus)
+	}
+}

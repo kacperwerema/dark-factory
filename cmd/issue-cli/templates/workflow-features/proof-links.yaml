@@ -1,5 +1,5 @@
 id: proof-links
-version: v0.66.0
+version: v0.67.0
 category: gates
 propose: true
 templates: [development]
@@ -19,8 +19,10 @@ what: |
   Two proofs pass the gate but leave the box open, so it never reads as measured
   early: an `after install: <command>` value (and a criterion naming
   `(after install: …)`) ticks on the lead's `tests: after install of <version>: <AC>
-  pass` comment, and a criterion ticks only once every playtest step that claims it
-  passed.
+  pass` comment, an `after ship: <check>` value (a check only the lead can make once
+  the change has shipped, such as a release pick; the lead's tick lists it once the
+  issue is done) ticks on `tests: after ship: <AC> pass`, and a criterion ticks only
+  once every playtest step that claims it passed.
   The shipping prompt asks for `risk:` comments on anything to watch after the ship.
   Some boxes are the owner's and no proof ticks them: a playtest judgement step's
   criterion, a box a guided check left to the owner, every `## Human Testing` box, and

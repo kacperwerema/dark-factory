@@ -97,9 +97,9 @@ func ShellNotes(f ShellFacts, p ProjectTests) []string {
 	if f.RTK {
 		lines = append(lines,
 			rtkNote(p),
-			"- `rtk grep` is ripgrep (a plain `grep` may become it): `--include` fails with a false \"0 matches\"; use `-g "+p.glob()+"`.",
+			"- `grep` may become `rtk grep`: `-v` is verbose (no invert), `-c`/`-l`/`-o` on a dir need `-r`, `--include` fails: use `/usr/bin/grep`.",
 			pipeNote(p),
-			"- A \"no verdict\" from auto mode means a hook rewrote a call beside it: send that call alone.",
+			"- Auto mode's \"no verdict\": a hook rewrote it or a call beside it; resend the rewrite alone.",
 		)
 	}
 	if f.BSD {
@@ -125,7 +125,7 @@ func rtkNote(p ProjectTests) string {
 	s := "- rtk shortens " + what + ": for output a commit message or a parser reads, or a test's log, use `/usr/bin/git`, `/usr/bin/grep` or `rtk proxy <cmd>`" + proxyExample + "."
 	switch {
 	case p.validate():
-		s += " Run `make validate > \"$(git rev-parse --git-path validate.log)\" 2>&1` in the background and watch that file (in the worktree's own git dir, not a shared /tmp name). A `validate: red so far: <step>` line means that step is red: stop and fix it. The verdict is the last `validate:` line, `validate: PASS` or `validate: FAIL (<step>, <step>)`. After `validate: full log <path>`, read the failing step's tail there (`grep -n -- '--- FAIL' <path>`), never the whole file."
+		s += " Run `make validate > \"$(git rev-parse --git-path validate.log)\" 2>&1` in the background and watch that file (in the worktree's own git dir, not a shared /tmp name). A `validate: red so far: <step>` line means that step is red: stop and fix it. The verdict is the last `validate:` line, `validate: PASS` or `validate: FAIL (<step>, <step>)`. Wait for `^validate: (PASS|FAIL)`, not any `validate:` line. After `validate: full log <path>`, read the failing step's tail there (`grep -n -- '--- FAIL' <path>`), never the whole file."
 	case p.CI != "":
 		s += " Run `" + p.CI + " > <log> 2>&1` and read the log, not rtk's summary of it."
 	}

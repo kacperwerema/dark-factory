@@ -12,25 +12,9 @@ import (
 // function that reads it: calls whose arguments start with prefix.
 func countGitCalls(t *testing.T) func(prefix string) int {
 	t.Helper()
-	gitCalls.Lock()
-	gitCalls.n = map[string]int{}
-	gitCalls.Unlock()
-	t.Cleanup(func() {
-		gitCalls.Lock()
-		gitCalls.n = nil
-		gitCalls.Unlock()
-	})
-	return func(prefix string) int {
-		gitCalls.Lock()
-		defer gitCalls.Unlock()
-		n := 0
-		for args, c := range gitCalls.n {
-			if strings.HasPrefix(args, prefix) {
-				n += c
-			}
-		}
-		return n
-	}
+	count, stop := CountGitCalls()
+	t.Cleanup(stop)
+	return count
 }
 
 // stackedRepo has three open branches, one stacked on another and two that
@@ -176,10 +160,64 @@ func TestGitPersistableOnlyNamesShas(t *testing.T) {
 		{[]string{"rev-list", "--count", "abc123.." + other}, false},
 		{[]string{"show", sha + ":file"}, false},
 		{[]string{"log", "-p", sha}, false},
+		{[]string{"log", "--first-parent", "--name-only", "--format=%x1e%H%x1f%B", sha + ".." + other}, true},
+		{[]string{"log", "--first-parent", "--name-only", "--since=1796481391", sha}, true},
+		{[]string{"log", "--first-parent", "--since=2.weeks", sha}, false},
+		{[]string{"log", "--since", "1796481391", sha}, false},
+		{[]string{"log", "--patch", sha}, false},
+		{[]string{"log", "--first-parent", "main"}, false},
 		{[]string{"diff", "--name-only"}, false},
 	} {
 		if got := gitPersistable(c.args); got != c.want {
 			t.Errorf("gitPersistable(%q) = %v, want %v", c.args, got, c.want)
 		}
+	}
+}
+
+// A log whose revisions are shas and whose --since is unix seconds (the
+// proof's branch walk) is kept on disk: a new process doesn't run it again.
+// One `git worktree list` serves every reader until a worktree changes.
+func TestGitCacheKeepsAShaLogAndSharesTheWorktreeList(t *testing.T) {
+	r := newGitRepo(t)
+	base := r.git("rev-parse", "HEAD")
+	r.write("log.txt", "l\n")
+	r.commit("log")
+	tip := r.git("rev-parse", "HEAD")
+	resetGitCacheMemory()
+	t.Cleanup(resetGitCacheMemory)
+
+	calls := countGitCalls(t)
+	args := []string{"log", "--first-parent", "--name-only", "--format=%x1e%H%x1f%B%x1f", base + ".." + tip}
+	first, err := GitCached(r.root, args...)
+	if err != nil || !strings.Contains(first, tip) {
+		t.Fatalf("log = %q, %v", first, err)
+	}
+	resetGitCacheMemory()
+	second, err := GitCached(r.root, args...)
+	if err != nil || second != first {
+		t.Errorf("disk answer = %q, %v; want %q", second, err, first)
+	}
+	if n := calls("log"); n != 1 {
+		t.Errorf("log ran %d times across two processes, want 1", n)
+	}
+
+	for i := 0; i < 3; i++ {
+		if _, err := WorktreeList(r.root); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenBranchesErr(r.root, "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := calls("worktree list"); n != 1 {
+		t.Errorf("worktree list ran %d times, want 1", n)
+	}
+	r.worktree("work/x", "main")
+	list, err := WorktreeList(r.root)
+	if err != nil || len(list) != 2 || list[1].Branch != "work/x" {
+		t.Errorf("after worktree add: %+v, %v", list, err)
+	}
+	if n := calls("worktree list"); n != 2 {
+		t.Errorf("a new worktree was read %d times in all, want 2", n)
 	}
 }

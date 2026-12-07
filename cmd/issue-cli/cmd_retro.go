@@ -21,6 +21,11 @@ const retroUsage = `Usage:
 // word (TestSweepFilingRuleIsWordedOnceInDocs).
 const retroWhoFiles = "A sweep files issues when its brief asks for them; otherwise it lists its proposals in its report and the lead files them."
 
+// retroCiteRule tells a sweep how its report names a file: by the path list
+// printed, never by a time (sweep 3 of 2026-12-06 cited 051655 for text in
+// 045125, and list's dates are local while file names are UTC).
+const retroCiteRule = "A report row names each file by the path above, copied whole: never by its time."
+
 var retroCommand = &Command{
 	Name:      "retro",
 	ShortHelp: "Retro sweeps: list the retros and post-mortems since the last sweep, archive them (sub: list|archive)",
@@ -30,12 +35,16 @@ retros/archive/log.jsonl holds one line per archive, and list starts after
 the newest one.
 
   list      the retros and post-mortems in retros/ written since the mark
-            (with no mark, all of them), oldest first, and the archive
+            (with no mark, all of them), oldest first, each by the path
+            a sweep report quotes for it (retros/archive/<file>, or
+            retros/<file> for a post-mortem that stays), and the archive
             command that ends this sweep. --since <YYYY-MM-DD or RFC 3339>
-            reads from that time instead. --sections prints only each
-            file's Did not work and Proposed actions, the parts a sweep
-            reads of a post-mortem, and says which a file lacks (a plain
-            retro has neither: read it whole). It only reads.
+            reads from that time instead. The heading counts the files,
+            one line each, and the issues they cover when several share
+            one. --sections prints, after the same heading, each
+            post-mortem's Did not work and Proposed actions (the parts a
+            sweep reads of it, naming the one it lacks) and each plain
+            retro whole. It only reads.
   archive   moves the same files to retros/archive/, writes the log line and
             so moves the mark. --until is the time list printed: a retro
             written while the sweep read stays for the next one. A
@@ -127,20 +136,32 @@ type retroRow struct {
 	Kind  string `json:"kind"`
 	Issue string `json:"issue"`
 	Date  string `json:"date"`
+	// Cite is the path a sweep report's row quotes for the file: where it
+	// is after archive (retros/archive/<file>, or retros/<file> for a
+	// post-mortem that waits for the owner). list prints it, not a time,
+	// so a row never names a file by a stamp it can mistake.
+	Cite string `json:"cite"`
 	// Waiting is the actions the owner hasn't answered, on a post-mortem
 	// that stays in retros/ at archive.
 	Waiting int `json:"waiting,omitempty"`
-	// Sections (heading to text) and Missing are set by --sections only.
+	// Sections (heading to text) and Missing are set by --sections only,
+	// on a post-mortem; Body is a plain retro's whole text there.
 	Sections map[string]string `json:"sections,omitempty"`
 	Missing  []string          `json:"missing,omitempty"`
+	Body     string            `json:"body,omitempty"`
 }
 
 // retroSweepSections are the parts of a post-mortem a sweep reads.
 var retroSweepSections = []string{"Did not work", "Proposed actions"}
 
-// addSections fills each row's Sections and Missing from its entry.
+// addSections fills each post-mortem row's Sections and Missing from its
+// entry, and each plain retro row's Body: a sweep reads a retro whole.
 func addSections(rows []retroRow, picked []*retro.Entry) {
 	for i, e := range picked {
+		if rows[i].Kind != "postmortem" {
+			rows[i].Body = strings.TrimSpace(e.Body)
+			continue
+		}
 		rows[i].Sections = map[string]string{}
 		for _, name := range retroSweepSections {
 			if text, ok := postmortem.SectionText(e.Body, name); ok {
@@ -152,8 +173,8 @@ func addSections(rows []retroRow, picked []*retro.Entry) {
 	}
 }
 
-// printRetroSections prints list --sections: each file's parts and nothing
-// else.
+// printRetroSections prints list --sections after its heading: each
+// post-mortem's parts, each plain retro whole, and nothing else.
 func printRetroSections(w io.Writer, rows []retroRow) {
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "none")
@@ -162,7 +183,14 @@ func printRetroSections(w io.Writer, rows []retroRow) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "== %s ==\n", r.File)
+		fmt.Fprintf(w, "== %s ==\n", r.Cite)
+		if r.Kind != "postmortem" {
+			if r.Body == "" {
+				r.Body = "(empty)"
+			}
+			fmt.Fprintln(w, r.Body)
+			continue
+		}
 		if len(r.Missing) > 0 {
 			fmt.Fprintf(w, "no %s section\n", strings.Join(r.Missing, " or "))
 		}
@@ -179,6 +207,23 @@ func printRetroSections(w io.Writer, rows []retroRow) {
 	}
 }
 
+// retroHeadCount is the heading's count: the files list prints, one line each,
+// and the issues they cover when several files share one.
+func retroHeadCount(rows []retroRow) string {
+	issues := map[string]bool{}
+	for _, r := range rows {
+		key := r.Issue
+		if key == "" {
+			key = "file:" + r.File
+		}
+		issues[key] = true
+	}
+	if len(issues) < len(rows) {
+		return fmt.Sprintf("%d file(s) from %d issue(s)", len(rows), len(issues))
+	}
+	return fmt.Sprintf("%d file(s)", len(rows))
+}
+
 func retroRows(picked []*retro.Entry, waits map[string]int) []retroRow {
 	rows := make([]retroRow, 0, len(picked))
 	for _, e := range picked {
@@ -186,8 +231,12 @@ func retroRows(picked []*retro.Entry, waits map[string]int) []retroRow {
 		if e.Kind == postmortem.Kind {
 			kind = "postmortem"
 		}
+		cite := "retros/archive/" + e.FileName
+		if waits[e.FilePath] > 0 {
+			cite = "retros/" + e.FileName
+		}
 		rows = append(rows, retroRow{File: e.FileName, Path: e.FilePath, Kind: kind, Issue: e.IssueSlug,
-			Date: e.Time().Format(time.RFC3339), Waiting: waits[e.FilePath]})
+			Date: e.Time().Format(time.RFC3339), Cite: cite, Waiting: waits[e.FilePath]})
 	}
 	return rows
 }
@@ -195,7 +244,7 @@ func retroRows(picked []*retro.Entry, waits map[string]int) []retroRow {
 func runRetroList(ctx *Context, args []string) error {
 	fs := newFlagSet("retro list", ctx)
 	sinceFlag := fs.String("since", "", "read from this time (YYYY-MM-DD or RFC 3339) instead of the last sweep's mark")
-	sections := fs.Bool("sections", false, "print only each file's Did not work and Proposed actions, and which a file lacks")
+	sections := fs.Bool("sections", false, "print each post-mortem's Did not work and Proposed actions (naming the one it lacks) and each plain retro whole")
 	if err := parseFlags(ctx, fs, args); err != nil {
 		return err
 	}
@@ -232,17 +281,19 @@ func runRetroList(ctx *Context, args []string) error {
 		}
 		return writeJSON(ctx.Stdout, out)
 	}
+	var head string
+	switch {
+	case *sinceFlag != "":
+		head = "Retros since " + strings.TrimSpace(*sinceFlag)
+	case mark.IsZero():
+		head = "Retros: no sweep recorded yet, so every file in retros/"
+	default:
+		head = "Retros since the last sweep (" + mark.Format(time.RFC3339) + ")"
+	}
+	fmt.Fprintf(ctx.Stdout, "== %s: %s ==\n", head, retroHeadCount(rows))
 	if *sections {
 		printRetroSections(ctx.Stdout, rows)
 		return nil
-	}
-	switch {
-	case *sinceFlag != "":
-		fmt.Fprintf(ctx.Stdout, "== Retros since %s ==\n", strings.TrimSpace(*sinceFlag))
-	case mark.IsZero():
-		fmt.Fprintln(ctx.Stdout, "== Retros: no sweep recorded yet, so every file in retros/ ==")
-	default:
-		fmt.Fprintf(ctx.Stdout, "== Retros since the last sweep (%s) ==\n", mark.Format(time.RFC3339))
 	}
 	posts, waiting := 0, 0
 	for _, r := range rows {
@@ -254,7 +305,7 @@ func runRetroList(ctx *Context, args []string) error {
 			waiting++
 			note = fmt.Sprintf("  (%d action(s) wait for the owner: stays at archive)", r.Waiting)
 		}
-		fmt.Fprintf(ctx.Stdout, "  %s  %-10s  %s%s\n", r.Date, r.Kind, r.File, note)
+		fmt.Fprintf(ctx.Stdout, "  %s  %-10s  %s%s\n", r.Date, r.Kind, r.Cite, note)
 	}
 	if len(rows) == 0 {
 		fmt.Fprintln(ctx.Stdout, "  none")
@@ -262,6 +313,7 @@ func runRetroList(ctx *Context, args []string) error {
 	}
 	fmt.Fprintf(ctx.Stdout, "%d file(s) in %s: %d retro(s), %d post-mortem(s), %d of them waiting for the owner.\n",
 		len(rows), dir, len(rows)-posts, posts, waiting)
+	fmt.Fprintln(ctx.Stdout, retroCiteRule)
 	fmt.Fprintf(ctx.Stdout, "When the sweep is done: %s\n%s\n", archive, retroWhoFiles)
 	return nil
 }

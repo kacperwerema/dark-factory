@@ -35,7 +35,7 @@ A project that wants the kit itself changed (a new check, a new shape role, anot
 | `issue-cli reel validate <storyboard.json> [--render]` | every problem at its JSON path, exit 1 on any; `--render` also wants each narration's audio and word timings |
 | `issue-cli reel render <storyboard.json> [--template <dir>] [--out <file.mp4>]` | the plan, the template's render, the FFmpeg encode; `mem-guard check` first (Remotion starts Chrome), refused when blocked |
 | `issue-cli reel qa <file.mp4> --storyboard <storyboard.json> [--template <dir>] [--bounds <file>] [--plan <file>] [--narration <file>]` | the checks below, one line each, and the sampling; `<file.mp4>.qa.json`; exit 1 on a fail. `--bounds` names the project's bounds (default `reels/qa.json`, [QA](#qa)) |
-| `issue-cli reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>] [--bounds <file>]` | QA again; a red reel is refused; a green one becomes one `video` output in review, the QA summary its note, the report beside it |
+| `issue-cli reel shelve <file.mp4> --storyboard <storyboard.json> --title "..." [--issue <slug>] [--department <name>] [--template <dir>] [--bounds <file>]` | QA again; a red reel is refused; a green one becomes one `video` output in review, the QA summary its note, the report beside it, and the narration stem (`<name>.narration.wav`) beside the shelf copy, as `output add` and `output revise` keep it for any video with one, so `reel qa` on the shelf copy measures the voice |
 
 Each command prints the next one. A typical run, from the project's root:
 
@@ -176,11 +176,12 @@ The template only draws frames (`--muted`); every sound is the kit's.
 | `duration` | outside the bounds, or off the storyboard's plan | 5-90 s, within 0.5 s of the plan |
 | `aspect` | the display aspect is not the storyboard's format (width × sample aspect / height) | 9:16 0.5625, 4:5 0.8, 1:1 1 |
 | `loudness` | integrated loudness (`ebur128`) off the target; silence fails | -14 LUFS ±2 |
+| `voice` | with `narration_required`: no scene has narration, or speech detection (`silencedetect` at -40 dB on the narration stem, else the reel's own audio) finds no speech | off (not judged) |
 | `black-frames` | a black stretch (`blackdetect`, pixel threshold 0.10) | none of 0.2 s or more |
 | `frozen-frames` | the picture stands still (`freezedetect`, noise `still_noise`, the captions masked) where the storyboard doesn't ask for it ([Stills](#stills)) | none of 2 s or more, noise 0.001 |
 | `safe-zone` | a caption box, the label's or a stamp's enters what the platforms' UI covers; a narrated reel with no cues | 9:16: top 220, bottom 420, left 60, right 140 px of 1080x1920; 4:5 and 1:1: [Formats](#formats) |
 | `caption-scene` | a caption starting before its scene or ending after it (a line's `end` past the scene) | none |
-| `caption-sync` | a cue more than 0.15 s from its words (a line timed by seconds is `caption-scene`'s); speech (`silencedetect` on the narration stem, else the reel's own audio) starting more than 0.25 s from a scene's first word; audio and video streams starting more than 0.15 s apart | as listed |
+| `caption-sync` | a cue more than 0.15 s from its words (a line timed by seconds is `caption-scene`'s); speech (`silencedetect` on the narration stem, else the reel's own audio, where music under the voice reads as speech: a fail measured on the mix says so) starting more than 0.25 s from a scene's first word; audio and video streams starting more than 0.15 s apart | as listed |
 | `voice-pace` | a narrated scene's words per second (its words over its first word's start to its last word's end, from the word timings; a scene under 3 words is listed, not judged) outside the band, or two neighbouring narrated scenes further apart than the step | 1-6 words/s, no step |
 | `repeated-shot` | one clip's file in two scenes, or two clips in different scenes whose frames look the same: one frame from the middle of what the reel shows of each clip, read from the clip's own file, 16x16 grey, mean pixel difference at or under `repeat_difference` (cuts of one file inside a scene are one shot) | 0.03 |
 | `ending` | the last word ends less than `end_tail_seconds` before the storyboard's end; with `end_text`, the last scene has no text of its own (its title, a stamp or the cta card; captions don't count) or a stamp sits on its captions; with music, the reel's momentary loudness at its end is less than `fade_drop_lu` under its peak in the last 1.5 s (cut, not faded out) | 0.3 s, end_text off, 10 LU |
@@ -203,6 +204,10 @@ The 9:16 safe zone is the union of Instagram Reels' and TikTok's overlays (the t
 | `repeat_difference` | 0.03 (below 0: files only) | `repeated-shot` |
 | `end_tail_seconds`, `end_text`, `fade_drop_lu` | 0.3, false, 10 (0: no fade check) | `ending` |
 | `ai_label`, `ai_watermark {x, y, w, h}` | false; 0.7, 0.88, 0.3, 0.12 | `ai-label` |
+| `narration_required` | false | `voice` |
+| `lock` | none | a list of the keys above that no later layer may set |
+
+**Locks.** A `lock` list in the template's `reel.json` `qa:` holds those bounds against the storyboard's `qa:`; in the project's `reels/qa.json` it holds them against the template's and the storyboard's. A later layer that sets a locked key is refused: `reel qa` (and `reel shelve`) stops before measuring and names the key, the file and where it is locked (`<storyboard>: qa.lufs: locked by reels/template/reel.json (qa.lock)`). Take the key out of the storyboard, or change the bound where it is locked. The starter template locks `lufs` and `lufs_slack`, so a storyboard cannot loosen the loudness bound until a silent reel passes. A project whose reels must speak sets `"narration_required": true` in `reels/qa.json` and locks it there: `{"narration_required": true, "lock": ["narration_required", "lufs", "lufs_slack"]}`.
 
 The kit's defaults catch what is broken; the reel rules (the Video department's role.md, "Reel rules") are stricter, and the starter template that `reel init` writes ships them as its `reel.json` `qa:`, so every reel made with it is held to them:
 
@@ -211,7 +216,8 @@ The kit's defaults catch what is broken; the reel rules (the Video department's 
   "pace_min_wps": 1.8, "pace_max_wps": 2.5, "pace_step_wps": 0.3,
   "still_seconds": 0.4, "still_noise": 0.003,
   "end_tail_seconds": 1.5, "end_text": true,
-  "ai_label": true
+  "ai_label": true,
+  "lock": ["lufs", "lufs_slack"]
 }
 ```
 

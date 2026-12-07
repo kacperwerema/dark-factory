@@ -71,20 +71,8 @@ func TestWorkflowFeatureCatalogMatchesBundledTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			hasStampEntry := false
-			for _, e := range entries {
-				if !e.appliesTo(name) {
-					continue
-				}
-				if CompareVersions(e.Version, latest) > 0 {
-					t.Errorf("%s: entry version %s is newer than the template stamp %s — run: issue-cli workflow catalog-bump %s --version %s (moves the stamps and record lines with it)", e.ID, e.Version, latest, e.ID, e.Version)
-				}
-				if e.Version == latest {
-					hasStampEntry = true
-				}
-			}
-			if !hasStampEntry {
-				t.Errorf("template stamp %s@%s has no catalog entry with that version", name, latest)
+			for _, p := range StampProblems(entries, name, latest) {
+				t.Error(p)
 			}
 			rec, _ := ReadRecord(data)
 			drift, err := RecordDrift(entries, name+".yaml", data)

@@ -78,6 +78,11 @@ type Project struct {
 	// playtest runs out of the nightly clean (issue-cli clean); the
 	// machine-wide parts still run.
 	CleanOff bool `yaml:"clean_off"`
+	// OutputApproval is who approves the project's shelf outputs: "owner"
+	// (unset) or "lead", whose review is then the approval and whose
+	// outputs in review don't wait on the owner. A department's own
+	// output_approval wins (internal/outputs LeadApproves).
+	OutputApproval string `yaml:"output_approval"`
 	// ImportStatus is the status assigned to issues imported from GitHub.
 	// Empty falls back to the workflow's first status (e.g. "idea").
 	ImportStatus string `yaml:"import_status"`
@@ -423,6 +428,41 @@ type Department struct {
 	// with publish: is the direct route, a per_run: tool: postiz one the
 	// Postiz route (internal/directpost, docs/reels.md#direct-publishing).
 	Publish map[string]string `yaml:"publish"`
+	// Release paces the department's queued outputs: how many go live a
+	// day and a week, and when (internal/outputs schedule.go,
+	// docs/departments.md#publishing-queue). Unset, outputs publish at once.
+	Release *ReleaseSchedule `yaml:"release"`
+	// OutputApproval is the department's own output_approval ("owner" or
+	// "lead"); unset, it takes the project's.
+	OutputApproval string `yaml:"output_approval"`
+}
+
+// ReleaseSchedule is a department's release: block, as written; parse it
+// with outputs.ParseSchedule.
+type ReleaseSchedule struct {
+	// PerDay is a day's count: "2", or a range "1-2" drawn per day.
+	PerDay string `yaml:"per_day" json:"per_day"`
+	// PerWeek caps an ISO week (Monday to Sunday, local time); 0 no cap.
+	PerWeek int `yaml:"per_week" json:"per_week,omitempty"`
+	// At is the local release time, HH:MM (default 09:00).
+	At string `yaml:"at" json:"at,omitempty"`
+	// Days are the weekdays that release (mon..sun); empty every day.
+	Days []string `yaml:"days" json:"days,omitempty"`
+	// Kinds are the output kinds the schedule paces; empty: post. A
+	// report or a refreshed page publishes at once.
+	Kinds []string `yaml:"kinds" json:"kinds,omitempty"`
+	// Budgets are separate limits per kind (or group of kinds), each
+	// drawn and capped on its own: a post a day and 1-2 pages a day. Set,
+	// PerDay, PerWeek and Kinds above stay empty; At and Days are shared.
+	Budgets []ReleaseBudget `yaml:"budgets" json:"budgets,omitempty"`
+}
+
+// ReleaseBudget is one entry of release: budgets: the kinds it paces and
+// their own day count and week cap.
+type ReleaseBudget struct {
+	Kinds   []string `yaml:"kinds" json:"kinds"`
+	PerDay  string   `yaml:"per_day" json:"per_day"`
+	PerWeek int      `yaml:"per_week" json:"per_week,omitempty"`
 }
 
 // Job is one recurring job of a department: a schedule and the brief each

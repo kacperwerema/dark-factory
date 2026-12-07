@@ -42,7 +42,9 @@ var (
 	leadRotateBusy          = func(proj *tracker.Project, lead string) bool {
 		return agentrun.PaneWorking(agentrun.Target(proj, lead), flushBusyLines)
 	}
-	leadRotateSpawn = func(ctx *Context, args []string) error { return runLeadSpawn(ctx, args) }
+	// leadRotateSpawn starts lead again past lead spawn's worker guard
+	// (spawnLead): runLeadRotate's guard already let the finisher run.
+	leadRotateSpawn = func(ctx *Context, dept string) error { return spawnLead(ctx, dept, "", false) }
 )
 
 func runLeadRotate(ctx *Context, args []string) error {
@@ -50,6 +52,7 @@ func runLeadRotate(ctx *Context, args []string) error {
 	leadFlag := fs.String("lead", "", "the lead to rotate (default: you as a lead, else the CEO)")
 	finish := fs.Bool("finish", false, "the detached step: wait for the turn to end, close the session, start it again (rotate starts it)")
 	noStart := fs.Bool("no-start", false, "write the note and the digest only; close and start nothing")
+	runFlag := fs.String("run", "", "with --finish: the lead-flush run that started this finisher for a department lead (lead flush close passes it)")
 	if err := parseFlags(ctx, fs, args); err != nil {
 		return err
 	}
@@ -61,19 +64,45 @@ func runLeadRotate(ctx *Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("cannot load issues: %w", err)
 	}
+	run := strings.TrimSpace(*runFlag)
+	if run != "" && !*finish {
+		return &usageError{msg: "lead rotate --run goes with --finish only: lead flush close starts that finisher for a department lead"}
+	}
 	me := guardWho(ctx, issues, "lead rotate")
-	if me.Role == tracker.RoleWorker {
+	lead := leadStateName(proj, me, *leadFlag)
+	if run != "" {
+		if err := flushFinisherRun(ctx, run, lead); err != nil {
+			return err
+		}
+	} else if me.Role == tracker.RoleWorker {
 		guardNever(ctx, "lead rotate")
 		return fmt.Errorf("workers can't rotate a lead (you are %s): post a question: comment on your issue instead", valueOr(me.Name, "a worker"))
 	}
-	lead := leadStateName(proj, me, *leadFlag)
 	if leadstate.Dir() == "" {
 		return fmt.Errorf("no state dir: set XDG_STATE_HOME or HOME")
 	}
 	if *finish {
 		return leadRotateFinish(ctx, lead)
 	}
-	return rotateLead(ctx, lead, issues, *noStart)
+	return rotateLead(ctx, lead, issues, *noStart, "")
+}
+
+// flushFinisherRun is why the finisher lead flush close started (--finish
+// --run <run>) may not rotate lead, or nil. It inherits the flush worker's
+// environment, so lead rotate's worker guard refused it every night until
+// 2026-12-06 and department leads ran a week past their rotation
+// (cli/auto-rotate-department-leads-…). The run is checked as lead flush
+// checks its own (flushRun: the lead-flush job's run, the worker's own),
+// and only a department or group lead passes: the flush closes the CEO
+// itself.
+func flushFinisherRun(ctx *Context, run, lead string) error {
+	if _, err := flushRun(ctx, run); err != nil {
+		return fmt.Errorf("lead rotate --run: %w", err)
+	}
+	if ctx.Project.DepartmentOfLead(lead) == nil {
+		return fmt.Errorf("lead rotate --run rotates a department or group lead only, not %s: the flush closes the CEO itself (lead flush close)", lead)
+	}
+	return nil
 }
 
 // handoffBuilds is the note's ## Released and installed: the project's
@@ -91,8 +120,9 @@ var handoffBuilds = func(proj *tracker.Project) leadstate.Builds {
 // rotateLead writes lead's handoff note and digest and, unless noStart,
 // starts the detached finisher that closes the session after its turn and
 // starts it again. lead rotate runs it for one lead; the nightly flush's
-// close runs it for each department lead (rotateDepartmentLeads).
-func rotateLead(ctx *Context, lead string, issues []*tracker.Issue, noStart bool) error {
+// close runs it for each department lead (rotateDepartmentLeads) with its
+// run, which the finisher carries past the worker guard (--run).
+func rotateLead(ctx *Context, lead string, issues []*tracker.Issue, noStart bool, run string) error {
 	proj := ctx.Project
 	state, err := renderLeadState(ctx, lead, issues)
 	if err != nil {
@@ -142,8 +172,12 @@ func rotateLead(ctx *Context, lead string, issues []*tracker.Issue, noStart bool
 		fmt.Fprintf(w, "%s is not live: start it with %s; its first prompt carries the state file for %s.\n", lead, tracker.InjectProject(proj, leadSpawnCommand(proj, lead)), leadstate.HandoverFresh)
 		return nil
 	}
-	if err := leadRotateStartFinisher(proj, lead); err != nil {
+	if err := leadRotateStartFinisher(proj, lead, run); err != nil {
 		return fmt.Errorf("starting the finisher: %w (the note and digest are written; run %s from your shell)", err, tracker.InjectProject(proj, "issue-cli lead rotate --finish --lead "+lead))
+	}
+	if run != "" {
+		fmt.Fprintf(w, "Rotating %s after its turn: the finisher writes to %s\n", lead, rotateLogPath(lead))
+		return nil
 	}
 	fmt.Fprintf(w, "Rotating %s after this turn: end your turn now. The fresh session reads the state file first (%d watch(es) to restart); older context: %s\n", lead, len(store.Watches), history)
 	return nil
@@ -204,15 +238,31 @@ func leadSpawnCommand(proj *tracker.Project, lead string) string {
 	return "issue-cli lead spawn"
 }
 
+// rotateLogPath is lead/<lead>.rotate.log in the state dir, where the
+// finisher writes.
+func rotateLogPath(lead string) string {
+	return filepath.Join(leadstate.Dir(), lead+".rotate.log")
+}
+
+// rotateFinisherArgs are the finisher's arguments: run, when set, is the
+// lead-flush run that started it.
+func rotateFinisherArgs(proj *tracker.Project, lead, run string) []string {
+	args := []string{"--project", proj.Slug, "lead", "rotate", "--finish", "--lead", lead}
+	if run != "" {
+		args = append(args, "--run", run)
+	}
+	return args
+}
+
 // startRotateFinisher starts `issue-cli lead rotate --finish` in its own
 // session, so it outlives the lead's tmux session it closes; its output
-// goes to lead/<lead>.rotate.log in the state dir.
-func startRotateFinisher(proj *tracker.Project, lead string) error {
+// goes to rotateLogPath.
+func startRotateFinisher(proj *tracker.Project, lead, run string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	logPath := filepath.Join(leadstate.Dir(), lead+".rotate.log")
+	logPath := rotateLogPath(lead)
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return err
 	}
@@ -221,7 +271,7 @@ func startRotateFinisher(proj *tracker.Project, lead string) error {
 		return err
 	}
 	defer log.Close()
-	c := exec.Command(exe, "--project", proj.Slug, "lead", "rotate", "--finish", "--lead", lead)
+	c := exec.Command(exe, rotateFinisherArgs(proj, lead, run)...)
 	c.Dir = projectRoot(proj)
 	c.Env = os.Environ()
 	c.Stdout, c.Stderr = log, log
@@ -251,13 +301,13 @@ func leadRotateFinish(ctx *Context, lead string) error {
 		}
 		fmt.Fprintf(w, "%s closed %s\n", ctx.now().Format(time.RFC3339), lead)
 	}
-	var spawn []string
+	dept := ""
 	if d := proj.DepartmentOfLead(lead); d != nil {
-		spawn = append(spawn, "--department", d.Name)
+		dept = d.Name
 	}
-	// The finisher runs with the old lead's environment; the spawn starts
-	// the lead under its own name again.
-	if err := leadRotateSpawn(ctx, spawn); err != nil {
+	// The finisher runs with the old lead's environment (or the flush
+	// worker's); the spawn starts the lead under its own name again.
+	if err := leadRotateSpawn(ctx, dept); err != nil {
 		return fmt.Errorf("starting %s again: %w", lead, err)
 	}
 	return nil

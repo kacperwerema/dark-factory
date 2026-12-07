@@ -45,6 +45,7 @@ func init() {
 		"floor.list.go",
 		"floor.lod.detail",
 		"floor.lod.normal",
+		"floor.room.queued",
 		"floor.new_dept",
 		"floor.parcel",
 		"floor.plan",

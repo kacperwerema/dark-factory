@@ -222,7 +222,7 @@ func TestReelShelveRefusesARedReelAndShelvesAGreenOne(t *testing.T) {
 	if reelExitCode(err) != 1 {
 		t.Fatalf("qa err = %v, want exit 1", err)
 	}
-	assertContains(t, out.String(), "QA: FAIL (1 of 12 checks)")
+	assertContains(t, out.String(), "QA: FAIL (1 of 13 checks)")
 	assertContains(t, out.String(), "✗ duration: 6.80 s (plan 6.80 s) (bound: 20-90 s")
 	if _, err := os.Stat(mp4 + ".qa.json"); err != nil {
 		t.Error(err)
@@ -244,6 +244,25 @@ func TestReelShelveRefusesARedReelAndShelvesAGreenOne(t *testing.T) {
 	if err := runReel(ctx, []string{"qa", mp4, "--storyboard", over, "--template", tmpl, "--bounds", projectQA}); err != nil {
 		t.Fatalf("the storyboard's min_seconds 5 over the project's 20: %v\n%s", err, out.String())
 	}
+	// A bound the template locks: a storyboard that sets it is refused,
+	// and so is a template setting one the project's file locks.
+	locked := t.TempDir()
+	standin.Write(t, filepath.Join(locked, "render.sh"), readText(t, filepath.Join(tmpl, "render.sh")))
+	mustWrite(t, filepath.Join(locked, "reel.json"), `{"render":["./render.sh"],"compositions":{"before-after":"BeforeAfter"},"qa":{"lufs":-14,"lufs_slack":2,"lock":["lufs","lufs_slack"]}}`)
+	quiet := filepath.Join(dir, "quiet.json")
+	mustWrite(t, quiet, strings.Replace(readText(t, sb), `"cta":{"text":"Go"}`, `"cta":{"text":"Go"},"qa":{"lufs":-70,"lufs_slack":30}`, 1))
+	ctx, _ = goalsCtx(t, proj, false)
+	err = runReel(ctx, []string{"qa", mp4, "--storyboard", quiet, "--template", locked})
+	if err == nil || !strings.Contains(err.Error(), quiet+": qa.lufs: locked by "+filepath.Join(locked, "reel.json")) || !strings.Contains(err.Error(), "qa.lufs_slack") {
+		t.Fatalf("a storyboard loosening a locked lufs: %v", err)
+	}
+	projectLock := filepath.Join(dir, "lock.json")
+	mustWrite(t, projectLock, `{"lufs":-14,"lock":["lufs"]}`)
+	ctx, _ = goalsCtx(t, proj, false)
+	if err := runReel(ctx, []string{"qa", mp4, "--storyboard", sb, "--template", locked, "--bounds", projectLock}); err == nil || !strings.Contains(err.Error(), "reel.json qa.lufs: locked by "+projectLock) {
+		t.Fatalf("a template setting the project's locked lufs: %v", err)
+	}
+
 	ctx, _ = goalsCtx(t, proj, false)
 	if err := runReel(ctx, []string{"qa", mp4, "--storyboard", sb, "--template", tmpl, "--bounds", filepath.Join(dir, "none.json")}); err == nil || reelExitCode(err) == 1 {
 		t.Fatalf("a --bounds file that isn't there: %v", err)
@@ -271,7 +290,7 @@ func TestReelShelveRefusesARedReelAndShelvesAGreenOne(t *testing.T) {
 		t.Fatalf("shelf = %+v", list)
 	}
 	o := list[0]
-	if o.Kind != "video" || o.State != outputs.StateReview || !strings.HasPrefix(o.Note, "QA pass (12 checks) · duration 6.80 s") || o.Report == "" {
+	if o.Kind != "video" || o.State != outputs.StateReview || !strings.HasPrefix(o.Note, "QA pass (13 checks) · duration 6.80 s") || o.Report == "" {
 		t.Fatalf("output = %+v", o)
 	}
 	md := readText(t, filepath.Join(outputs.FilesDir(proj), o.Report))

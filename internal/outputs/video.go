@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -141,4 +142,40 @@ func posterFor(p *tracker.Project, rel string) (string, error) {
 		return "", err
 	}
 	return poster, nil
+}
+
+// NarrationSuffix replaces a reel's extension for its narration stem, the
+// voice alone, which reel render writes beside the MP4 and reel qa's
+// caption-sync reads beside it (reel.NarrationPath). Add and revise copy
+// it beside the shelf copy, so QA on the shelf copy measures the voice,
+// not the mix with the music under it.
+const NarrationSuffix = ".narration.wav"
+
+// stemFor copies the narration stem beside the video src, when there is
+// one, to beside its shelf copy rel (relative to FilesDir). Not a video,
+// or no stem: nothing.
+func stemFor(p *tracker.Project, rel, src string) error {
+	if VideoType(rel) == "" {
+		return nil
+	}
+	from := strings.TrimSuffix(src, filepath.Ext(src)) + NarrationSuffix
+	if _, err := os.Stat(from); err != nil {
+		return nil
+	}
+	to := filepath.Join(FilesDir(p), filepath.FromSlash(strings.TrimSuffix(rel, filepath.Ext(rel))+NarrationSuffix))
+	in, err := os.Open(from)
+	if err != nil {
+		return fmt.Errorf("narration stem %s: %w", from, err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("narration stem %s: %w", from, err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(to)
+		return fmt.Errorf("narration stem %s: %w", from, err)
+	}
+	return out.Close()
 }

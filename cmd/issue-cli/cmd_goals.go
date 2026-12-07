@@ -581,6 +581,7 @@ func runDepartment(ctx *Context, args []string) error {
 	if d := ctx.Project.DepartmentByKey(o.Key); d != nil && d.Partner != nil {
 		fmt.Fprintln(w, partnerConfigLine(*d.Partner, ctx.Project.Root()))
 	}
+	printReleaseLine(w, ctx.Project, o.Key, ctx.now())
 	switch {
 	case o.Prompt == "":
 		fmt.Fprintln(w, "Role prompt: none (add prompt: <file.md> to the department in projects.yaml)")

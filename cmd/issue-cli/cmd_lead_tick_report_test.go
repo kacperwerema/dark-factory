@@ -69,6 +69,37 @@ func TestLeadTickSaysASweepsReportWhenItLands(t *testing.T) {
 	assertContains(t, tick(t, proj), "report: "+slug+": o-20261118-a1b2, revised")
 }
 
+// 2026-12-06: eight retros said a sweep-filed issue or report-bug had a
+// one-line body, and its worker grepped .outputs/files and retros/archive
+// for the row behind it. The sweep's report: line names the report's file
+// and the Source: line each filed proposal's body quotes.
+func TestLeadTickSweepReportNamesItsFileAndTheSourceLine(t *testing.T) {
+	proj := sweepProject(t)
+	autostartOnFor(t, proj)
+	yoloOnFor(t, proj)
+	mustQ(t, proj, "add", "high", "--quote", queueWords)
+	tick(t, proj)
+	slug := sweepItems(t, proj)[0].Slug
+
+	file := filepath.Join(t.TempDir(), "sweep-report.md")
+	if err := os.WriteFile(file, []byte("# Retro sweep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o, err := outputs.Add(proj, outputs.AddInput{Department: "product", Title: "Retro sweep", Kind: "report", File: file, Issue: slug}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedComment(t, proj, slug, "report: "+o.ID+", 8 causes, 8 proposals", "agent-sweep")
+
+	out := newsTick(t, proj)
+	path := outputs.LocalPath(proj, o)
+	assertContains(t, out, `each one's body quotes its row: "Source: `+o.ID+` cause <n> (`+path+`); retros: <the row's files>"`)
+
+	// A report: naming no output id gets no Source: line.
+	signedComment(t, proj, slug, "report: revised, 2 proposals", "agent-sweep")
+	assertNotContains(t, tick(t, proj), "Source:")
+}
+
 // 402 at 00:31: a worker stopped on a question: comment and held its slot
 // 7 h with no tick line. A worker's open question is news, once.
 func TestLeadTickSaysAWorkersQuestion(t *testing.T) {

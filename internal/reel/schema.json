@@ -159,6 +159,8 @@
         "end_text": {"type": "boolean", "description": "the last scene shows text of its own (its title, a stamp or the cta card), not only captions; default false"},
         "fade_drop_lu": {"type": "number", "minimum": 0, "description": "how far the sound of a reel with music falls at its end (LU); default 10; 0 checks no fade"},
         "ai_label": {"type": "boolean", "description": "every reel has the label, not only one with AI clips; default false"},
+        "narration_required": {"type": "boolean", "description": "the voice check fails a reel with no narrated scene or no speech in its audio; default false"},
+        "lock": {"type": "array", "items": {"type": "string"}, "description": "bounds (their keys) no later layer may set: in a template's reel.json qa: they hold against the storyboard's qa:, in the project's reels/qa.json against both; reel qa refuses a layer that sets one"},
         "ai_watermark": {
           "type": "object",
           "additionalProperties": false,

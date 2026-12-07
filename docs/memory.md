@@ -201,8 +201,11 @@ Machine-written comments (approvals, dispatch, `tests:`, `yolo-owner-check:`) ar
 ### The consolidation pack and job
 
 ```bash
-issue-cli memory consolidate [--scope S] [--json]
+issue-cli memory consolidate [--scope S] [--section duplicates,stale,expired,promote,unhelpful] [--summary] [--json]
 ```
+
+`--section` prints only the groups it names (comma-separated; with `--json` the others are empty), and `--summary` prints only how many each group holds. The nightly lead flush reads `--section duplicates,stale,expired`, the groups it acts on, and `--summary` for the rest: the whole pack ran to 43 KB on dark-factory, most of it promotion candidates the flush only counts.
+
 
 It lists, for the memories you can see:
 

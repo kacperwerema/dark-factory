@@ -66,7 +66,7 @@ func TestPieceWaitsForThePageRulesBox(t *testing.T) {
 	}
 	path := filepath.Join(proj.IssueDir, "weekly-meal-plan-guide.md")
 	slug := loadIssueByPath(t, proj.IssueDir, path).Slug
-	appendBody(t, path, "A guide to planning a week of dinners, for busy parents, on the site.\n")
+	appendBody(t, path, "## Brief\nA guide to planning a week of dinners, for busy parents, on the site.\n")
 	if err := runTransition(ctx, []string{slug, "--to", "draft"}); err != nil {
 		t.Fatalf("brief → draft: %v\n%s", err, out)
 	}

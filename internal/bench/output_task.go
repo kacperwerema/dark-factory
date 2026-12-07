@@ -29,7 +29,7 @@ func approvedOutput(list []*outputs.Output, slug string) (*outputs.Output, strin
 			continue
 		}
 		switch {
-		case o.State != outputs.StateApproved && o.State != outputs.StatePublished:
+		case o.State != outputs.StateApproved && o.State != outputs.StateQueued && o.State != outputs.StatePublished:
 			if best == nil {
 				why = "its output " + o.ID + " is " + o.State + ", not approved by the owner"
 			}

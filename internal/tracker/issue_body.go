@@ -214,6 +214,61 @@ func UpdateIssueBody(filePath string, update func(body string) (string, bool, er
 // the issue's comments, so a body change and the comment that records it
 // land in one atomic write, or neither does.
 func UpdateIssueBodyWith(filePath string, update func(body string, comments []Comment) (string, []Comment, bool, error)) (string, bool, error) {
+	return updateIssueBody(filePath, func(body string, _ int, comments []Comment) (string, []Comment, bool, error) {
+		return update(body, comments)
+	})
+}
+
+// UpdateIssueBodyAt is UpdateIssueBody whose update also gets the file line
+// the body's first line is on (BodyFirstLine), read under the same lock.
+func UpdateIssueBodyAt(filePath string, update func(body string, first int) (string, bool, error)) (string, bool, error) {
+	return updateIssueBody(filePath, func(body string, first int, comments []Comment) (string, []Comment, bool, error) {
+		next, ok, err := update(body, first)
+		return next, comments, ok, err
+	})
+}
+
+// BodyFirstLine is the 1-based line of the issue file content that the
+// body's first line is on: the body every body update sees, which starts at
+// its first non-blank character after the frontmatter. 0 when content has
+// no frontmatter.
+func BodyFirstLine(content string) int {
+	if !strings.HasPrefix(content, "---") {
+		return 0
+	}
+	parts := strings.SplitN(content[3:], "\n---", 2)
+	if len(parts) < 2 {
+		return 0
+	}
+	rest := parts[1]
+	lead := rest[:len(rest)-len(strings.TrimLeft(rest, " \t\r\n"))]
+	return strings.Count(content[:3+len(parts[0])+len("\n---")]+lead, "\n") + 1
+}
+
+// blankAfterFrontmatter reports whether rest, the file after the
+// frontmatter's closing "---", starts with a blank line, as create writes it.
+func blankAfterFrontmatter(rest string) bool {
+	lead := rest[:len(rest)-len(strings.TrimLeft(rest, " \t\r\n"))]
+	return strings.Count(lead, "\n") >= 2
+}
+
+// bodyAfterFrontmatter is what a body write puts after the frontmatter's
+// closing "---": the separator the file had (a blank line when blank, as
+// create writes it), the body and the comments block, so a body write never
+// moves the body's lines.
+func bodyAfterFrontmatter(blank bool, body, comments string) string {
+	body = strings.TrimLeft(body, "\r\n")
+	if strings.TrimSpace(body) == "" {
+		return "\n\n" + comments
+	}
+	sep := "\n"
+	if blank {
+		sep = "\n\n"
+	}
+	return sep + body + "\n" + comments
+}
+
+func updateIssueBody(filePath string, update func(body string, first int, comments []Comment) (string, []Comment, bool, error)) (string, bool, error) {
 	var updatedBody string
 	var changed bool
 
@@ -238,7 +293,7 @@ func UpdateIssueBodyWith(filePath string, update func(body string, comments []Co
 		body, existingComments := ParseComments(bodyWithComments)
 		body = strings.TrimSpace(body)
 
-		nextBody, nextComments, ok, err := update(body, existingComments)
+		nextBody, nextComments, ok, err := update(body, BodyFirstLine(content), existingComments)
 		if err != nil {
 			return err
 		}
@@ -254,10 +309,7 @@ func UpdateIssueBodyWith(filePath string, update func(body string, comments []Co
 		out.WriteString("---")
 		out.WriteString(fmRaw)
 		out.WriteString("\n---")
-		out.WriteString("\n")
-		out.WriteString(nextBody)
-		out.WriteString("\n")
-		out.WriteString(SerializeComments(nextComments))
+		out.WriteString(bodyAfterFrontmatter(blankAfterFrontmatter(bodyWithComments), nextBody, SerializeComments(nextComments)))
 
 		info, err := os.Stat(filePath)
 		if err != nil {
@@ -360,7 +412,7 @@ func updateIssueFrontmatterLocked(filePath string, update IssueUpdate) error {
 
 	if update.Body != nil {
 		_, existingComments := ParseComments(body)
-		body = "\n" + *update.Body + "\n" + SerializeComments(existingComments)
+		body = bodyAfterFrontmatter(blankAfterFrontmatter(body), *update.Body, SerializeComments(existingComments))
 	}
 
 	var out strings.Builder

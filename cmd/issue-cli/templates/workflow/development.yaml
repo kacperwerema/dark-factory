@@ -2,7 +2,7 @@
 # issue-cli release that last changed it. `issue-cli workflow upgrade` compares
 # it with the template bundled in the binary and proposes newer features.
 # Set it to `custom` if this workflow is no longer based on a template.
-template: development@v0.66.0
+template: development@v0.67.0
 
 # Feature record: catalog features this file has (<id>@<version>) and the
 # ones the human declined. Written by `issue-cli workflow scan`, read by
@@ -23,7 +23,7 @@ features:
     - decision-ledger@v0.61.0
     - failure-hints@v0.36.0
     - human-approval-gates@v0.36.0
-    - proof-links@v0.66.0
+    - proof-links@v0.67.0
     - red-round-cap@v0.60.0
     - test-plan-gate@v0.36.0
     - checklist-sections@v0.36.0
@@ -414,9 +414,12 @@ types:
     description: "A recurring job's housekeeping: no code, no commit, nothing for the owner to review; the brief's steps are the work"
     path: [idea, in progress, done]
     statuses:
+      - name: "idea"
+        prompt: |
+          Chore: read the brief before you move. A chore commits nothing: no worktree commit, no branch to ship. If a step changes a file the repo tracks (code, docs, workflow.yaml, a department's role.md), this issue is the wrong type: retype it now, while set-type still works at idea (`issue-cli set-type <slug> docs` for docs only, `tweak` for a small change), and walk that type's path, commit and ship included. Otherwise move on: `issue-cli transition <slug> --to "in progress"`.
       - name: "in progress"
         prompt: |
-          Chore: work through the brief's steps in order, nothing more. There is no branch to ship and no commit to make. A step that fails or holds is named in a `progress:` comment; the run still closes. If it turns out to need code or the owner's review, say so in a `question:` comment and close the run with the steps done; under YOLO that is the whole rule: no dialog, no waiting.
+          Chore: work through the brief's steps in order, nothing more. There is no branch to ship and no commit to make. A step that fails or holds is named in a `progress:` comment; the run still closes. If a step turns out to change a tracked file after all, or to need the owner's review, leave that step undone, name it and the file in a `question:` comment for the lead to file as its own issue, and close the run with the other steps done; under YOLO that is the whole rule: no dialog, no waiting.
     transitions:
       - from: "idea"
         to: "in progress"

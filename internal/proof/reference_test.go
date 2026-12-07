@@ -100,3 +100,45 @@ func TestReferenceAfterTheFastForward(t *testing.T) {
 		t.Errorf("ReferenceError after the fast-forward = %v, want nil", err)
 	}
 }
+
+// A branch still at the commit its dispatch cut it from changed only board
+// data (issues or memory through issue-cli): it lands nothing, so it needs
+// no empty Refs: commit. One commit of its own brings the reference back.
+func TestReferenceErrorOnABranchWithNoCommitOfItsOwn(t *testing.T) {
+	f := newFixture(t, "TestFoo")
+	branch := "work/" + f.issue.Slug
+	gitAt(t, f.root, t0, "branch", "-f", branch, "main")
+	base := strings.TrimSpace(gitAt(t, f.root, t0, "rev-parse", "main"))
+	saveBase := func(sha string) {
+		t.Helper()
+		if err := tracker.SaveStats(f.issue.FilePath, tracker.StatsStore{Dispatches: []tracker.Dispatch{{At: t0.Add(5 * time.Hour), BaseBranch: "main", BaseSHA: sha}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	saveBase(base)
+	if err := ReferenceError(f.root, f.issue); err != nil {
+		t.Errorf("ReferenceError on a branch at its base = %v, want nil", err)
+	}
+
+	// After the ship's fast-forward (main never moved) it still passes.
+	gitAt(t, f.root, t0, "merge", "-q", "--ff-only", branch)
+	if err := ReferenceError(f.root, f.issue); err != nil {
+		t.Errorf("ReferenceError after the fast-forward = %v, want nil", err)
+	}
+
+	// No recorded base: the reference is still wanted.
+	saveBase("")
+	if err := ReferenceError(f.root, f.issue); err == nil {
+		t.Error("ReferenceError with no recorded base = nil, want the missing reference")
+	}
+
+	// A commit of the branch's own that names nothing: refused.
+	saveBase(base)
+	gitAt(t, f.root, t0, "checkout", "-q", branch)
+	commitFile(t, f.root, t0.Add(6*time.Hour), "docs.md", "x", "docs: a page")
+	gitAt(t, f.root, t0, "checkout", "-q", "main")
+	if err := ReferenceError(f.root, f.issue); err == nil || !strings.Contains(err.Error(), "no commit on "+branch+" references the issue") {
+		t.Errorf("ReferenceError with an own commit = %v, want the missing reference", err)
+	}
+}

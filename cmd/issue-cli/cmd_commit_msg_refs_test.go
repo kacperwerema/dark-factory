@@ -29,8 +29,8 @@ func runHookOn(t *testing.T, proj *tracker.Project, msg string, wantRefused bool
 }
 
 // In a session dispatched for the branch's issue, the hook writes the
-// Refs: line into the message itself and says so: in the trailer block,
-// above git's comment lines and the scissors line, so git keeps it.
+// Refs: line into the message itself and says so: at the top of the
+// trailer block, above Co-Authored-By and git's comment lines and the scissors line, so git keeps it.
 func TestCommitMsgAddsRefsForTheSessionsIssue(t *testing.T) {
 	proj, _, _ := makeProofFixture(t, "2026-10-23")
 	requireCommitReference(t, proj)
@@ -49,7 +49,7 @@ func TestCommitMsgAddsRefsForTheSessionsIssue(t *testing.T) {
 
 	msg := commitSubject + "Co-Authored-By: A <a@example.com>\n# Please enter the commit message\n# ------------------------ >8 ------------------------\ndiff --git a/x b/x\n"
 	after, _ = runHookOn(t, proj, msg, false)
-	want := commitSubject + "Co-Authored-By: A <a@example.com>\nRefs: cli/sample\n# Please enter the commit message\n"
+	want := commitSubject + "Refs: cli/sample\nCo-Authored-By: A <a@example.com>\n# Please enter the commit message\n"
 	if !strings.HasPrefix(after, want) {
 		t.Errorf("the line isn't in the trailer block above the comments:\n%s", after)
 	}

@@ -34,7 +34,10 @@ it with the fix when a line marks or links nothing:
                                         prove through proves: in their session)
 A Catalog: n/a line recorded with issue-cli workflow catalog-na goes into
 an accepted message, and the record is dropped; the hook script adds it
-itself when the issue-cli it runs is older than catalog-na.
+itself when the issue-cli it runs is older than catalog-na. The lines the
+hook adds (Catalog:, Refs:) go at the top of the trailer block, above
+Co-Authored-By, and never into a message that holds them already, in any
+paragraph (an --amend, a pasted line).
 It refuses a commit whose staged lines hold a key, or that adds or changes
 an env file (.env, .env.*; .env.example passes): file:line and the kind,
 never the value (docs/departments.md#secrets).
@@ -50,7 +53,12 @@ instead, and says so, on every commit without one, not only the first:
 release pick <slug> finds an issue's commits by it. A merge commit is left
 as it is.
 In a checkout with make guard-check (scripts/guard-check.sh), a branch's
-first commit that touches cmd/ or internal/ gets a note to run it now.
+first commit that touches cmd/ or internal/ gets a note to run it now,
+and a commit gets a note for each file a guard test wants changed with
+a staged one: a department template file and its pin in
+internal/depttemplate/testdata/current.sha256, a docs/patterns/playtest
+guide and its generated copy (go generate ./cmd/issue-cli/...), a
+workflow template's stamp and a catalog entry at that version.
 --install writes the repository's commit-msg hook (core.hooksPath, else the
 common .git/hooks every worktree shares); an existing hook is kept as
 commit-msg.local and runs first.`
@@ -74,7 +82,14 @@ here=$(dirname "$0")
 	[ -s "$na" ] || return 0
 	v=$(sed -n '1p' "$na")
 	[ -n "$v" ] || return 0
-	git interpret-trailers --in-place --if-exists addIfDifferent --trailer "Catalog: $v" "$1" || return 0
+	# Not again when the message holds it (an --amend, a pasted line), in
+	# any paragraph; else at the top of the trailer block, above
+	# Co-Authored-By.
+	if grep -qixF "Catalog: $v" "$1"; then
+		rm -f "$na"
+		return 0
+	fi
+	git interpret-trailers --in-place --where start --if-exists addIfDifferent --trailer "Catalog: $v" "$1" || return 0
 	rm -f "$na"
 	echo "note: added Catalog: $v to the message (recorded with issue-cli workflow catalog-na; the issue-cli on PATH didn't add it: make install)" >&2
 }
@@ -168,6 +183,12 @@ func runCommitMsg(ctx *Context, args []string) error {
 		}
 		if rootErr == nil {
 			if n := guardCheckHint(root); n != "" {
+				fmt.Fprintf(ctx.Stderr, "note: %s\n", n)
+			}
+			for _, n := range guardLimitNotes(root) {
+				fmt.Fprintf(ctx.Stderr, "note: %s\n", n)
+			}
+			for _, n := range guardPairNotes(root) {
 				fmt.Fprintf(ctx.Stderr, "note: %s\n", n)
 			}
 		}
@@ -278,9 +299,9 @@ func hasRefsLine(msg, slug string) bool {
 // itself when the session was dispatched for this very issue
 // (ISSUE_VIEWER_ISSUE_SLUG) and no merge is under way: the worker then
 // never amends a commit whose sha a tests: comment may already name.
-// git interpret-trailers places it: in the trailer block, above comment
-// lines and the scissors line. Any failure reports false, and the caller
-// falls back to the note: the commit is never blocked.
+// addTrailerLine places it: at the top of the trailer block, above
+// Co-Authored-By, comment lines and the scissors line. Any failure reports
+// false, and the caller falls back to the note: the commit is never blocked.
 func addRefsLine(root, file, slug string) bool {
 	session := strings.TrimSpace(os.Getenv("ISSUE_VIEWER_ISSUE_SLUG"))
 	if session == "" || !strings.EqualFold(session, slug) {
@@ -289,12 +310,8 @@ func addRefsLine(root, file, slug string) bool {
 	if _, err := catalogGit(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
 		return false
 	}
-	abs, err := filepath.Abs(file) // git -C root would read a relative path from root
-	if err != nil {
-		return false
-	}
-	_, err = catalogGit(root, "interpret-trailers", "--in-place", "--if-exists", "addIfDifferent", "--trailer", proof.RefsKey+": "+slug, abs)
-	return err == nil
+	added, err := addTrailerLine(root, file, proof.RefsKey, slug)
+	return err == nil && added
 }
 
 // guardCheckHint names make guard-check on a branch's first commit that

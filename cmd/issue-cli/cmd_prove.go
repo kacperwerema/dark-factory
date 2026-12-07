@@ -24,7 +24,9 @@ Most links need no prove call: declare them where you write the proof.
   playtest step   proves: [AC2]                 on the step in the session YAML
   test            Proves: AC2 TestProveList     trailer on the commit that adds or changes it
   the change      Proves: AC2                   trailer on its commit
-                  (several: "Proves: AC1, AC3 TestA TestB"; a Proves: line
+                  (several: "Proves: AC1, AC3 TestA TestB"; a test title
+                  with spaces, a JS/TS it(), test() or node:test name, goes
+                  whole in quotes: Proves: AC2 "shows the count"; a Proves: line
                   counts in any paragraph of the message, also one before
                   Co-Authored-By; only the work branch's own commits count,
                   never commits merged from main or another issue's commits
@@ -33,18 +35,25 @@ Most links need no prove call: declare them where you write the proof.
 prove is the fallback, and the only way to record a measured value:
 
   issue-cli prove <slug> <AC-id> --test <TestName>      repeatable, like every link flag
+  issue-cli prove <slug> <AC-id> --test "<test title>"  a title with spaces (it(), test(), node:test)
+                                                        is one name: quote it whole
   issue-cli prove <slug> <AC-id> --step <TP3>           a step of one of the issue's own playtest
                                                         sessions (another issue's is refused)
   issue-cli prove <slug> <AC-id> --commit <sha>
   issue-cli prove <slug> <AC-id> --value "690 vs 380 (1.82×)"
+  issue-cli prove <slug> <AC-id> --value "after ship: <check>"
+                                                        a check only the lead can make after ship
   issue-cli prove <slug> <AC-id> --shot <path>          only without a playtest runner,
                                                         for a criterion ending in (visual)
   issue-cli prove <slug> <AC-id> --lead "<command>"     a command only the lead can run (the worker
                                                         guard refuses it): the criterion waits on the
                                                         lead; stop, no question: comment needed
   issue-cli prove <slug> --lead-run [<AC-id>…]          the lead: run those commands, record each run
+  issue-cli prove <slug> <AC-id> --value "<v>" --no-tick  any link call with --no-tick: save it, leave the box
+                                                        open (a guided check that needs a proven, open box)
   issue-cli prove <slug> <AC-id> --clear                removes this criterion's prove links
-  issue-cli prove <slug> [--list] [--json]              every criterion, its links and checks; with no
+  issue-cli prove <slug> [--json]                       every criterion, its links and checks; ticks the
+                                                        proven boxes. --list: the same, read-only. With no
                                                         ## Acceptance Criteria on a path that never asks
                                                         for one: "no acceptance criteria: nothing to prove"
   issue-cli prove <slug> --run [--json]                 run the tests the test links name and
@@ -63,7 +72,13 @@ Checks:
           install: <command>") passes the gate but leaves the box open
           until the lead's comment "tests: after install of <version>:
           <AC-id> pass" (a comment naming the id with no verdict marks T0,
-          the start of a measure-after window; "fail" fails the link)
+          the start of a measure-after window; "fail" fails the link).
+          An after-ship value ("after ship: <check>"), for a check only
+          the lead can make once the change has shipped (a release pick,
+          a check after a real clean), passes the gate the same way; its
+          box ticks on the lead's comment "tests: after ship: <AC-id>
+          pass", and the lead's tick lists it once the issue is done.
+          Use it instead of --na or a wrapper script
   shot    the file exists
   lead    the lead's newest run of the command passed, after the branch's
           last code commit; until then "waits on the lead: <command>" on
@@ -84,11 +99,13 @@ commands there, and each name has to be in a tracked test file. It posts
 refuses uncommitted code. With neither, run the tests and post the tests:
 comment yourself.
 
-A criterion is proven when one of its links passes. prove, prove --list and
-the transition that checks proof (criteria_proven) tick the proven boxes,
-except a box held open: an after-install value the lead hasn't passed, or a
-playtest step that claims the criterion and hasn't passed (the hold shows
-under it on prove --list);
+A criterion is proven when one of its links passes. prove (without --list)
+and the transition that checks proof (criteria_proven) tick the proven boxes,
+except a box held open: an after-install or after-ship value the lead hasn't
+passed, or a playtest step that claims the criterion and hasn't passed (the
+hold shows under it on prove --list). prove --list only reads: it never
+ticks, and names the proven boxes it left open (as does a link call with
+--no-tick);
 issue-cli check refuses to tick a criterion by hand while the gate covers
 the issue.`,
 	Run: runProve,
@@ -103,6 +120,11 @@ type proveOutput struct {
 	Proven int      `json:"proven"`
 	Total  int      `json:"total"`
 	Ticked []string `json:"ticked"`
+	// Unticked are the proven boxes prove --list left open: a listing
+	// never writes; prove <slug> or the criteria_proven transition ticks them.
+	Unticked []string `json:"unticked,omitempty"`
+	// untickedBy says why they stay open: "--list only reads" or "--no-tick".
+	untickedBy string
 	// Overlaps are the criteria a judgement step makes the owner's while a
 	// test or commit link proves them too (proof.Report.Overlaps).
 	Overlaps []proof.Overlap `json:"overlaps,omitempty"`
@@ -130,9 +152,13 @@ func runProve(ctx *Context, args []string) error {
 	clearFlag := fs.Bool("clear", false, "remove this criterion's prove links")
 	runFlag := fs.Bool("run", false, "run the tests the test links name and post the tests: comment when all pass")
 	leadRunFlag := fs.Bool("lead-run", false, "the lead: run the lead links' commands and record each run")
-	fs.Bool("list", false, "list every criterion with its links and checks (the default without a criterion)")
+	listFlag := fs.Bool("list", false, "list every criterion with its links and checks, read-only: it never ticks a box (prove <slug> without --list ticks)")
+	noTickFlag := fs.Bool("no-tick", false, "with a link flag: save the link and leave the box open (a guided check that needs a proven, open box)")
 	if err := parseFlagsArgs(ctx, fs, rest, maxArgs(1)); err != nil {
 		return err
+	}
+	if *noTickFlag && (len(links) == 0 || *clearFlag || *runFlag || *leadRunFlag) {
+		return fmt.Errorf("--no-tick goes with a link and nothing else: issue-cli prove %s <AC-id> --value \"…\" --no-tick (any link flag) saves it and leaves the box open; issue-cli prove %s --list reads without ticking", slug, slug)
 	}
 
 	issue, _, err := findIssueOrErr(ctx, slug)
@@ -187,7 +213,7 @@ func runProve(ctx *Context, args []string) error {
 			}
 			return err
 		}
-		if err := printProof(ctx, issue, run); err != nil {
+		if err := printProof(ctx, issue, run, ""); err != nil {
 			return err
 		}
 		if !run.Posted {
@@ -212,6 +238,9 @@ func runProve(ctx *Context, args []string) error {
 			return err
 		}
 		for _, l := range links {
+			if l.Kind == tracker.ProofValue && proof.IsAfterShipValue(l.Ref) && !ctx.JSONOutput {
+				fmt.Fprintf(ctx.Stdout, "%s is checked by the lead after ship: %s\nThe gate counts it as reported; the box stays open until the lead's comment \"tests: after ship: %s pass\" (the lead's tick lists it once the issue is done). Stop here for %s: no --na, no question: comment needed.\n", it.ID, l.Ref, it.ID, it.ID)
+			}
 			if l.Kind == tracker.ProofLead && !ctx.JSONOutput {
 				fmt.Fprintf(ctx.Stdout, "%s waits on the lead: %s\nIt shows on the lead's tick (issue-cli queue next) and the Station. Stop here: no question: comment needed. The lead runs: issue-cli prove %s --lead-run\n", it.ID, l.Ref, issue.Slug)
 			}
@@ -220,7 +249,14 @@ func runProve(ctx *Context, args []string) error {
 		return fmt.Errorf("name the criterion: issue-cli prove %s <AC-id> ... (criteria: %s)", issue.Slug, criteriaIDs(criteria))
 	}
 
-	return printProof(ctx, issue, nil)
+	readOnly := ""
+	switch {
+	case *noTickFlag:
+		readOnly = "--no-tick"
+	case *listFlag && fs.NArg() == 0 && !*clearFlag && len(links) == 0:
+		readOnly = "--list only reads"
+	}
+	return printProof(ctx, issue, nil, readOnly)
 }
 
 func criteriaIDs(items []tracker.CheckboxItem) string {
@@ -354,12 +390,23 @@ func stepInOwnSession(root, worktree, slug, criterion, step string) error {
 		id, strings.Join(where, ", "), slug, strings.ToUpper(criterion), slug, criterion, shell.Quote(id+" passed in "+strings.TrimPrefix(where[0], "session ")))
 }
 
-func printProof(ctx *Context, issue *tracker.Issue, run *proof.TestRun) error {
+// printProof prints the proof report and, unless readOnly names why it only
+// reads ("--list only reads", "--no-tick"), ticks the proven boxes first.
+func printProof(ctx *Context, issue *tracker.Issue, run *proof.TestRun, readOnly string) error {
 	comments, _ := tracker.LoadComments(issue.FilePath)
 	report := proof.Collect(projectRoot(ctx.Project), issue, comments)
-	ticked, err := proof.TickProven(issue.FilePath, report)
-	if err != nil {
-		return fmt.Errorf("ticking proven criteria: %w", err)
+	var ticked, unticked []string
+	if readOnly != "" {
+		for _, c := range report.Criteria {
+			if c.Tickable() && !c.Checked && (c.Owner == "" || c.OwnerProven()) {
+				unticked = append(unticked, c.ID)
+			}
+		}
+	} else {
+		var err error
+		if ticked, err = proof.TickProven(issue.FilePath, report); err != nil {
+			return fmt.Errorf("ticking proven criteria: %w", err)
+		}
 	}
 	for i := range report.Criteria {
 		for _, id := range ticked {
@@ -368,7 +415,7 @@ func printProof(ctx *Context, issue *tracker.Issue, run *proof.TestRun) error {
 			}
 		}
 	}
-	out := proveOutput{Report: report, Total: len(report.Criteria), Ticked: ticked, Run: run, Overlaps: report.Overlaps()}
+	out := proveOutput{Report: report, Total: len(report.Criteria), Ticked: ticked, Unticked: unticked, untickedBy: readOnly, Run: run, Overlaps: report.Overlaps()}
 	out.Proven = out.Total - len(report.Unproven())
 	if out.Ticked == nil {
 		out.Ticked = []string{}
@@ -437,6 +484,9 @@ func writeProofReport(w io.Writer, out proveOutput) {
 	}
 	for _, id := range out.Ticked {
 		fmt.Fprintf(w, "✓ Ticked %s (proven)\n", id)
+	}
+	if len(out.Unticked) > 0 {
+		fmt.Fprintf(w, "Proven, not ticked (%s): %s. issue-cli prove %s ticks them, as does the transition that checks proof.\n", out.untickedBy, strings.Join(out.Unticked, ", "), out.Slug)
 	}
 	fmt.Fprintf(w, "%d/%d criteria proven\n", out.Proven, out.Total)
 }

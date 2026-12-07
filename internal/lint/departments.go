@@ -26,7 +26,7 @@ import (
 // department's gates need that aren't there yet (checkFileGates); connector
 // mistakes and connectors: on
 // company: or Product; declared connections: (connectionFindings); and the
-// outputs shelf's (checkOutputs); a budget: that doesn't parse; a partner:
+// outputs shelf's (checkOutputs); a budget: or release: that doesn't parse; a partner:
 // block's (partnerFindings); a connector or partner the partners catalog
 // knows as AGPL with no exception: in force (licenceFindings); a partner's approval with no owner decision
 // on its issue (partnerApprovalFindings); a handoff_answered rule naming
@@ -66,6 +66,14 @@ func (l *deptLint) add(owner, msg, fix string) {
 	l.out = append(l.out, Finding{Where: "projects.yaml (" + owner + ")", Message: msg, Fix: fix})
 }
 
+// approval flags an output_approval: that is neither owner nor lead (it
+// counts as owner).
+func (l *deptLint) approval(owner, v string) {
+	if !outputs.ValidApproval(v) {
+		l.add(owner, fmt.Sprintf("output_approval: %q is neither owner nor lead; it counts as owner", v), "output_approval: lead (the lead's review approves the outputs) or owner, the default (docs/departments.md#who-approves)")
+	}
+}
+
 // addAll adds fs under owner, each with its own message and fix.
 func (l *deptLint) addAll(owner string, fs []Finding) {
 	for _, f := range fs {
@@ -77,6 +85,7 @@ func (l *deptLint) addAll(owner string, fs []Finding) {
 // prompt, budget:, and the keys that are ignored on them.
 func (l *deptLint) companyAndProduct() {
 	p := l.p
+	l.approval(p.Name, p.OutputApproval)
 	if p.Company != nil {
 		l.check("company", p.Company.Prompt, p.Company.Goals, true, nil)
 		if b := p.Company.Budget; b != nil && b.Err != "" {
@@ -85,6 +94,7 @@ func (l *deptLint) companyAndProduct() {
 	}
 	if d := p.Product; d != nil {
 		l.check(tracker.ProductName, d.Prompt, d.Goals, false, nil)
+		l.approval(tracker.ProductName, d.OutputApproval)
 		if b := d.Budget; b != nil && b.Err != "" {
 			l.add(tracker.ProductName, b.Err, tracker.BudgetShape)
 		}
@@ -112,6 +122,12 @@ func (l *deptLint) department(d tracker.Department) {
 	}
 	l.addAll(d.Name, parentFindings(p, d))
 	l.addAll(d.Name, checkJobs(p, d.Name, d.Jobs))
+	l.approval(d.Name, d.OutputApproval)
+	if d.Release != nil {
+		if _, err := outputs.ParseSchedule(d.Release, ""); err != nil {
+			l.add(d.Name, err.Error(), "release: {per_day: 1-2, per_week: 10, at: \"09:00\"}, or a budget per kind: release: {budgets: [{kinds: [post], per_day: 1}, {kinds: [page], per_day: 1-2}]} (docs/departments.md#publishing-queue)")
+		}
+	}
 	for _, f := range connectorFindings(d) {
 		l.add(d.Name, f, "")
 	}
@@ -856,7 +872,8 @@ func checkJobLog(env *Env) []Finding {
 // LoadComments) skip,
 // outputs of a department no longer configured (history, not a warning:
 // the department was removed, its outputs stay as its record), a file or
-// path that is gone, an output waiting for review longer than outputs.StaleReview.
+// path that is gone, an output waiting for review longer than outputs.StaleReview,
+// a queued output unreleased longer than outputs.StaleQueued past its date.
 func checkOutputs(env *Env) []Finding {
 	p := env.Project
 	list, bad := outputs.Load(p)
@@ -877,6 +894,10 @@ func checkOutputs(env *Env) []Finding {
 		}
 		if o.Missing {
 			out = append(out, Finding{Where: where, Message: fmt.Sprintf("output %s (%s): %s is gone", o.ID, o.Title, o.Where())})
+		}
+		if o.State == outputs.StateQueued && env.Now.Sub(o.Planned) > outputs.StaleQueued {
+			out = append(out, Finding{Where: where, Message: fmt.Sprintf("output %s (%s) was due to go live %s and is still queued", o.ID, o.Title, o.Planned.Local().Format("2006-01-02 15:04")),
+				Fix: "see why: issue-cli output release --dry-run (the site's daily build, or its URL); or move it: issue-cli output queue " + o.ID + " --at <date>"})
 		}
 		if o.State == outputs.StateReview && env.Now.Sub(o.Added) > outputs.StaleReview {
 			out = append(out, Finding{Where: where, Message: fmt.Sprintf("output %s (%s) has waited for review since %s", o.ID, o.Title, o.Added.Format("2006-01-02")),

@@ -2,6 +2,7 @@ package briefing
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -47,7 +48,7 @@ func buildStageBriefing(in stageInput) (string, tracker.StageBriefing) {
 	parts := []stagePart{
 		{name: "head", text: stageHead(in)},
 		{name: "stage", text: inject(stageWork(in))},
-		{name: "how", text: inject(stageHowTo(issue.Slug, wf, in.yoloOn))},
+		{name: "how", text: inject(stageHowTo(issue.Slug, wf, in.yoloOn, tracker.NamedFilesLine(stageDir(in), issue.BodyRaw)))},
 		{name: "experiment", text: inject(ExperimentPromptSection(issue, wf))},
 		{name: "worktree", text: tracker.WorktreePromptSection(proj, issue, in.worktree.Path, in.worktree.Branch)},
 		{name: "handoff", text: tracker.HandoffPromptSection(wf)},
@@ -213,8 +214,20 @@ func stageWork(in stageInput) string {
 	return b.String()
 }
 
-// stageHowTo is the short list of commands a stage needs.
-func stageHowTo(slug string, wf *tracker.WorkflowConfig, yoloOn bool) string {
+// stageDir is where the stage briefing looks for the files the brief
+// names: the worktree, else the work dir.
+func stageDir(in stageInput) string {
+	if in.worktree.Path != "" {
+		if fi, err := os.Stat(in.worktree.Path); err == nil && fi.IsDir() {
+			return in.worktree.Path
+		}
+	}
+	return in.workDir
+}
+
+// stageHowTo is the short list of commands a stage needs; named is the
+// brief's files line (tracker.NamedFilesLine).
+func stageHowTo(slug string, wf *tracker.WorkflowConfig, yoloOn bool, named string) string {
 	gates := tracker.DispatchGateLines(wf, yoloOn)
 	var b strings.Builder
 	b.WriteString("\n## How to work\n\n")
@@ -224,7 +237,7 @@ func stageHowTo(slug string, wf *tracker.WorkflowConfig, yoloOn bool) string {
 	fmt.Fprintf(&b, "  issue-cli transition %s --to \"<next>\" [--check <id>...]   # a refusal lists everything still unmet, with box ids\n", slug)
 	b.WriteString(strings.ReplaceAll(gates["ask_rule"], "<slug>", slug) + "\n")
 	b.WriteString("Never modify issue .md files by hand; a bug in issue-cli goes to issue-cli report-bug \"...\".\n")
-	b.WriteString(tracker.ReadRule + "\n")
+	b.WriteString(tracker.ReadRule + named + "\n")
 	return b.String()
 }
 
@@ -280,20 +293,10 @@ func stageMemorySets(proj *tracker.Project, issue *tracker.Issue) (at, tagged me
 // the machine's stores (memory as a cache): ForStage puts the most useful
 // at the status first and leaves out those measured unhelpful there.
 func stageScores(proj *tracker.Project) memory.Scores {
-	out := memory.Scores{}
 	if proj == nil || proj.IssueDir == "" {
-		return out
+		return memory.Scores{}
 	}
-	for _, st := range []memory.Store{memory.ProjectStore(proj.IssueDir), memory.MachineStore()} {
-		sc, err := st.Scores(proj.IssueDir)
-		if err != nil {
-			continue
-		}
-		for id, u := range sc {
-			out[id] = u
-		}
-	}
-	return out
+	return memory.ScoresFor(proj.IssueDir, memory.ProjectStore(proj.IssueDir), memory.MachineStore())
 }
 
 // StageMemoryIDs are the memories a stage briefing at the issue's status

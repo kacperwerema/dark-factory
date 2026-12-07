@@ -91,7 +91,7 @@ func printStartMemories(w io.Writer, ctx *Context, issue *tracker.Issue) []strin
 		used = append(used, h.ID)
 	}
 	recordUse(ctx, used, agentNameForSlug(issue.Slug), issue.Slug, issue.Status)
-	fmt.Fprintf(w, "Learned a durable project fact the next agent should know (not a note on this issue: that goes in the issue or HANDOFF.md)? issue-cli memory add \"<fact>\" --kind fact|convention|pitfall|howto|who (a similar one: --updates <id>)\n")
+	fmt.Fprintf(w, "Learned a durable project fact the next agent should know (not a note on this issue: that goes in the issue or HANDOFF.md)? issue-cli memory add \"<fact>\" --kind fact|convention|pitfall|howto|who (at most %d characters; a similar one: --updates <id>)\n", memory.MaxText)
 	return used
 }
 
@@ -204,23 +204,13 @@ func checkDurable(ctx *Context, who memCaller, issue *tracker.Issue, issues []*t
 }
 
 // memoryScores is the usefulness of the project's and the machine's
-// memories, joined with this project's traces (memory.Store.Scores). A
-// store that can't be read scores nothing.
+// memories, joined with this project's traces, read once for both
+// (memory.ScoresFor). A store that can't be read scores nothing.
 func memoryScores(ctx *Context) memory.Scores {
-	out := memory.Scores{}
 	if ctx.Project == nil {
-		return out
+		return memory.Scores{}
 	}
-	for _, st := range []memory.Store{memory.ProjectStore(ctx.Project.IssueDir), memory.MachineStore()} {
-		sc, err := st.Scores(ctx.Project.IssueDir)
-		if err != nil {
-			continue
-		}
-		for id, u := range sc {
-			out[id] = u
-		}
-	}
-	return out
+	return memory.ScoresFor(ctx.Project.IssueDir, memory.ProjectStore(ctx.Project.IssueDir), memory.MachineStore())
 }
 
 // usefulnessShort is a score in a few words: "+0.12 over 14 (helps)" or

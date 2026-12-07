@@ -66,9 +66,50 @@ func HandoffNoteName(day time.Time, lead string) string {
 // dir, or "". It also accepts the older YYYY-MM-DD-lead-session.md notes
 // written before leads were spawned by the tool.
 func NewestHandoffNote(dir, lead string) string {
+	notes := handoffNotes(dir, lead)
+	if len(notes) == 0 {
+		return ""
+	}
+	return notes[len(notes)-1]
+}
+
+// PreviousFlushNote is the note the nightly flush starts from: the newest
+// one a flush (or a person) wrote. A rotate's note is left out: its Next is
+// the state file's Tomorrow notes, which can be days old (on 2026-12-05 the
+// 09:55 rotate note still held 11-18..11-29 items). rotated are the rotate
+// notes written after it, oldest first; with no other note, note is "" and
+// rotated lists them all.
+func PreviousFlushNote(dir, lead string) (note string, rotated []string) {
+	notes := handoffNotes(dir, lead)
+	for i := len(notes) - 1; i >= 0; i-- {
+		if !IsRotateNote(notes[i]) {
+			return notes[i], notes[i+1:]
+		}
+	}
+	return "", notes
+}
+
+// IsRotateNote reports whether the note at path is one lead rotate wrote
+// from the state file: its title ends "(rotate)" (leadstate.HandoffNote).
+func IsRotateNote(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return strings.HasPrefix(line, "# ") && strings.HasSuffix(line, "(rotate)")
+		}
+	}
+	return false
+}
+
+// handoffNotes are lead's notes in dir, oldest first; the older
+// YYYY-MM-DD-lead-session.md ones when lead has none.
+func handoffNotes(dir, lead string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return ""
+		return nil
 	}
 	type note struct {
 		name, day string
@@ -99,9 +140,6 @@ func NewestHandoffNote(dir, lead string) string {
 	if len(pick) == 0 {
 		pick = legacy
 	}
-	if len(pick) == 0 {
-		return ""
-	}
 	// By day, then within a day by when it was written: a rotate's
 	// <date>-<lead>.<HHMM>.md may come before or after the nightly flush's.
 	sort.Slice(pick, func(i, j int) bool {
@@ -113,7 +151,11 @@ func NewestHandoffNote(dir, lead string) string {
 		}
 		return pick[i].name < pick[j].name
 	})
-	return filepath.Join(dir, pick[len(pick)-1].name)
+	out := make([]string, len(pick))
+	for i, n := range pick {
+		out[i] = filepath.Join(dir, n.name)
+	}
+	return out
 }
 
 // rotatedNoteRe is the rest of a rotate's second note of a day after the

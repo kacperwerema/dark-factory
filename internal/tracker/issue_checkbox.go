@@ -444,3 +444,61 @@ func BoxCopies(body string) map[string][]CheckboxItem {
 	}
 	return out
 }
+
+// BoxLines returns the lines of text (a section's body) that hold its boxes,
+// as written: each box, the lines indented under it, and each removed box's
+// slot line, in order, skipping fenced code. Text with none returns nil.
+// nested reports whether a box sits below a "### " heading of text.
+func BoxLines(text string) (out []string, nested bool) {
+	lines := strings.Split(text, "\n")
+	fenced := computeFenceFlags(lines)
+	sub := false
+	for i := 0; i < len(lines); i++ {
+		if fenced[i] {
+			continue
+		}
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "### ") {
+			sub = true
+			continue
+		}
+		box := strings.HasPrefix(trimmed, "- [ ]") || strings.HasPrefix(trimmed, "- [x]") || strings.HasPrefix(trimmed, "- [X]")
+		if !box && !strings.HasPrefix(trimmed, removedBoxMarker) {
+			continue
+		}
+		nested = nested || sub
+		out = append(out, lines[i])
+		if !box {
+			continue
+		}
+		if more := linesUnderBox(lines, fenced, i); more != "" {
+			n := strings.Count(more, "\n") + 1
+			out = append(out, lines[i+1:i+1+n]...)
+			i += n
+		}
+	}
+	return out, nested
+}
+
+// InsertAboveSubheadings puts block into text (a section's body) above its
+// first "### " heading outside fenced code, or at its end when it has none,
+// set off by blank lines.
+func InsertAboveSubheadings(text, block string) string {
+	lines := strings.Split(text, "\n")
+	fenced := computeFenceFlags(lines)
+	for i, line := range lines {
+		if fenced[i] || !strings.HasPrefix(strings.TrimSpace(line), "### ") {
+			continue
+		}
+		head := strings.TrimRight(strings.Join(lines[:i], "\n"), "\n")
+		if head != "" {
+			head += "\n\n"
+		}
+		return head + block + "\n\n" + strings.Join(lines[i:], "\n")
+	}
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return block
+	}
+	return text + "\n\n" + block
+}

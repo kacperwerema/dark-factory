@@ -49,7 +49,18 @@ changelog box "N/A: no changelog entry, shipped with --no-changelog". A
 changelog box already ticked N/A (check <box> --na "<why>") needs no flag,
 nor does a tweak whose branch changes no file, its changelog box ticked
 "N/A: board data only, no file changed"; that N/A on a branch that changes
-a file refuses the ship.
+a file refuses the ship. A repeat ship (the branch landed once, then took
+another commit) needs no new line: when one of the branch's own commits
+since its dispatch base added a line under ## Unreleased that main still
+has, ship prints "ship: the branch's changelog line is already on main
+(<path>): <line>" and goes on.
+
+Before step 1, a branch that adds or changes files under scripts/checks/
+since its merge base with main is refused with exit 1, naming them and the
+"chore(checks): drop the guided check script before the merge" commit to
+make: guided check scripts stay on the issue branch and never reach main
+(check-script still finds a dropped one in the branch's history).
+--keep-checks lands them anyway, for a script meant for main.
 
 A conflict, a red check or a fast-forward refused for another reason
 (uncommitted changes in the main checkout) stops it, main untouched. It
@@ -60,6 +71,9 @@ The last line on stdout is the verdict, and the exit code matches it:
   ship: LANDED <sha> [<seconds>]                                     exit 0
   ship: NOT LANDED (<reason>) [<seconds>]                            exit 1
   ship: LANDED <sha>, check after landing FAIL (<steps>) [<seconds>] exit 3
+It is the only line matching ^ship: (NOT )?LANDED: wait for that, not for
+PASS or FAIL. make validate's step lines are echoed indented while a check
+runs; its own verdict line is not (it stays in the check's log).
 [<seconds>] says where the run's time went, once its first merge started:
 "[lock wait 0s, merge 2s, round 1 check 412s, round 2 re-check 40s,
 landed check 398s, total 860s]" (lock wait: the fast-forward waiting on
@@ -89,6 +103,7 @@ Examples:
   issue-cli ship
   issue-cli ship --dry-run
   issue-cli ship --no-changelog
+  issue-cli ship --keep-checks
   issue-cli ship <slug> --by-hand "main is red, the fix can't wait"
   issue-cli ship <slug> --check "make validate" --rounds 2`,
 	Run: runShip,
@@ -109,6 +124,7 @@ func runShip(ctx *Context, args []string) error {
 	rounds := fs.Int("rounds", ship.DefaultRounds, "re-merges after a moved main before giving up")
 	dryRun := fs.Bool("dry-run", false, "print the plan and run nothing")
 	noChangelog := fs.Bool("no-changelog", false, "skip the check that the branch adds a changelog line under ## Unreleased")
+	keepChecks := fs.Bool("keep-checks", false, "land the branch though it adds files under scripts/checks/ (a guided check script meant for main)")
 	byHand := fs.String("by-hand", "", "why this lands though the issue is not at its landing status (the lead's or the owner's; never a worker's)")
 	if err := parseFlags(ctx, fs, rest); err != nil {
 		return err
@@ -139,7 +155,7 @@ func runShip(ctx *Context, args []string) error {
 	}
 	o.Rounds = *rounds
 	o.Out, o.Now = ctx.Stdout, ctx.Now
-	var refusal []string
+	var refusal, notes []string
 	reason, rule := "", ""
 	if !*noChangelog {
 		fallback := ""
@@ -150,6 +166,14 @@ func runShip(ctx *Context, args []string) error {
 		rule = "ship/changelog"
 		if reason != "" && (boardDataChangelog(ctx, issue) || changelogBoxNA(issue)) {
 			refusal, reason = nil, ""
+		}
+		if reason == "" {
+			notes, refusal = refusal, nil
+		}
+	}
+	if !*keepChecks {
+		if lines, r := shipCheckScriptsRefusal(o.Worktree, o.Main); r != "" {
+			refusal, reason, rule = lines, r, "ship/check_scripts"
 		}
 	}
 	// The N/A boxes first: --no-changelog doesn't skip them.
@@ -164,6 +188,9 @@ func runShip(ctx *Context, args []string) error {
 	}
 	if *dryRun {
 		fmt.Fprintf(ctx.Stdout, "ship %s (dry run, nothing runs):\n", o.Branch)
+		for _, l := range notes {
+			fmt.Fprintln(ctx.Stdout, "  "+l)
+		}
 		if reason != "" {
 			fmt.Fprintf(ctx.Stdout, "  ship would refuse (%s)\n", reason)
 			for _, l := range refusal {
@@ -181,6 +208,9 @@ func runShip(ctx *Context, args []string) error {
 		}
 		fmt.Fprintf(ctx.Stdout, "ship: NOT LANDED (%s)\n", reason)
 		return ctx.refuse(rule, &exitCodeError{Code: 1})
+	}
+	for _, l := range notes {
+		fmt.Fprintln(ctx.Stdout, l)
 	}
 	fmt.Fprintln(ctx.Stdout, shipDurationLine(o.Check))
 	res := ship.Run(o)

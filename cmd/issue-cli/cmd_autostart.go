@@ -374,6 +374,7 @@ func runAutostartNext(ctx *Context, args []string) error {
 	printStalled(ctx)
 	printTakeovers(ctx)
 	printDueJobs(ctx, issues)
+	printReleaseDue(ctx)
 	fmt.Fprintln(ctx.Stdout, verdictLine(v))
 	if v.Start {
 		fmt.Fprintln(ctx.Stdout, "  "+tracker.InjectProject(ctx.Project, "issue-cli dispatch "+v.Slug+" --autostart"))

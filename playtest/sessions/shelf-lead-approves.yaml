@@ -1,0 +1,37 @@
+session: shelf-lead-approves
+issue: cli/shelf-has-no-per-project-or-per-department-setting-for-outputs-to-count-as
+title: Shelf - a department whose lead approves its outputs doesn't wait on the owner
+scenario: shelf-lead-approves
+
+session_checks:
+  viewports: [1440x900]
+  layout: [inside_viewport, no_clipping, no_overlap, no_zero_size_text, styles_applied]
+  console: no_errors
+
+steps:
+  - id: TP2
+    title: Marketing (output_approval lead) leaves Waiting on you and HQ's count; Product's output still waits on the owner
+    setup:
+      - cli: [output, add, --issue, seo/weekly-seo-pass, --title, "Acme: FAQ refresh", --kind, page, --url, "https://acme.example/faq"]
+      - cli: [output, add, --title, October report, --kind, report, --path, docs/report.md]
+      # The shelf still lists Marketing's page in review, for the lead.
+      - open: /p/acme/shelf?dept=marketing
+      - check: { count: { pattern: shelf.row, equals: 1 } }
+      - check: { text_equals: { target: shelf.state, text: "review" } }
+      - open: /p/acme/company
+      - click: floor.head.hq
+    checks:
+      # Before the fix HQ said "2 to review": Marketing's page counted as the owner's.
+      - text_contains: { target: company.hq.outputs, text: "1 to review" }
+      - count: { pattern: shelf.item, within: company.hq.outputs, equals: 2 }
+      - text_contains: { target: floor.waiting, text: "Outputs Product" }
+    do: |
+      1. Add a Marketing output (the SEO pass's page) and a Product report.
+      2. Open the shelf's Marketing tab: the page is there in review.
+      3. On the company floor click HQ and look at Waiting on you.
+    expect: |
+      HQ's outputs block lists both outputs but says "1 to review": only
+      Product's report waits on you. Waiting on you has an Outputs row for
+      Product and none for Marketing, whose lead approves its outputs.
+    why: The owner turned off their stamp for Marketing; its outputs wait on the lead, not on the owner.
+

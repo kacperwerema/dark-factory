@@ -63,15 +63,30 @@ func TestFindEngine(t *testing.T) {
 }
 
 func TestReportedFrom(t *testing.T) {
-	for r, want := range map[Report]string{
-		{Project: "rt", IssueSlug: "a/b"}: "rt:a/b",
-		{Project: "rt"}:                   "rt",
-		{IssueSlug: "a/b"}:                "unknown:a/b",
-		{}:                                "",
+	for _, c := range []struct {
+		r    Report
+		want string
+	}{
+		{Report{Project: "rt", IssueSlug: "a/b"}, "rt:a/b"},
+		{Report{Project: "rt"}, "rt"},
+		{Report{IssueSlug: "a/b"}, "unknown:a/b"},
+		{Report{}, ""},
 	} {
-		if got := r.ReportedFrom(); got != want {
-			t.Errorf("%+v: %q, want %q", r, got, want)
+		if got := c.r.ReportedFrom(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.r, got, c.want)
 		}
+	}
+}
+
+func TestContextShowsTheCommandExitAndRecentCalls(t *testing.T) {
+	one := 1
+	r := Report{Command: "issue-cli output publish d099", CommandExit: &one, Calls: []string{"`a` exit 1", "`b` exit 0"}}
+	want := "- command: `issue-cli output publish d099` (exit 1)\n- recent calls, oldest first:\n  - `a` exit 1\n  - `b` exit 0\n"
+	if got := r.Context(); got != want {
+		t.Fatalf("context:\n%s\nwant:\n%s", got, want)
+	}
+	if got := (Report{Command: "issue-cli x"}).Context(); got != "- command: `issue-cli x`\n" {
+		t.Fatalf("no exit: %q", got)
 	}
 }
 

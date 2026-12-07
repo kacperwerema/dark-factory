@@ -74,13 +74,38 @@ func ReferenceError(root string, issue *tracker.Issue) error {
 	if err != nil {
 		return fmt.Errorf("git log on %s: %v", refName, err)
 	}
-	if sha != "" {
+	if sha != "" || noOwnCommit(root, issue) {
 		return nil
 	}
 	return fmt.Errorf("no commit on %s references the issue: name the slug in a commit subject or add a %s: line. Add a commit, don't reword one (Proves: trailers pin their shas):\n\n"+
 		"  git merge main -m \"chore(merge): main into %s\"   (when main has moved)\n"+
 		"  git commit --allow-empty -m \"chore: reference the issue\" -m \"%s: %s\"",
 		refName, RefsKey, issue.Slug, RefsKey, issue.Slug)
+}
+
+// noOwnCommit reports whether the issue's branch is still the commit its
+// dispatch cut it from: a branch that only changed board data (issues or
+// memory through issue-cli) lands nothing, so no commit of its has to
+// name the issue. When main moved meanwhile, ship's merge of main is a
+// commit and its subject names the slug; this covers the branch main
+// never moved past. A branch with any commit of its own, or no recorded
+// base, still needs the reference.
+func noOwnCommit(root string, issue *tracker.Issue) bool {
+	stats, err := tracker.LoadStats(issue.FilePath)
+	if err != nil {
+		return false
+	}
+	d, ok := tracker.DispatchBase(stats)
+	if !ok || d.BaseSHA == "" || strings.HasPrefix(d.BaseSHA, "-") {
+		return false
+	}
+	ref := FindIssueRef(root, issue, stats.Transitions).Ref
+	if ref == "" {
+		return false
+	}
+	head, err1 := tracker.GitCached(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	base, err2 := tracker.GitCached(root, "rev-parse", "--verify", "--quiet", d.BaseSHA+"^{commit}")
+	return err1 == nil && err2 == nil && strings.TrimSpace(head) != "" && strings.TrimSpace(head) == strings.TrimSpace(base)
 }
 
 // NamesSlug reports whether text holds slug as a whole word: the slug

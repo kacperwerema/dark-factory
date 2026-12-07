@@ -136,7 +136,7 @@ func TestMultipleSectionRefusalsNameDropCopies(t *testing.T) {
 	}{{twice, "A", true}, {apart, "R", false}} {
 		_, _, appendErr := AppendIssueBodyToSection(tc.body, tc.section, "x", false)
 		_, _, replaceErr := ReplaceIssueBodySection(tc.body, tc.section, "x", false)
-		_, _, lineErr := ReplaceSectionLine(tc.body, tc.section, 1, nil, "x")
+		_, _, lineErr := ReplaceSectionLine(tc.body, tc.section, 1, 1, nil, "x")
 		for i, err := range []error{appendErr, replaceErr, lineErr} {
 			if err == nil || strings.Contains(err.Error(), "--drop-copies") != tc.want {
 				t.Errorf("%s, call %d: err = %v, --drop-copies wanted: %v", tc.section, i, err, tc.want)

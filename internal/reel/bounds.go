@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 )
 
 // The default frame, 9:16: a plan with no format is in it.
@@ -107,6 +109,13 @@ type QABounds struct {
 	FadeDrop         *float64   `json:"fade_drop_lu,omitempty"`
 	AILabel          *bool      `json:"ai_label,omitempty"`
 	AIWatermark      *Watermark `json:"ai_watermark,omitempty"`
+	// NarrationRequired fails a reel with no narrated scene or no speech
+	// in its audio (the voice check).
+	NarrationRequired *bool `json:"narration_required,omitempty"`
+	// Lock names bounds (their keys) no later layer may set: a template's
+	// reel.json qa: locks them against the storyboard's qa:, the
+	// project's reels/qa.json against both.
+	Lock []string `json:"lock,omitempty"`
 }
 
 // Watermark is where an AI video tool puts its watermark on its clips, as
@@ -163,9 +172,14 @@ type Bounds struct {
 	FadeDrop float64 `json:"fade_drop_lu"`
 	// AILabel asks every reel for the label; without it only a reel with
 	// an AI clip. AIWatermark is where the AI clips' watermark sits.
-	AILabel     bool              `json:"ai_label"`
-	AIWatermark Watermark         `json:"ai_watermark"`
-	From        map[string]string `json:"from"`
+	AILabel     bool      `json:"ai_label"`
+	AIWatermark Watermark `json:"ai_watermark"`
+	// NarrationRequired asks every reel for a voice: a narrated scene and
+	// speech in its audio.
+	NarrationRequired bool              `json:"narration_required"`
+	From              map[string]string `json:"from"`
+	// Locked maps each locked bound to the layer that locked it.
+	Locked map[string]string `json:"locked,omitempty"`
 }
 
 // DefaultSafeZone is the union of what Instagram Reels and TikTok cover on
@@ -199,12 +213,115 @@ func DefaultBoundsFor(f Format) Bounds {
 var KlingWatermark = Watermark{X: 0.7, Y: 0.88, W: 0.3, H: 0.12}
 
 var boundKeys = []string{"min_seconds", "max_seconds", "plan_slack_seconds", "lufs", "lufs_slack", "black_seconds", "still_seconds", "cue_slack_seconds", "speech_slack_seconds", "safe_zone",
-	"pace_min_wps", "pace_max_wps", "pace_step_wps", "still_noise", "still_end", "repeat_difference", "end_tail_seconds", "end_text", "fade_drop_lu", "ai_label", "ai_watermark"}
+	"pace_min_wps", "pace_max_wps", "pace_step_wps", "still_noise", "still_end", "repeat_difference", "end_tail_seconds", "end_text", "fade_drop_lu", "ai_label", "ai_watermark", "narration_required"}
 
-// Apply lays overrides from src (e.g. "reel.json", "storyboard") over b.
+// BoundKeys are the bounds' keys, the names a qa: block's lock takes.
+func BoundKeys() []string { return append([]string(nil), boundKeys...) }
+
+// setKeys are the keys o sets.
+func (o *QABounds) setKeys() []string {
+	if o == nil {
+		return nil
+	}
+	var ks []string
+	for _, f := range []struct {
+		key string
+		set bool
+	}{{"min_seconds", o.MinSeconds != nil}, {"max_seconds", o.MaxSeconds != nil}, {"plan_slack_seconds", o.PlanSlack != nil}, {"lufs", o.LUFS != nil}, {"lufs_slack", o.LUFSSlack != nil},
+		{"black_seconds", o.BlackSeconds != nil}, {"still_seconds", o.StillSeconds != nil}, {"cue_slack_seconds", o.CueSlack != nil}, {"speech_slack_seconds", o.SpeechSlack != nil}, {"safe_zone", o.SafeZone != nil},
+		{"pace_min_wps", o.PaceMin != nil}, {"pace_max_wps", o.PaceMax != nil}, {"pace_step_wps", o.PaceStep != nil}, {"still_noise", o.StillNoise != nil}, {"still_end", o.StillEnd != nil},
+		{"repeat_difference", o.RepeatDifference != nil}, {"end_tail_seconds", o.EndTail != nil}, {"end_text", o.EndText != nil}, {"fade_drop_lu", o.FadeDrop != nil}, {"ai_label", o.AILabel != nil},
+		{"ai_watermark", o.AIWatermark != nil}, {"narration_required", o.NarrationRequired != nil}} {
+		if f.set {
+			ks = append(ks, f.key)
+		}
+	}
+	return ks
+}
+
+// LockProblems are the bounds o sets that an earlier layer locked, each
+// path under at (e.g. "storyboard.qa"): reel qa refuses the layer.
+func (b *Bounds) LockProblems(o *QABounds, at string) []Problem {
+	var ps []Problem
+	for _, k := range o.setKeys() {
+		if src, ok := b.Locked[k]; ok {
+			ps = append(ps, Problem{at + "." + k, fmt.Sprintf("locked by %s (qa.lock): take %s out of this qa: block, or change the bound where it is locked", src, k)})
+		}
+	}
+	return ps
+}
+
+// without is a copy of o with the keys in drop left out.
+func (o *QABounds) without(drop map[string]string) *QABounds {
+	c := *o
+	for k := range drop {
+		switch k {
+		case "min_seconds":
+			c.MinSeconds = nil
+		case "max_seconds":
+			c.MaxSeconds = nil
+		case "plan_slack_seconds":
+			c.PlanSlack = nil
+		case "lufs":
+			c.LUFS = nil
+		case "lufs_slack":
+			c.LUFSSlack = nil
+		case "black_seconds":
+			c.BlackSeconds = nil
+		case "still_seconds":
+			c.StillSeconds = nil
+		case "cue_slack_seconds":
+			c.CueSlack = nil
+		case "speech_slack_seconds":
+			c.SpeechSlack = nil
+		case "safe_zone":
+			c.SafeZone = nil
+		case "pace_min_wps":
+			c.PaceMin = nil
+		case "pace_max_wps":
+			c.PaceMax = nil
+		case "pace_step_wps":
+			c.PaceStep = nil
+		case "still_noise":
+			c.StillNoise = nil
+		case "still_end":
+			c.StillEnd = nil
+		case "repeat_difference":
+			c.RepeatDifference = nil
+		case "end_tail_seconds":
+			c.EndTail = nil
+		case "end_text":
+			c.EndText = nil
+		case "fade_drop_lu":
+			c.FadeDrop = nil
+		case "ai_label":
+			c.AILabel = nil
+		case "ai_watermark":
+			c.AIWatermark = nil
+		case "narration_required":
+			c.NarrationRequired = nil
+		}
+	}
+	return &c
+}
+
+// Apply lays overrides from src (e.g. "reel.json", "storyboard") over b. A
+// bound an earlier layer locked keeps its value (LockProblems names it);
+// o's lock locks its keys against the layers after it.
 func (b *Bounds) Apply(o *QABounds, src string) {
 	if o == nil {
 		return
+	}
+	if len(b.Locked) > 0 {
+		o = o.without(b.Locked)
+	}
+	for _, k := range o.Lock {
+		if _, ok := b.Locked[k]; !ok {
+			if b.Locked == nil {
+				b.Locked = map[string]string{}
+			}
+			b.Locked[k] = src
+		}
 	}
 	set := func(dst *float64, v *float64, key string) {
 		if v != nil {
@@ -241,6 +358,7 @@ func (b *Bounds) Apply(o *QABounds, src string) {
 	flag(&b.StillEnd, o.StillEnd, "still_end")
 	flag(&b.EndText, o.EndText, "end_text")
 	flag(&b.AILabel, o.AILabel, "ai_label")
+	flag(&b.NarrationRequired, o.NarrationRequired, "narration_required")
 	if o.AIWatermark != nil {
 		b.AIWatermark = *o.AIWatermark
 		b.From["ai_watermark"] = src
@@ -273,6 +391,11 @@ func (o *QABounds) problems(at string, f Format) []Problem {
 	}
 	if w := o.AIWatermark; w != nil && (w.X < 0 || w.Y < 0 || w.W <= 0 || w.H <= 0 || w.X+w.W > 1.0001 || w.Y+w.H > 1.0001) {
 		ps = append(ps, Problem{at + ".ai_watermark", "x, y, w, h are fractions of the clip's frame: the box inside 0 to 1"})
+	}
+	for _, k := range o.Lock {
+		if !slices.Contains(boundKeys, k) {
+			ps = append(ps, Problem{at + ".lock", fmt.Sprintf("%q is no bound: lock takes %s", k, strings.Join(boundKeys, ", "))})
+		}
 	}
 	if o.MinSeconds != nil && o.MaxSeconds != nil && *o.MaxSeconds < *o.MinSeconds {
 		ps = append(ps, Problem{at + ".max_seconds", "below min_seconds"})

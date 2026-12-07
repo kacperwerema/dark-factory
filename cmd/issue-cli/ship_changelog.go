@@ -30,7 +30,8 @@ func shipChangelogBox(body string) (tracker.CheckboxItem, bool) {
 // branch adds no line under ## Unreleased of that changelog since its merge
 // base with main. The changelog is the path the box names, else the
 // project's workbench.changelog. lines is the message, reason the verdict's;
-// both are empty when ship goes on (no box, no merge base, nothing to land).
+// both are empty when ship goes on (no box, no merge base, nothing to land),
+// except a repeat ship's note (changelogLineOnMain): lines, reason "".
 func shipChangelogRefusal(issue *tracker.Issue, worktree, main, fallback string) (lines []string, reason string) {
 	box, ok := shipChangelogBox(issue.BodyRaw)
 	if !ok {
@@ -60,6 +61,11 @@ func shipChangelogRefusal(issue *tracker.Issue, worktree, main, fallback string)
 	after, _ := gitOut("show", "HEAD:"+path)
 	if len(unreleasedLinesAdded(before, after)) > 0 {
 		return nil, ""
+	}
+	// A repeat ship: the first landing took the line to main, so the merge
+	// base holds it. A note, not a refusal (reason stays "").
+	if note := changelogLineOnMain(gitOut, issueDispatchBase(issue), main, path); note != "" {
+		return []string{note}, ""
 	}
 	id := box.ID
 	if id == "" {
@@ -146,4 +152,28 @@ func tickNoChangelogBox(ctx *Context, issue *tracker.Issue) string {
 		return ""
 	}
 	return fmt.Sprintf("ship --no-changelog: ticked %s with N/A: %s", ticked.ID, naNoChangelog)
+}
+
+// shipChangelogMoveNote is the line the move into shipping prints when
+// ship would refuse the branch for its changelog: the box is open, no
+// N/A says none is due, and the branch adds no line under ## Unreleased
+// yet. "" otherwise, or when the branch's worktree isn't found.
+func shipChangelogMoveNote(ctx *Context, issue *tracker.Issue) string {
+	if boardDataChangelog(ctx, issue) || changelogBoxNA(issue) {
+		return ""
+	}
+	o, err := shipOptions(ctx, issue)
+	if err != nil {
+		return ""
+	}
+	fallback := ""
+	if wf := ctx.Project.LoadWorkflow(); wf != nil {
+		fallback = wf.Workbench.Changelog
+	}
+	_, reason := shipChangelogRefusal(issue, o.Worktree, o.Main, fallback)
+	path, ok := strings.CutPrefix(reason, "no changelog line under ## Unreleased in ")
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("Changelog: the branch adds no line under ## Unreleased in %s yet, and issue-cli ship refuses it without one. Add the entry and commit it (git commit -m \"docs(changelog): <what changed>\" -- %s); an issue that rightly has none ships with --no-changelog", path, path)
 }

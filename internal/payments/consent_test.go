@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	_ "time/tzdata"
 )
 
 // TestConsentLiveRefusesPlaceholder: the built-in pack is a placeholder
@@ -70,5 +73,84 @@ func TestConsentLiveRefusesPlaceholder(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("want %q in\n%s", want, got)
 		}
+	}
+}
+
+// TestRefundKeysOptional: a reviewed pack written before the refund
+// receipt (no refund_receipt_* keys) still loads, live too; its refund
+// receipt takes the built-in wording for its language and is marked a
+// placeholder, and MissingKeys names what the lawyer still has to review.
+func TestRefundKeysOptional(t *testing.T) {
+	old := strings.Replace(string(builtinTexts), "\nplaceholder: true", "\nplaceholder: false", 1)
+	old = strings.Replace(old, `reviewed_by: ""`, `reviewed_by: "Kancelaria X"`, 1)
+	old = strings.Replace(old, `reviewed_on: ""`, `reviewed_on: "2027-01-10"`, 1)
+	var kept []string
+	for _, line := range strings.Split(old, "\n") {
+		if !strings.Contains(line, "refund_receipt_") {
+			kept = append(kept, line)
+		}
+	}
+	tx, err := ParseConsentTexts([]byte(strings.Join(kept, "\n")))
+	if err != nil {
+		t.Fatalf("a pack without the refund keys: %v", err)
+	}
+	if got := strings.Join(tx.MissingKeys(), ","); !strings.Contains(got, "pl.refund_receipt_body") || !strings.Contains(got, "en.refund_receipt_subject") {
+		t.Errorf("MissingKeys = %s", got)
+	}
+	f := &ConsentFlow{Texts: tx, Lang: "pl", Days: 14, loc: mustLoc(t, "Europe/Warsaw")}
+	m := f.refundReceipt(ConsentRecord{Reference: "o-9", Email: "a@example.com", Lang: "pl", Amount: Money{Amount: 2900, Currency: "PLN"}}, Refund{Amount: Money{Amount: 2900, Currency: "PLN"}}, time.Now())
+	if !m.Placeholder || m.Subject == "" || !strings.Contains(m.Text, "29.00 PLN") {
+		t.Errorf("refund receipt from an older reviewed pack = %+v, want the built-in wording marked placeholder", m)
+	}
+	if conf := f.Confirmation(ConsentRecord{Reference: "o-9", Lang: "pl"}); conf.Placeholder {
+		t.Errorf("the reviewed pack's own messages stay unmarked: %+v", conf)
+	}
+	if got := strings.Join(BuiltinTexts().MissingKeys(), ","); got != "" {
+		t.Errorf("the built-in pack misses %s", got)
+	}
+}
+
+func mustLoc(t *testing.T, name string) *time.Location {
+	t.Helper()
+	l, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// TestReceiptDaysInTheBuyersZone: an order paid at 23:30 UTC on 5 December
+// is the 6th in Warsaw, and its date and deadline say so; a timezone: of
+// UTC keeps the 5th.
+func TestReceiptDaysInTheBuyersZone(t *testing.T) {
+	paid := time.Date(2026, 12, 5, 23, 30, 0, 0, time.UTC)
+	deadline := paid.AddDate(0, 0, 14)
+	rec := ConsentRecord{Reference: "o-1", Lang: "pl", PaidAt: &paid, Deadline: &deadline}
+	f, err := NewConsentFlow(ConsentConfig{}, "", t.TempDir(), "https://pay.example", []byte("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := f.vals(rec); v["date"] != "2026-12-06" || v["deadline"] != "2026-12-20" {
+		t.Errorf("pl by default: date %s deadline %s, want 2026-12-06 and 2026-12-20", v["date"], v["deadline"])
+	}
+	if got := f.stamp(paid); got != "2026-12-06 00:30 CET" {
+		t.Errorf("stamp = %q, want 2026-12-06 00:30 CET", got)
+	}
+	f, err = NewConsentFlow(ConsentConfig{Timezone: "UTC"}, "", t.TempDir(), "https://pay.example", []byte("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := f.vals(rec); v["date"] != "2026-12-05" || f.stamp(paid) != "2026-12-05 23:30 UTC" {
+		t.Errorf("timezone: UTC: date %s stamp %s", v["date"], f.stamp(paid))
+	}
+	f, err = NewConsentFlow(ConsentConfig{Lang: "en"}, "", t.TempDir(), "https://pay.example", []byte("k"))
+	if err != nil || f.stamp(paid) != "2026-12-05 23:30 UTC" {
+		t.Errorf("lang en, no timezone: UTC; got %v %q", err, f.stamp(paid))
+	}
+	c := liveConfig()
+	c.Mode = "sandbox"
+	c.Consent = &ConsentConfig{Timezone: "Mars/Olympus"}
+	if got := problems(c); !strings.Contains(got, `consent.timezone: "Mars/Olympus" is not a time zone`) {
+		t.Errorf("an unknown zone: want a consent.timezone problem, got\n%s", got)
 	}
 }

@@ -242,6 +242,7 @@ The text output is agent-facing, with stable section headings:
 | `== Unknown ==` | Top unknown command, subcommand, topic and flag tokens: what bots *expect* to exist |
 | `== Retry sequences ==` | A failed call (not a hold) paired with the next call from the same `ppid` within 120 s, e.g. `transition (validation) ⇒ same args again` or `?add-comment (unknown_command) ⇒ comment --text → ok` |
 | `== Top refusing rules (last 7 days) ==` | The rules that refused calls most over the last 7 calendar days, whatever `--since` says, capped by `--top`: read from the clilog's `rule` field (the project's, the machine one with `--global`), since telemetry events carry no rule; records naming another `--project` are skipped. Plain `issue-cli stats` prints the same section (`refusing_rules` in its `--json`) |
+| `== Transition by destination status ==` | The window's `transition` calls split by the status they moved to (`--to`, lowercased): calls, refused (a non-zero exit), p50 and max duration, most calls first. `== Commands ==` has one p50 for every transition, but a move into `done` runs other gates than one into `in progress` (2026-11-29 → 12-06 on this repo: p50 874 ms into in progress, 2813 ms into done). Read from the clilog like the refusing rules (records with no `dur_ms` or no `--to`, and those naming another `--project`, are skipped), over `--since` |
 
 ### How "never used" knows every flag
 
@@ -261,7 +262,8 @@ Commands define their flags inside `Run`, so there's no static flag list. Every 
   "errors": [{"class": "validation", "command": "transition", "count": 2}],
   "unknown": [{"class": "unknown_command", "token": "add-comment", "count": 1}],
   "retry_sequences": [{"failed": "transition (validation)", "next": "same args again", "count": 2}],
-  "refusing_rules": [{"rule": "section_checkboxes_checked: Design", "count": 4}]
+  "refusing_rules": [{"rule": "section_checkboxes_checked: Design", "count": 4}],
+  "transitions_by_status": [{"to": "testing", "calls": 3, "refused": 1, "p50_ms": 900, "max_ms": 1100}]
 }
 ```
 

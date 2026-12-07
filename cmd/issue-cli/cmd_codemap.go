@@ -29,8 +29,10 @@ that imports, and the known ones listed under leaks:), and the packages no
 context lists. Imports are read from the source with go/parser; a project
 without go.mod has a map of paths: only.
 
---root <dir> reads another checkout (a worktree: --root .) instead of the
-project's.
+Run from another worktree of the project's repository (a worker's), it
+reads that worktree, so imports the branch adds or drops count; elsewhere
+it reads the project's checkout (main), cached per main head. --root <dir>
+reads another checkout instead.
 
 Examples:
   issue-cli codemap
@@ -67,8 +69,9 @@ separated (--files a,b) or with --files repeated, or - for one file per
 line on stdin (git diff --name-only);
 ./, absolute, file:line and file#Symbol forms are read as the file, and a
 name that is no path in the checkout is listed as such.
-The map is built from the project's checkout (main); --root <dir> reads
-another one (--root . in a worktree, to count imports the branch added).
+The map is built from the worktree you run in when it is another worktree
+of the project's repository (a worker's: imports the branch adds count),
+else from the project's checkout (main); --root <dir> reads another one.
 
 Examples:
   issue-cli affected <slug>
@@ -83,6 +86,45 @@ Examples:
 func init() {
 	registerCommand(codemapCommand)
 	registerCommand(affectedCommand)
+}
+
+// codemapRoot is root, or with none given the project's folder in the
+// worktree holding the cwd when that is another worktree of the project's
+// repository (cwdWorktreeOf): a worker's codemap and affected read its
+// branch, not main. "" is the project's checkout.
+func codemapRoot(ctx *Context, root string) string {
+	if root != "" {
+		return root
+	}
+	return cwdWorktreeOf(ctx.Project.Root())
+}
+
+// cwdWorktreeOf is dir's path in the worktree holding the process's cwd,
+// when that worktree is another one of the repository holding dir (same git
+// common dir); "" outside git, in another repository or in dir's own
+// checkout.
+func cwdWorktreeOf(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	dirTop, dirCommon, ok := gitCheckout(abs)
+	if !ok {
+		return ""
+	}
+	top, common, ok := gitCheckout("")
+	if !ok || common != dirCommon || top == dirTop {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(dirTop, real)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return filepath.Join(top, rel)
 }
 
 // codemapFor builds the map of root (the project's checkout when empty):
@@ -120,20 +162,22 @@ func runCodemap(ctx *Context, args []string) error {
 	if err := parseFlags(ctx, fs, args); err != nil {
 		return err
 	}
-	m, sha, err := codemapFor(ctx, *root)
+	dir := codemapRoot(ctx, *root)
+	m, sha, err := codemapFor(ctx, dir)
 	if err != nil {
 		return err
 	}
 	if ctx.JSONOutput {
-		return writeJSON(ctx.Stdout, codemapJSON(m, sha))
+		return writeJSON(ctx.Stdout, codemapJSON(m, sha, dir))
 	}
-	printCodemap(ctx.Stdout, m, sha)
+	printCodemap(ctx.Stdout, m, sha, dir)
 	return nil
 }
 
 type codemapOut struct {
 	*codemap.Map
 	Main     string          `json:"main,omitempty"`
+	Root     string          `json:"root,omitempty"`
 	Between  []codemap.Count `json:"between"`
 	Upward   []codemapEdge   `json:"upward"`
 	Unmapped []string        `json:"unmapped"`
@@ -147,8 +191,8 @@ type codemapEdge struct {
 	Known bool   `json:"known"`
 }
 
-func codemapJSON(m *codemap.Map, sha string) codemapOut {
-	out := codemapOut{Map: m, Main: sha, Between: m.Between(), Upward: []codemapEdge{}, Unmapped: m.Unmapped()}
+func codemapJSON(m *codemap.Map, sha, root string) codemapOut {
+	out := codemapOut{Map: m, Main: sha, Root: root, Between: m.Between(), Upward: []codemapEdge{}, Unmapped: m.Unmapped()}
 	if out.Between == nil {
 		out.Between = []codemap.Count{}
 	}
@@ -161,10 +205,13 @@ func codemapJSON(m *codemap.Map, sha string) codemapOut {
 	return out
 }
 
-func printCodemap(w io.Writer, m *codemap.Map, sha string) {
+func printCodemap(w io.Writer, m *codemap.Map, sha, root string) {
 	where := ""
-	if sha != "" {
+	switch {
+	case sha != "":
 		where = " (main at " + gitdir.ShortSHA(sha) + ")"
+	case root != "":
+		where = " (worktree " + root + ")"
 	}
 	fmt.Fprintf(w, "== Code map%s: %d packages, %d contexts, %d layers ==\n", where, len(m.Packages), len(m.Contexts), len(m.Layers))
 	if !m.HasGo {
@@ -231,6 +278,9 @@ func printCodemap(w io.Writer, m *codemap.Map, sha string) {
 type affectedOut struct {
 	Slug string `json:"slug,omitempty"`
 	Main string `json:"main,omitempty"`
+	// Root is the checkout the map is from when it is not the project's
+	// (--root, or the worktree affected runs in).
+	Root string `json:"root,omitempty"`
 	Base string `json:"base,omitempty"`
 	Head string `json:"head,omitempty"`
 	codemap.Footprint
@@ -244,6 +294,9 @@ type affectedOut struct {
 	// need a bump), NotInCheckout the --files that are no file there.
 	CatalogTemplates []string `json:"catalog_templates,omitempty"`
 	NotInCheckout    []string `json:"not_in_checkout,omitempty"`
+	// Guards are the guard tests the files meet past the catalog
+	// (fileGuards), dark-factory repo only.
+	Guards []fileGuard `json:"guards,omitempty"`
 }
 
 const affectedExamples = "\n\nExamples:\n  issue-cli affected <slug>\n  issue-cli affected --files internal/tracker/issue.go docs/workflow.md\n  issue-cli affected <slug> --files internal/tracker/issue.go"
@@ -324,10 +377,10 @@ func runAffected(ctx *Context, args []string) error {
 	if slug == "" && len(given) == 0 {
 		return errors.New("affected needs <slug> or --files <list>: none given" + affectedExamples)
 	}
-	out := affectedOut{Slug: slug}
+	out := affectedOut{Slug: slug, Root: codemapRoot(ctx, *root)}
 	catRoot := ctx.Project.Root()
-	if *root != "" {
-		catRoot = *root
+	if out.Root != "" {
+		catRoot = out.Root
 	}
 	var files []string
 	if slug != "" {
@@ -360,7 +413,7 @@ func runAffected(ctx *Context, args []string) error {
 		out.NotInCheckout = notInCheckout(listed, roots)
 		files = unionFiles(files, listed)
 	}
-	m, sha, err := codemapFor(ctx, *root)
+	m, sha, err := codemapFor(ctx, out.Root)
 	if err != nil {
 		return err
 	}
@@ -369,6 +422,9 @@ func runAffected(ctx *Context, args []string) error {
 	impact, hasCatalog := affectedCatalog(catRoot, unionFiles(files, out.Planned))
 	impact.planned, impact.unknown, impact.slug = out.Planned, out.NotInCheckout, out.Slug
 	out.Catalog, out.CatalogTemplates = impact.entries, impact.templates
+	if hasCatalog {
+		out.Guards = affectedGuards(impact.files)
+	}
 	out.Names = map[string]string{}
 	for _, c := range m.Contexts {
 		out.Names[c.Key] = c.Name
@@ -379,6 +435,7 @@ func runAffected(ctx *Context, args []string) error {
 	printAffected(ctx.Stdout, m, out)
 	if hasCatalog {
 		printAffectedCatalog(ctx.Stdout, impact)
+		printAffectedGuards(ctx.Stdout, out.Guards)
 	}
 	return nil
 }
@@ -479,7 +536,9 @@ func printAffected(w io.Writer, m *codemap.Map, out affectedOut) {
 	case fp.NoGo:
 		fmt.Fprintln(w, "No go.mod: no import graph, files mapped by paths: only.")
 	case out.Main != "":
-		fmt.Fprintf(w, "Map from main at %s: imports the branch adds count once it merges (--root . reads a worktree).\n", gitdir.ShortSHA(out.Main))
+		fmt.Fprintf(w, "Map from main at %s: imports the branch adds count once it merges (run it in the branch's worktree to count them).\n", gitdir.ShortSHA(out.Main))
+	case out.Root != "":
+		fmt.Fprintf(w, "Map from the worktree %s: imports it adds count.\n", out.Root)
 	}
 }
 

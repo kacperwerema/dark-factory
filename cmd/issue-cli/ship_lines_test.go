@@ -220,6 +220,25 @@ func TestShippingGuidanceNamesTheMainCheckoutBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContains(t, out.String(), "⚠ The main checkout has integration checked out, not main. Stop and ask the lead")
+	// A deploy of main's tip left a detached HEAD there: ship re-attaches it,
+	// so no stop; a detached HEAD anywhere else still asks the lead.
+	g("checkout", "-q", "--detach", "main")
+	for _, slug := range []string{"alpha", "nobase"} {
+		ctx, out, _ = newTestContext(proj, false)
+		if err := runStart(ctx, []string{slug}); err != nil {
+			t.Fatal(err)
+		}
+		assertContains(t, out.String(), "Ships into main: the main checkout is on a detached HEAD at its tip")
+		if strings.Contains(out.String(), "Stop and ask the lead") {
+			t.Errorf("%s: a detached HEAD at main's tip asks the lead:\n%s", slug, out)
+		}
+	}
+	g("commit", "-q", "--allow-empty", "-m", "deploy-only commit") // HEAD leaves main's tip
+	ctx, out, _ = newTestContext(proj, false)
+	if err := runStart(ctx, []string{"alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(), "⚠ The main checkout has detached at ")
 	g("checkout", "-q", "main")
 	ctx, out, _ = newTestContext(proj, false)
 	if err := runStart(ctx, []string{"nobase"}); err != nil {

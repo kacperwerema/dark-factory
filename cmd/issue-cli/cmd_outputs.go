@@ -22,7 +22,7 @@ const outputAddUsage = `usage: issue-cli output add --title "..." --kind <kind> 
 
 var outputCommand = &Command{
 	Name:      "output",
-	ShortHelp: "Record what a department made, and its review (output add|list|review|publish|show|revise|comments|reply)",
+	ShortHelp: "Record what a department made, and its review (output add|list|review|publish|queue|unqueue|release|show|revise|comments|reply)",
 	LongHelp: `Put an output on the department's shelf: a post, design, page, site,
 report or invoice an issue or a job made. It goes into
 <issues>/.outputs/outputs.jsonl in review; the owner approves or rejects
@@ -47,8 +47,27 @@ it, and only an approved output is published.
       The shelf, as issue-cli outputs prints it (same rows, same filters).
   output review <id> approve|reject --quote "<the owner's words>" [--how "..."]
       The owner's stamp, recorded by the owner or the lead; never a worker.
-  output publish <id> [--url <where it went out>]
-      Only once approved.
+      In a department with output_approval: lead (projects.yaml) the lead's
+      review is the approval: --quote is optional there.
+  output publish <id> [--url <where it went out>] [--now]
+      Only once approved. A department with a release: schedule in
+      projects.yaml queues instead (output queue); --now publishes anyway,
+      with a warning that it skips the schedule.
+  output queue <id> [--at YYYY-MM-DD[THH:MM]] [--url <its link once live>]
+      Put an approved output in the publishing queue: without --at it
+      takes the next free slot of the department's release: schedule
+      (e.g. 1-2 a day, at most 10 a week) and prints the planned time, to
+      put in the post's date (a site built from git) or in the CMS's
+      schedule (cms-ghost.sh publish --at <time>). Again on a queued output
+      moves it to --at, or keeps its time and records --url.
+  output unqueue <id>
+      Take a queued output out of the queue, back to approved.
+  output release [<department>] [--dry-run] [--no-verify]
+      Mark every queued output whose planned time has passed published,
+      dated that time, with its URL, once the URL answers 2xx (a GET, 5 s;
+      --no-verify skips it). One not live, or with no URL, stays queued and
+      is named. The lead's check-in runs it (issue-cli lead tick does);
+      nothing goes out from here: the site or CMS released it on its date.
   output use <id> --by <department|issue>
       Another department (or one of its issues) uses the output: drawn as
       an output line between the two rooms on the company page.
@@ -84,13 +103,16 @@ Examples:
   issue-cli output add --issue video/explainer --title "Draft: What is Dark Factory" --kind video --file out/final.mp4
   issue-cli output review a1b2 approve --quote "ok, ship it"
   issue-cli output publish a1b2 --url https://acme.example/faq
+  issue-cli output queue a1b2 --url https://acme.example/blog/new-post
+  issue-cli outputs --queued
+  issue-cli output release --dry-run
   issue-cli output use a1b2 --by sales
   issue-cli output comments ab00
   issue-cli output revise ab00 --file brand.md --note "answers the owner's comments"
   issue-cli output revise ab00 --append-section "Follow-ups" --body-file followups.md
   issue-cli output reply ab00 c-1a2b --text "v2 makes B the line"`,
 	Run:         runOutput,
-	Subcommands: []string{"add", "list", "review", "publish", "use", "show", "revise", "comments", "reply"},
+	Subcommands: []string{"add", "list", "review", "publish", "queue", "unqueue", "release", "use", "show", "revise", "comments", "reply"},
 }
 
 var outputsCommand = &Command{
@@ -98,7 +120,8 @@ var outputsCommand = &Command{
 	ShortHelp: "List the departments' outputs shelf",
 	LongHelp: `Print what each department made, newest first, grouped by department:
 kind, title, where it is, the issue or job, who, when and its state
-(review, approved, rejected, published).
+(review, approved, queued, rejected, published). --queued lists the
+publishing queue alone, soonest first, with each planned release.
 
 Pass a department (marketing, product), or --department, to list only
 its shelf. issue-cli output list is the same command.
@@ -106,6 +129,7 @@ its shelf. issue-cli output list is the same command.
 Examples:
   issue-cli outputs
   issue-cli outputs marketing --state review
+  issue-cli outputs --queued
   issue-cli outputs --issue seo/acme-weekly --json`,
 	Run: runOutputs,
 }
@@ -117,7 +141,7 @@ func init() {
 
 func runOutput(ctx *Context, args []string) error {
 	if len(args) == 0 {
-		return &usageError{msg: "usage: issue-cli output add|list|review|publish|use|show|revise|comments|reply ... (issue-cli help output)"}
+		return &usageError{msg: "usage: issue-cli output add|list|review|publish|queue|unqueue|release|use|show|revise|comments|reply ... (issue-cli help output)"}
 	}
 	switch args[0] {
 	case "add":
@@ -128,6 +152,12 @@ func runOutput(ctx *Context, args []string) error {
 		return runOutputReview(ctx, args[1:])
 	case "publish":
 		return runOutputPublish(ctx, args[1:])
+	case "queue":
+		return runOutputQueue(ctx, args[1:])
+	case "unqueue":
+		return runOutputUnqueue(ctx, args[1:])
+	case "release":
+		return runOutputRelease(ctx, args[1:])
 	case "use":
 		return runOutputUse(ctx, args[1:])
 	case "show":
@@ -139,7 +169,7 @@ func runOutput(ctx *Context, args []string) error {
 	case "reply":
 		return runOutputReply(ctx, args[1:])
 	}
-	return &usageError{msg: fmt.Sprintf("unknown output command %q: add, list, review, publish, use, show, revise, comments or reply", args[0])}
+	return &usageError{msg: fmt.Sprintf("unknown output command %q: add, list, review, publish, queue, unqueue, release, use, show, revise, comments or reply", args[0])}
 }
 
 func runOutputAdd(ctx *Context, args []string) error {
@@ -282,7 +312,7 @@ func outputKey(name string) string {
 
 func runOutputReview(ctx *Context, args []string) error {
 	fs := newFlagSet("output review", ctx)
-	quote := fs.String("quote", "", "the owner's words (required)")
+	quote := fs.String("quote", "", "the owner's words (required unless the department has output_approval: lead)")
 	how := fs.String("how", "", "how the words reached you (default: \"in the CEO chat\")")
 	usage := &usageError{msg: `usage: issue-cli output review <id> approve|reject --quote "<the owner's words>"`}
 	if err := parseFlagsArgs(ctx, fs, args, exactArgs(2, usage)); err != nil {
@@ -293,17 +323,27 @@ func runOutputReview(ctx *Context, args []string) error {
 		return usage
 	}
 	q := strings.TrimSpace(normalizeEscapedText(*quote))
-	if q == "" {
-		return fmt.Errorf("output review needs --quote, the owner's words\n\nExample:\n  issue-cli output review %s %s --quote \"ok, ship it\"", fs.Arg(0), fs.Arg(1))
-	}
 	p := ctx.Project
+	// output_approval: lead: the lead's review is the approval, so the
+	// owner's words are optional.
+	lead := false
+	if list, _ := outputs.Load(p); len(list) > 0 {
+		if o, err := outputs.Find(list, fs.Arg(0)); err == nil {
+			lead = outputs.LeadApproves(p, o.Department)
+		}
+	}
+	if q == "" && !lead {
+		return fmt.Errorf("output review needs --quote, the owner's words\n\nExample:\n  issue-cli output review %s %s --quote \"ok, ship it\"\n\n(A department whose lead approves its outputs sets output_approval: lead in projects.yaml; docs/departments.md#who-approves)", fs.Arg(0), fs.Arg(1))
+	}
 	issues, _ := tracker.LoadIssues(p.IssueDir)
 	me := guardWho(ctx, issues, "output review")
 	if me.Role == tracker.RoleWorker {
 		return fmt.Errorf("workers never review outputs: the owner approves or rejects on the shelf (%s), or tells the CEO", shelfURL(p, ""))
 	}
 	h := strings.TrimSpace(*how)
-	if h == "" {
+	if h == "" && q == "" {
+		h = "lead review (output_approval: lead)"
+	} else if h == "" {
 		h = "in the CEO chat"
 	}
 	o, err := outputs.Review(p, fs.Arg(0), state, q, h, me.sender(), ctx.now())
@@ -313,7 +353,11 @@ func runOutputReview(ctx *Context, args []string) error {
 	if ctx.JSONOutput {
 		return writeJSON(ctx.Stdout, o)
 	}
-	fmt.Fprintf(ctx.Stdout, "✓ %s %s: %s (%q, %s)\n", strings.ToUpper(state[:1])+state[1:], o.ID, o.Title, q, h)
+	if q == "" {
+		fmt.Fprintf(ctx.Stdout, "✓ %s %s: %s (%s)\n", strings.ToUpper(state[:1])+state[1:], o.ID, o.Title, h)
+	} else {
+		fmt.Fprintf(ctx.Stdout, "✓ %s %s: %s (%q, %s)\n", strings.ToUpper(state[:1])+state[1:], o.ID, o.Title, q, h)
+	}
 	printOutput(ctx.Stdout, o, "  ")
 	return nil
 }
@@ -321,10 +365,14 @@ func runOutputReview(ctx *Context, args []string) error {
 func runOutputPublish(ctx *Context, args []string) error {
 	fs := newFlagSet("output publish", ctx)
 	link := fs.String("url", "", "where it went out (http/https)")
-	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli output publish <id> [--url <where it went out>]"})); err != nil {
+	now := fs.Bool("now", false, "publish now even though the department has a release: schedule")
+	if err := parseFlagsArgs(ctx, fs, args, exactArgs(1, &usageError{msg: "usage: issue-cli output publish <id> [--url <where it went out>] [--now]"})); err != nil {
 		return err
 	}
 	p := ctx.Project
+	if err := publishSchedule(ctx, fs.Arg(0), *now); err != nil {
+		return err
+	}
 	issues, _ := tracker.LoadIssues(p.IssueDir)
 	o, err := outputs.Publish(p, fs.Arg(0), *link, whoAmI(p, issues).sender(), ctx.now())
 	if err != nil {
@@ -414,6 +462,9 @@ func runOutputShow(ctx *Context, args []string) error {
 	if !o.Reviewed.IsZero() {
 		fmt.Fprintf(ctx.Stdout, "Reviewed: %s by %s, %q\n", o.Reviewed.Local().Format("2006-01-02 15:04"), o.ReviewedBy, o.Quote)
 	}
+	if o.State == outputs.StateQueued {
+		fmt.Fprintf(ctx.Stdout, "Queued: goes live %s (issue-cli output release marks it on the day)\n", o.Planned.Local().Format("Mon 2006-01-02 15:04"))
+	}
 	if !o.Published.IsZero() {
 		fmt.Fprintf(ctx.Stdout, "Published: %s\n", o.Published.Local().Format("2006-01-02 15:04"))
 	}
@@ -463,7 +514,8 @@ func outputsShowHint(fs *flag.FlagSet) error {
 
 func runOutputs(ctx *Context, args []string) error {
 	fs := newFlagSet("outputs", ctx)
-	state := fs.String("state", "", "only outputs in this state: review, approved, rejected, published")
+	state := fs.String("state", "", "only outputs in this state: review, approved, queued, rejected, published")
+	queued := fs.Bool("queued", false, "the publishing queue alone, soonest first (--state queued)")
 	slug := fs.String("issue", "", "only the outputs this issue made")
 	deptFlag := fs.String("department", "", "only this department's shelf (as the positional argument)")
 	if err := parseFlagsArgs(ctx, fs, args, outputsShowHint, maxArgs(1)); err != nil {
@@ -478,6 +530,12 @@ func runOutputs(ctx *Context, args []string) error {
 	}
 	p := ctx.Project
 	f := outputs.Filter{State: strings.ToLower(strings.TrimSpace(*state))}
+	if *queued {
+		if f.State != "" && f.State != outputs.StateQueued {
+			return fmt.Errorf("--queued and --state %s: give one", f.State)
+		}
+		f.State = outputs.StateQueued
+	}
 	if f.State != "" && !slices.Contains(outputs.States, f.State) {
 		return fmt.Errorf("--state %q: one of %s", *state, strings.Join(outputs.States, ", "))
 	}
@@ -497,6 +555,9 @@ func runOutputs(ctx *Context, args []string) error {
 	}
 	all, _ := outputs.Load(p)
 	list := outputs.Select(all, f)
+	if f.State == outputs.StateQueued {
+		list = outputs.Queued(list, "")
+	}
 	if ctx.JSONOutput {
 		if list == nil {
 			list = []*outputs.Output{}
@@ -508,6 +569,10 @@ func runOutputs(ctx *Context, args []string) error {
 		return nil
 	}
 	if len(list) == 0 {
+		if f.State == outputs.StateQueued {
+			fmt.Fprintln(ctx.Stdout, "The publishing queue is empty. An approved output goes in with: issue-cli output queue <id>")
+			return nil
+		}
 		fmt.Fprintln(ctx.Stdout, "No outputs match.")
 		return nil
 	}
@@ -531,7 +596,14 @@ func runOutputs(ctx *Context, args []string) error {
 		}
 		first = false
 		c := counts[dept]
-		fmt.Fprintf(ctx.Stdout, "== %s · %d to review · %d this week ==\n", mine[0].Name, c.ToReview, c.Week)
+		head := fmt.Sprintf("== %s · %d to review · %d this week", mine[0].Name, c.ToReview, c.Week)
+		if f.State == outputs.StateQueued {
+			head = fmt.Sprintf("== %s · %d queued", mine[0].Name, len(mine))
+			if s, err := outputs.ScheduleFor(p, dept); err == nil && s != nil {
+				head += " · " + s.String()
+			}
+		}
+		fmt.Fprintln(ctx.Stdout, head+" ==")
 		for _, o := range mine {
 			printOutput(ctx.Stdout, o, "  ")
 		}
@@ -562,6 +634,9 @@ func printOutput(w io.Writer, o *outputs.Output, indent string) {
 		where += " (missing)"
 	}
 	parts := []string{where}
+	if o.State == outputs.StateQueued {
+		parts = append([]string{"🗓 " + o.Planned.Local().Format("Mon 2006-01-02 15:04")}, parts...)
+	}
 	if n := o.OpenComments; n > 0 {
 		parts = append(parts, fmt.Sprintf("💬 %d open (issue-cli output comments %s)", n, shortID(o.ID)))
 	}

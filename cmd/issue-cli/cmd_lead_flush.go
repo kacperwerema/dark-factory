@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,7 @@ func runLeadFlush(ctx *Context, args []string) error {
 	if d, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(run.Created), day.Location()); err == nil {
 		day = d
 	}
-	f := flush{ctx: ctx, proj: ctx.Project, lead: tracker.LeadSessionName(ctx.Project), day: day}
+	f := flush{ctx: ctx, proj: ctx.Project, lead: tracker.LeadSessionName(ctx.Project), day: day, run: run.Slug}
 	f.dir = filepath.Join(projectRoot(ctx.Project), "sessions")
 	switch step {
 	case "pack":
@@ -147,6 +148,9 @@ type flush struct {
 	lead string
 	day  time.Time
 	dir  string
+	// run is the lead-flush run's slug: the department leads' finishers
+	// carry it past lead rotate's worker guard.
+	run string
 }
 
 // write checks the file and puts it in sessions/ whole, or leaves what is
@@ -183,11 +187,7 @@ func (f flush) pack(run *tracker.Issue) error {
 	fmt.Fprintln(w, "Note goes to:    "+filepath.Join(f.dir, tracker.HandoffNoteName(f.day, f.lead)))
 	fmt.Fprintln(w, "Summary goes to: "+filepath.Join(f.dir, tracker.HandoffSummaryName(f.day, f.lead)))
 	fmt.Fprintln(w, "\n== Previous note ==")
-	if note := tracker.NewestHandoffNote(f.dir, f.lead); note != "" {
-		fmt.Fprintln(w, "Read "+note)
-	} else {
-		fmt.Fprintln(w, "None yet.")
-	}
+	f.previousNote(w)
 	fmt.Fprintln(w, "\n== The state ==")
 	for _, c := range []string{"issue-cli status", "issue-cli queue list", "issue-cli ci status", "issue-cli memory list --pinned", "issue-cli memory list --scope lead", "issue-cli decisions --lead ceo"} {
 		fmt.Fprintln(w, "  "+tracker.InjectProject(f.proj, c))
@@ -212,6 +212,32 @@ func (f flush) pack(run *tracker.Issue) error {
 		fmt.Fprintln(w, "Nothing said: the summary is \"No lead chat today.\"")
 	}
 	return nil
+}
+
+// previousNote names the note the day's note starts from: the newest one a
+// flush wrote, not a rotate's, whose Next is the state file's Tomorrow
+// notes and can be days old. A rotate note written since is named with
+// that warning.
+func (f flush) previousNote(w io.Writer) {
+	note, rotated := tracker.PreviousFlushNote(f.dir, f.lead)
+	switch {
+	case note != "":
+		fmt.Fprintln(w, "Read "+note)
+	case len(rotated) == 0:
+		fmt.Fprintln(w, "None yet.")
+		return
+	default:
+		fmt.Fprintln(w, "No flush note yet: only lead rotate's.")
+	}
+	if len(rotated) == 0 {
+		return
+	}
+	newest := rotated[len(rotated)-1]
+	what := "Newer"
+	if note == "" {
+		what = "The newest"
+	}
+	fmt.Fprintf(w, "%s: %s, a rotate note. Its Next is the state file's Tomorrow notes, which can be days old: carry an item over only if the chat or the board says it is still open.\n", what, newest)
 }
 
 // transcripts is leadchat's view of this machine's Claude Code sessions:
@@ -428,7 +454,7 @@ func (f flush) rotateDepartmentLeads() {
 				return
 			}
 		}
-		if err := leadFlushRotate(f.ctx, lead, issues, false); err != nil {
+		if err := leadFlushRotate(f.ctx, lead, issues, false, f.run); err != nil {
 			fmt.Fprintf(f.ctx.Stdout, "! %s not rotated: %v. The next flush tries again; by hand: %s\n", lead, err, tracker.InjectProject(f.proj, "issue-cli lead rotate --lead "+lead))
 		}
 	}

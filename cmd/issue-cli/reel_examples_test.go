@@ -158,7 +158,7 @@ func TestExampleStoryboardRenders(t *testing.T) {
 			if err := runReel(ctx, []string{"qa", mp4, "--storyboard", sb, "--template", tmpl}); err != nil {
 				t.Fatalf("qa: %v\n%s", err, out)
 			}
-			assertContains(t, out.String(), "QA: pass (12 checks)")
+			assertContains(t, out.String(), "QA: pass (13 checks)")
 			// Every part the set shows reached the plan: the label, a stamp on each
 			// of the hook's three cuts.
 			assertContains(t, out.String(), " 1 label, 3 stamp)")

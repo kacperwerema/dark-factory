@@ -264,3 +264,72 @@ func TestMemorySearchDecaysOldUnusedMemories(t *testing.T) {
 	}
 	assertContains(t, out.String(), "· strength 0.")
 }
+
+// A run that acts on a few sections reads only those (--section), and the
+// rest as counts (--summary): the whole pack ran to 43 KB on dark-factory
+// for a lead flush acting on three sections.
+func TestMemoryConsolidateSectionsAndSummary(t *testing.T) {
+	memoryAs(t, "")
+	proj := goalsProject(t)
+	ctx, _ := goalsCtx(t, proj, false)
+	for _, args := range [][]string{
+		{"add", "make shot takes one screenshot of one page"},
+		{"add", "make shot takes a screenshot of one page quickly", "--new"},
+	} {
+		if err := runMemory(ctx, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, out := goalsCtx(t, proj, false)
+	if err := runMemory(ctx, []string{"consolidate", "--section", "stale, expired"}); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	assertContains(t, s, "Stale: strength")
+	assertContains(t, s, "Expired (0)")
+	assertContains(t, s, "Left out: duplicates, promote, unhelpful")
+	for _, not := range []string{"Near-duplicates", "Promote to CLAUDE.md", "Unhelpful:"} {
+		if strings.Contains(s, not) {
+			t.Errorf("--section stale,expired printed %q:\n%s", not, s)
+		}
+	}
+
+	ctx, out = goalsCtx(t, proj, true)
+	if err := runMemory(ctx, []string{"consolidate", "--section", "stale"}); err != nil {
+		t.Fatal(err)
+	}
+	var pack memory.Pack
+	if err := json.Unmarshal(out.Bytes(), &pack); err != nil {
+		t.Fatal(err)
+	}
+	if len(pack.Clusters) != 0 {
+		t.Errorf("--section stale --json kept %d clusters", len(pack.Clusters))
+	}
+
+	ctx, out = goalsCtx(t, proj, false)
+	if err := runMemory(ctx, []string{"consolidate", "--summary"}); err != nil {
+		t.Fatal(err)
+	}
+	s = out.String()
+	assertContains(t, s, "duplicates  1")
+	assertContains(t, s, "unhelpful   0")
+	assertContains(t, s, "consolidate --section <name>")
+	if strings.Contains(s, "make shot") {
+		t.Errorf("--summary printed a memory:\n%s", s)
+	}
+
+	ctx, out = goalsCtx(t, proj, true)
+	if err := runMemory(ctx, []string{"consolidate", "--summary", "--section", "dups"}); err != nil {
+		t.Fatal(err)
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(out.Bytes(), &counts); err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 1 || counts["duplicates"] != 1 {
+		t.Errorf("--summary --section dups --json: %v, want duplicates: 1 only", counts)
+	}
+	if err := runMemory(ctx, []string{"consolidate", "--section", "nope"}); err == nil || !strings.Contains(err.Error(), "unknown section") {
+		t.Errorf("an unknown section: %v", err)
+	}
+}

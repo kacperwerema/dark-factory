@@ -1,0 +1,45 @@
+id: publish-queue
+version: v0.67.0
+category: lifecycle
+propose: true
+templates: [marketing]
+requires: [types-of-work]
+sources: ["cmd/issue-cli/templates/workflow/marketing.yaml"]
+title: "A department that paces its posts queues them at publish instead of putting them out at once"
+what: |
+  The publish steps (the content workflow's, `piece`'s and `seo-pass`'s) say what to
+  do when the department has a `release:` schedule in projects.yaml (`issue-cli
+  department show` prints its `Release:` line): a new post is not put out now but
+  queued, `issue-cli output queue <id> --url <its link once live>`, which gives it
+  the next free date (for example 1-2 a day, at most 10 a week) and prints it. The
+  worker puts that date in the post (`publishAt` on a site built from git, which
+  hides it until then; `--at` on Ghost) and records it under ## Published; the
+  lead's check-in marks it published on the day (`issue-cli output release`). A
+  report or a refreshed page goes out at once. Without `release:` the steps are as
+  before.
+why: |
+  Posts went live the moment their publish step ran, so a busy day put a dozen on
+  a site at once, which search engines (and the AI search built on them) read as
+  scaled content. The queue spreads approved posts over the days the owner chose.
+where: "the publish status prompts in the department's workflow file (statuses: and types.*.statuses)"
+setup:
+  - who: owner
+    do: "add release: {per_day: 1-2, per_week: 10, at: \"09:00\"} to the department's entry in projects.yaml (docs/departments.md#publishing-queue)"
+  - who: agent
+    do: "on a site built from git, add the site side: a publishAt date that hides a post until its day, and a daily build (docs/patterns/site-publish-queue.md)"
+snippet: |
+  types:
+    piece:
+      statuses:
+        - name: "publish"
+          prompt: |
+            …
+            When the department paces its posts (`issue-cli department show <department>` prints a `Release:` line, and `issue-cli output publish` on a post refuses and says so), a new post doesn't go out now: `issue-cli output queue <id> --url <its link once live>` gives it the next free date and prints it. A site built from git: give the post that date (its `publishAt`, docs/patterns/site-publish-queue.md) and merge it; the site hides it until then. Ghost: add `--at <that time>` to the publish call. Record the planned date with the link under ## Published, then move on: the lead's check-in marks it published on the day (`issue-cli output release`).
+  # The same line ends the content workflow's publish prompt; seo-pass's publish
+  # queues a new post the same way.
+question: "Should a department's new posts go into a publishing queue, spread over the days its release: schedule allows, instead of going out the moment publish runs?"
+detect:
+  - path: statuses[].prompt
+    contains: "issue-cli output queue"
+  - path: types.*.statuses[].prompt
+    contains: "issue-cli output queue"

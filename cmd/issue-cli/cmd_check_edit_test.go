@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -70,8 +71,9 @@ func TestReplaceLine(t *testing.T) {
 		t.Fatalf("--match: %v", err)
 	}
 	assertContains(t, stdout.String(), "was: - thing one\n  now: - thing 1")
-	// Lines count from the one after "## Design": line 2 is the second box.
-	if err := runReplace(ctx, []string{slug, "--section", "Design", "--line", "2", "--text", "- [ ] second task, by line"}); err != nil {
+	// --line is the box's line in the issue file.
+	second := fmt.Sprint(fileLine(t, issuePath, "- [ ] second task"))
+	if err := runReplace(ctx, []string{slug, "--section", "Design", "--line", second, "--text", "- [ ] second task, by line"}); err != nil {
 		t.Fatalf("--line: %v", err)
 	}
 	data, _ := os.ReadFile(issuePath)
@@ -83,7 +85,7 @@ func TestReplaceLine(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--line", "99"}, "no line 99:\n    1 | - [ ] first task"},
+		{[]string{"--line", "99"}, fmt.Sprintf("no line 99:\n  %3d | - [ ] first task", fileLine(t, issuePath, "- [ ] first task"))},
 		{[]string{"--match", "task"}, "matches 2 lines"},
 		{[]string{"--match", "nope"}, "matches no line"},
 		{[]string{"--match", "("}, "not a valid regexp"},
@@ -151,10 +153,11 @@ func TestReplaceWarnsWhenItDropsCheckboxes(t *testing.T) {
 		t.Errorf("a replace that keeps every box warned:\n%s", stdout)
 	}
 
-	// Prose only: both template boxes are gone, and the warning names
-	// each one by its old id, with the way to put it back.
+	// A checklist of other boxes: both old boxes are gone, and the warning
+	// names each one by its old id, with the way to put it back. (A body
+	// with no box at all keeps them: TestReplaceKeepsTheBoxesOfAProseOnlyBody.)
 	stdout.Reset()
-	if err := runReplace(ctx, []string{slug, "--section", "## Design", "--body", "Just prose now."}); err != nil {
+	if err := runReplace(ctx, []string{slug, "--section", "## Design", "--body", "Just prose now.\n- [ ] another task"}); err != nil {
 		t.Fatalf("replace dropping the boxes: %v", err)
 	}
 	out := stdout.String()
@@ -162,7 +165,7 @@ func TestReplaceWarnsWhenItDropsCheckboxes(t *testing.T) {
 	assertContains(t, out, "  D1 [ ] first task\n  D2 [x] second task\n")
 	assertContains(t, out, "  put one back: issue-cli check-add "+slug+" --section Design --text '<text>'")
 	data, _ := os.ReadFile(issuePath)
-	assertContains(t, string(data), "## Design\nJust prose now.")
+	assertContains(t, string(data), "## Design\nJust prose now.\n- [ ] another task")
 }
 
 func TestReplaceWarnsWhenItDropsOneCheckbox(t *testing.T) {

@@ -240,10 +240,8 @@ func TestReplaceBodyFile(t *testing.T) {
 	}
 	assertContains(t, stdout.String(), `✓ Replaced section "Design"`)
 	got := readFile(t, issuePath)
-	assertContains(t, got, "## Design\n- uses `Asteroid.NetRate` (workers × yield)\n- second $(line)")
-	if strings.Contains(got, "first task") {
-		t.Errorf("old section content kept:\n%s", got)
-	}
+	// The body has no box of its own, so the section's boxes stay after it.
+	assertContains(t, got, "## Design\n- uses `Asteroid.NetRate` (workers × yield)\n- second $(line)\n\n- [ ] first task\n- [ ] second task\n")
 
 	// From stdin.
 	ctx, _, _ = newTestContext(proj, false)

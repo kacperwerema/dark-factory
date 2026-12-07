@@ -907,7 +907,7 @@ func stationOutputs(p *tracker.Project, prefix string, issue *tracker.Issue) *Wb
 	out := &WbStationOutputs{URL: shelfURL(prefix, "", "")}
 	for _, o := range mine {
 		out.Rows = append(out.Rows, shelfRow(p, prefix, o, colors, talk))
-		if o.State == outputs.StateReview {
+		if o.State == outputs.StateReview && !outputs.LeadApproves(p, o.Department) {
 			out.ToReview++
 		}
 	}

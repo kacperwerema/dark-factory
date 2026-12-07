@@ -77,7 +77,7 @@ func MemoryPromptSection(proj *tracker.Project, issue *tracker.Issue) string {
 	if pins := briefingPins(proj, v); len(pins.Shown) > 0 {
 		writePins(&b, pins)
 	}
-	b.WriteString("Memory is for durable project facts, true across issues: `issue-cli memory add \"<fact>\" --kind fact|convention|pitfall|howto|who` (`--at <status>` for a fact about a step; a similar one makes add refuse: `--updates <id>`, `--supersedes <id>` or `--new`). Notes on this work go in the issue and HANDOFF.md, lessons through the post-mortem. Never put a secret in a memory.\n")
+	fmt.Fprintf(&b, "Memory is for durable project facts, true across issues: `issue-cli memory add \"<fact>\" --kind fact|convention|pitfall|howto|who`, one fact of at most %d characters (`--at <status>` for a fact about a step; a similar one makes add refuse: `--updates <id>`, `--supersedes <id>` or `--new`). Notes on this work go in the issue and HANDOFF.md, lessons through the post-mortem. Never put a secret in a memory.\n", memory.MaxText)
 	return b.String()
 }
 

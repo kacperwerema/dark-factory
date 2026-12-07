@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kacperwerema/dark-factory/internal/clibug"
+	"github.com/kacperwerema/dark-factory/internal/clilog"
 	"github.com/kacperwerema/dark-factory/internal/milestone"
 	"github.com/kacperwerema/dark-factory/internal/tracker"
 )
@@ -43,8 +44,12 @@ and lists the ones that touch it under "Maybe fixed since"; the issue gets
 the maybe-fixed label. Try again on a current build before working around it.
 
 The issue gets the first sentence as its title and the full text, your
-project, issue slug, agent, issue-cli version and the last issue-cli command
-as context. Pass --cmd "<command line>" to name the command that failed.
+project, issue slug, agent, issue-cli version and the failing issue-cli
+call as context: from your clilog, the newest call from the last 10 minutes
+that exited non-zero (else the newest), with its exit code, and your last
+few calls with each one's exit, so a shell chain's last command does not
+hide the one that failed. Pass --cmd "<command line>" to name the command
+that failed.
 
 Without an engine project on this machine, the report is saved locally in
 ${XDG_DATA_HOME:-~/.local/share}/issue-cli/bug-reports/ and sent by the next
@@ -83,7 +88,7 @@ type reportBugOutput struct {
 
 func runReportBug(ctx *Context, args []string) error {
 	fs := newFlagSet("report-bug", ctx)
-	cmdFlag := fs.String("cmd", "", "the issue-cli command line that hit the bug (default: your last issue-cli call)")
+	cmdFlag := fs.String("cmd", "", "the issue-cli command line that hit the bug (default: your newest failing issue-cli call)")
 	sendFlag := fs.Bool("send", false, "send the locally queued reports, nothing else")
 	importFlag := fs.Bool("import", false, "turn old bugs/*.json reports (the files given) into issues")
 	if err := parseFlagsArgs(ctx, fs, args, func(fs *flag.FlagSet) error {
@@ -170,20 +175,34 @@ func newReport(ctx *Context, text, command string) clibug.Report {
 		r.Project = ctx.Project.Slug
 		issues, _ := tracker.LoadIssues(ctx.Project.IssueDir)
 		r.Agent = whoAmI(ctx.Project, issues).Name
+		calls := recentCalls(ctx, issues, r.IssueSlug)
 		if r.Command == "" {
-			r.Command = lastCommand(ctx, issues, r.IssueSlug)
+			if c, ok := failingCall(calls); ok {
+				r.Command = "issue-cli " + quoteArgs(c.Args)
+				r.CommandExit = c.Exit
+			}
+		}
+		if len(calls) > 1 {
+			for _, c := range calls {
+				r.Calls = append(r.Calls, callLine(c))
+			}
 		}
 	}
 	return r
 }
 
-// lastCommandWindow is how old the previous issue-cli call may be to count
-// as the command the report is about.
+// lastCommandWindow is how old an issue-cli call may be to count as one the
+// report is about.
 const lastCommandWindow = 10 * time.Minute
 
-// lastCommand is the agent's previous issue-cli call from its clilog, when
-// recent: the call that most likely hit the bug.
-func lastCommand(ctx *Context, issues []*tracker.Issue, slug string) string {
+// recentCallsLimit caps the calls a report lists.
+const recentCallsLimit = 5
+
+// recentCalls are the agent's issue-cli calls from its clilog in the last
+// lastCommandWindow, oldest first, at most recentCallsLimit, leaving out
+// report-bug itself and calls naming another --project (tests run in an
+// agent's shell log their fixture projects there too).
+func recentCalls(ctx *Context, issues []*tracker.Issue, slug string) []clilog.Record {
 	path := strings.TrimSpace(os.Getenv("ISSUE_CLI_LOG"))
 	if path == "" && slug != "" {
 		if issue := tracker.FindIssue(issues, slug); issue != nil {
@@ -191,31 +210,54 @@ func lastCommand(ctx *Context, issues []*tracker.Issue, slug string) string {
 		}
 	}
 	if path == "" {
-		return ""
+		return nil
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
+	var calls []clilog.Record
+	clilog.Read(path, func(rec clilog.Record) {
+		stripped := stripCLIGlobalFlags(rec.Args)
+		if len(stripped) == 0 || stripped[0] == "report-bug" {
+			return
+		}
+		if p := clilog.FlagValue(rec.Args, "--project"); p != "" && p != ctx.Project.Slug {
+			return
+		}
+		if ts := rec.Start(); ts.IsZero() || ctx.now().Sub(ts) > lastCommandWindow {
+			return
+		}
+		calls = append(calls, rec)
+	})
+	if len(calls) > recentCallsLimit {
+		calls = calls[len(calls)-recentCallsLimit:]
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		var e struct {
-			TS   time.Time `json:"ts"`
-			Args []string  `json:"args"`
+	return calls
+}
+
+// failingCall is the call the report is most likely about: the newest one
+// that exited non-zero, else the newest. A shell chain's last command is
+// often not the one that failed.
+func failingCall(calls []clilog.Record) (clilog.Record, bool) {
+	for i := len(calls) - 1; i >= 0; i-- {
+		if e := calls[i].Exit; e != nil && *e != 0 {
+			return calls[i], true
 		}
-		if json.Unmarshal([]byte(lines[i]), &e) != nil {
-			continue
-		}
-		stripped := stripCLIGlobalFlags(e.Args)
-		if len(stripped) > 0 && stripped[0] == "report-bug" {
-			continue
-		}
-		if ctx.now().Sub(e.TS) > lastCommandWindow {
-			return ""
-		}
-		return "issue-cli " + quoteArgs(e.Args)
 	}
-	return ""
+	if len(calls) == 0 {
+		return clilog.Record{}, false
+	}
+	return calls[len(calls)-1], true
+}
+
+// callLine is one call for a report's recent-calls list: the command, its
+// exit and when it started.
+func callLine(rec clilog.Record) string {
+	line := "`issue-cli " + quoteArgs(rec.Args) + "`"
+	if rec.Exit != nil {
+		line += fmt.Sprintf(" exit %d", *rec.Exit)
+	}
+	if ts := rec.Start(); !ts.IsZero() {
+		line += " at " + ts.UTC().Format(time.RFC3339)
+	}
+	return line
 }
 
 func quoteArgs(args []string) string {
